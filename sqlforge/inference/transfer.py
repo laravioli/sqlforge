@@ -30,7 +30,7 @@ def union(left: Relation, right: Relation) -> Relation:
         columns=tuple(
             Col(
                 (side & l.null) | (~side & r.null),
-                l.shape if l.shape == r.shape else l.unstored,
+                l.type if l.type == r.type else l.unstored,
             )
             for l, r in zip(left.columns, right.columns, strict=True)
         ),

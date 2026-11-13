@@ -1,18 +1,14 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from sqlglot import exp
 
 from sqlforge.codegen.asyncpg import Codegen
+from sqlforge.config import Config
 from sqlforge.errors import DriverError
+from sqlforge.inference.structures import AnalyzedSQL
+from sqlforge.introspection.structures import PGTypeRegister
+from sqlforge.structures import SQL, TransformedSQL
 from sqlforge.utils import isidentifier
-
-if TYPE_CHECKING:
-    from sqlforge.config import Config
-    from sqlforge.inference.structures import AnalyzedSQL
-    from sqlforge.introspection.structures import PGTypeRegister
-    from sqlforge.structures import SQL, TransformedSQL
 
 
 class Asyncpg:

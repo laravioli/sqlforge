@@ -9,8 +9,7 @@ from sqlglot import exp
 
 from sqlforge.inference.catalog import Composite
 from sqlforge.inference.context import Context, Formula, Kind
-from sqlforge.inference.relation import Item
-from sqlforge.inference.structures import Array, Shape
+from sqlforge.inference.relation import AbstractType, Array, Item
 
 type NullFormula = Formula
 type PredicateFormula = tuple[Formula, Formula]
@@ -60,13 +59,12 @@ class Pred(NamedTuple):
 
 @dataclass(frozen=True)
 class Scalar:
-    shape: ClassVar[Literal["scalar"]] = "scalar"
-
     null: Formula
+    type: Literal["scalar", "untyped"] | Array
     key: exp.Expr
 
-    def cast(self, shape: Shape, key: exp.Expr):
-        return _cast(self, shape, self.null, key)
+    def cast(self, type: AbstractType, key: exp.Expr):
+        return _cast(self, type, self.null, key)
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,20 +77,20 @@ class KeyedItem:
         return self.item.null
 
     @property
-    def shape(self) -> Composite:
-        return self.item.shape
+    def type(self) -> Composite:
+        return self.item.type
 
     @property
     def fields(self):
         return self.item.nulls
 
-    def cast(self, shape: Shape, key: exp.Expr):
-        return _cast(self, shape, self.null, key)
+    def cast(self, type: AbstractType, key: exp.Expr):
+        return _cast(self, type, self.null, key)
 
 
 @dataclass(frozen=True)
 class Tuple:
-    shape: ClassVar[Literal["unknown"]] = "unknown"
+    type: ClassVar[Literal["unknown"]] = "unknown"
 
     null: Formula  # ctx.false
     args: Sequence[exp.Expr]
@@ -103,8 +101,8 @@ class Tuple:
     def fields(self) -> tuple[Formula, ...]:
         return tuple(self._null_of(k) for k in self.args)
 
-    def cast(self, shape: Shape, key: exp.Expr):
-        return _cast(self, shape, self.null, key)
+    def cast(self, type: AbstractType, key: exp.Expr):
+        return _cast(self, type, self.null, key)
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,23 +110,23 @@ class Opaque:
     """a composite whose fields are unknown: column, function, Dot, CASE... or an unknown value"""
 
     null: Formula
-    shape: Composite | Literal["unknown"]
+    type: Composite | Literal["unknown"]
     key: exp.Expr
 
-    def cast(self, shape: Shape, key: exp.Expr):
-        return _cast(self, shape, self.null, key)
+    def cast(self, type: AbstractType, key: exp.Expr):
+        return _cast(self, type, self.null, key)
 
 
 type Value = Scalar | KeyedItem | Tuple | Opaque
 
 
 def _cast(
-    from_: Value, shape: Shape, null: Formula, key: exp.Expr
+    from_: Value, type: AbstractType, null: Formula, key: exp.Expr
 ) -> Scalar | KeyedItem | Opaque:
-    match shape:
-        case "scalar" | Array():
-            return Scalar(null, key)
+    match type:
+        case "scalar" | "untyped" | Array():
+            return Scalar(null, type, key)
         case Composite() if isinstance(from_, KeyedItem):
             return KeyedItem(from_.item, key)
         case _:
-            return Opaque(null, shape, key)
+            return Opaque(null, type, key)

@@ -1,14 +1,10 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
+from sqlforge.codegen.structures import Output
+from sqlforge.config import Config
 from sqlforge.inference.engine import Engine
 from sqlforge.introspection.fetch import Fetcher
-
-if TYPE_CHECKING:
-    from sqlforge.codegen.structures import Output
-    from sqlforge.config import Config
-    from sqlforge.structures import SQL
+from sqlforge.structures import SQL
 
 
 class Blacksmith:

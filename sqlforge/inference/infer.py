@@ -11,7 +11,7 @@ from sqlglot.optimizer import Scope
 from . import transfer as t
 from .catalog import Catalog, PGKey, Table, View
 from .context import Context, Formula, Kind
-from .evaluation import Env, Notebook
+from .evaluation import Env, Evaluator, Notebook
 from .evaluation.syntax import is_join_group, is_plain_aggregate
 from .evaluation.utils import to_col
 from .exception import Unsupported
@@ -107,7 +107,7 @@ class ScopedAnalyzer:
             on = join.args.get("on")
 
             if on is not None:
-                t_on, _ = env.bind(left, right).evaluator().pred(on)
+                t_on, _ = Evaluator(env.bind(left, right)).pred(on)
             else:
                 t_on = self.ctx.true
             return closed, t.join(self.ctx, join, left, right, t_on)
@@ -119,7 +119,7 @@ class ScopedAnalyzer:
         where = self.scope.expression.args.get("where")
         if where is None:
             return row
-        t_where, _ = Env(self, row.items, self.outer).evaluator().pred(where.this)
+        t_where, _ = Evaluator(Env(self, row.items, self.outer)).pred(where.this)
         return t.filter_(row, t_where)
 
     def _group_by(self, row: Row):
@@ -136,7 +136,7 @@ class ScopedAnalyzer:
 
     def _project(self, row: Row) -> Relation:
         select = cast(exp.Select, self.scope.expression)
-        ev = Env(self, row.items, self.outer).evaluator()
+        ev = Evaluator(Env(self, row.items, self.outer))
 
         return Relation(
             ctx=self.ctx,
@@ -230,7 +230,7 @@ class Analyzer:
                     self.ctx.fresh(Kind.BASE)
                     if source.maybe_null(col.name)
                     else self.ctx.false,
-                    self.catalog.shape(col.attr_type),
+                    self.catalog.abstract_type(col.attr_type),
                 )
                 for col in source.columns.values()
             ),
@@ -264,7 +264,10 @@ class Analyzer:
                 ctx=self.ctx,
                 names=tuple(view.columns),
                 columns=tuple(
-                    Col(self.ctx.fresh(Kind.MAYBE), self.catalog.shape(col.attr_type))
+                    Col(
+                        self.ctx.fresh(Kind.MAYBE),
+                        self.catalog.abstract_type(col.attr_type),
+                    )
                     for col in view.columns.values()
                 ),
                 invariant=self.ctx.true,

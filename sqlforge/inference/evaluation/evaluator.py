@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 from sqlglot import exp
 
@@ -11,6 +11,7 @@ from sqlforge.inference.context import Formula, Kind
 from sqlforge.inference.exception import StarNotExpanded, UnknownColumn
 from sqlforge.inference.relation import Composite, Subquery
 
+from .env import Env
 from .notebook import ALL_NULL, ALL_SET, CONCAT, DOTTED_FIELD, PRED, UNKNOWN, Notebook
 from .structures import KeyedItem, Opaque, Pred, Scalar, Tuple, Value
 from .syntax import (
@@ -24,10 +25,7 @@ from .syntax import (
     is_strict_binary_predicate,
     quantifier,
 )
-from .utils import same_shape, to_value
-
-if TYPE_CHECKING:
-    from .env import Env
+from .utils import same_type, to_value
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,7 +65,7 @@ class Evaluator:
                     c = self.env.item(alias).col(col)
                 except KeyError:
                     raise UnknownColumn((alias, col)) from None
-                return to_value(c.shape, c.null, e)
+                return to_value(c.type, c.null, e)
 
             case exp.TableColumn(name=alias):
                 item = self.env.item(alias)
@@ -75,9 +73,9 @@ class Evaluator:
 
             case exp.Dot(this=base, expression=field):
                 match self.eval(base):
-                    case Opaque(null=null, shape=shape, key=key):
-                        shape = (
-                            dict(shape.fields) if isinstance(shape, Composite) else {}
+                    case Opaque(null=null, type=type, key=key):
+                        type = (
+                            dict(type.fields) if isinstance(type, Composite) else {}
                         ).get(field.name, "unknown")
 
                         null = null | (
@@ -87,7 +85,7 @@ class Evaluator:
                                 | (self.notebook.null(DOTTED_FIELD, e))
                             )
                         )
-                        return to_value(shape, null, e)
+                        return to_value(type, null, e)
 
                     case _:  # (ROW(a, b)).f1: rare, stay unknown
                         return Opaque(ctx.fresh(Kind.MAYBE), "unknown", e)
@@ -104,20 +102,23 @@ class Evaluator:
                 return Opaque(ctx.param(this.to_py()), "unknown", e)
 
             case exp.Null():
-                return Scalar(ctx.true, e)
+                return Scalar(ctx.true, "untyped", e)
+
+            case exp.Literal(is_string=True):
+                return Scalar(ctx.false, "untyped", e)
 
             case _ if is_non_null_constant(e):
-                return Scalar(ctx.false, e)
+                return Scalar(ctx.false, "scalar", e)
 
             case exp.Count():
-                return Scalar(ctx.false, e)
+                return Scalar(ctx.false, "scalar", e)
 
             case exp.Select() | exp.SetOperation():  # scalar subquery
                 sub = self._subquery(e)
                 cols = sub.relation.columns
                 # TODO: verify scalar_null is accurate
                 return to_value(
-                    cols[0].shape if len(cols) == 1 else "unknown", sub.scalar_null, e
+                    cols[0].type if len(cols) == 1 else "unknown", sub.scalar_null, e
                 )
 
             case exp.Expr(this=head, expressions=tail) if isinstance(
@@ -125,7 +126,7 @@ class Evaluator:
             ):
                 options = [(x, self.eval(x)) for x in [head, *tail]]
                 return to_value(
-                    same_shape([(x, v.shape) for x, v in options]),
+                    same_type([(x, v.type) for x, v in options]),
                     ctx.all(v.null for _, v in options),
                     e,
                 )
@@ -133,36 +134,38 @@ class Evaluator:
             case exp.Nullif(this=left, expression=right):
                 l, r = self.eval(left), self.eval(right)
                 null = l.null | self._compare_values(exp.EQ, l, r).t
-                return to_value(l.shape, null, e)
+                return to_value(l.type, null, e)
 
             case exp.Case():
                 arms = [(taken, x, self.eval(x)) for taken, x in self._case(e)]
                 null = ctx.any(taken & v.null for taken, _, v in arms)
-                return to_value(same_shape([(x, v.shape) for _, x, v in arms]), null, e)
+                return to_value(same_type([(x, v.type) for _, x, v in arms]), null, e)
 
             case _ if is_boolean_expr(e):
-                return Scalar(self.pred(e).as_null, e)
+                return Scalar(self.pred(e).as_null, "scalar", e)
 
             case exp.Neg(this=this) | exp.BitwiseNot(this=this):
-                return Scalar(self.eval(this).null, e)
+                return Scalar(self.eval(this).null, "scalar", e)
 
             case exp.Cast(this=this, to=to):
                 if (
                     to.this != exp.DataType.Type.USERDEFINED
                 ):  # TODO: Some user defined type are wrongly parsed as builtin
-                    shape = "scalar"
+                    type = "scalar"
                 else:
                     fold = lambda i: i.this if i.quoted else i.this.lower()
                     match to.args["kind"]:
                         case exp.Identifier() as name:
-                            shape = self.catalog.shape(PGKey((None, fold(name))))
+                            type = self.catalog.abstract_type(PGKey((None, fold(name))))
                         case exp.Dot(
                             this=exp.Identifier() as ns,
                             expression=exp.Identifier() as name,
                         ):
-                            shape = self.catalog.shape(PGKey((fold(ns), fold(name))))
+                            type = self.catalog.abstract_type(
+                                PGKey((fold(ns), fold(name)))
+                            )
                         case _:
-                            shape = "unknown"
+                            type = "unknown"
 
                 try:
                     value = self.eval(this)
@@ -172,7 +175,7 @@ class Evaluator:
                         return KeyedItem(self.env.item(this.table), this)
                     raise
 
-                return value.cast(shape, e)
+                return value.cast(type, e)
 
             case exp.DPipe(this=l, expression=r):
                 null = self.notebook.null(CONCAT, e) & (
@@ -183,11 +186,12 @@ class Evaluator:
             case _ if is_strict_binary_operator(e):
                 return Scalar(
                     self.eval(e.this).null | self.eval(e.expression).null,
+                    "scalar",
                     e,
                 )
 
             case exp.Array():
-                return Scalar(ctx.false, e)
+                return Scalar(ctx.false, "scalar", e)
 
             case (
                 exp.CurrentDate()
@@ -196,7 +200,7 @@ class Evaluator:
                 | exp.Localtime()
                 | exp.Localtimestamp()
             ):
-                return Scalar(ctx.false, e)
+                return Scalar(ctx.false, "scalar", e)
 
             case exp.Star():
                 raise StarNotExpanded("* must be expanded")

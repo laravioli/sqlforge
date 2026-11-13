@@ -2,26 +2,37 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from typing import Literal
 
 from sqlforge.inference.structures import Oid
 
 from .context import Context, Formula, Kind
 from .lattice import Nullability
-from .structures import Array, ColumnResult, Composite, Shape
+from .structures import ColumnResult
 
 type Alias = str
 type Column = str
 type ColKey = tuple[Alias, Column]  # alias.column
 
 
-def support(fs: Sequence[Formula]):
-    return set().union(*(f.support for f in fs))
+@dataclass(frozen=True, slots=True)
+class Composite:
+    fields: tuple[tuple[str, AbstractType], ...]
+    stored: Oid | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Array:
+    elem: AbstractType
+
+
+type AbstractType = Composite | Array | Literal["scalar", "untyped", "unknown"]
 
 
 @dataclass(frozen=True, slots=True)
 class Col:
     null: Formula
-    shape: Shape
+    type: AbstractType
 
     def map(self, f: Callable[[Formula], Formula]) -> Col:  # rename, copy, pad
         """transform null formula"""
@@ -30,24 +41,23 @@ class Col:
     @property
     def stored(self) -> Oid | None:
         """the table whose rows the values are (for an array: its elements), if any"""
-        match self.shape:
+        match self.type:
             case Composite(stored=table) | Array(elem=Composite(stored=table)):
                 return table
         return None
 
     @property
-    def unstored(self) -> Shape:
-        return _unstored(self.shape)
+    def unstored(self) -> AbstractType:
+        return _unstored(self.type)
 
 
-def _unstored(shape: Shape) -> Shape:
-    """return a Shape with `composite.stored == None` for every composite"""
-    match shape:
+def _unstored(type: AbstractType) -> AbstractType:
+    match type:
         case Composite(fields=fields):
             return Composite(tuple((name, _unstored(s)) for name, s in fields))
         case Array(elem=elem):
             return Array(_unstored(elem))
-    return shape
+    return type
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,9 +162,9 @@ class Item:
         return tuple(c.null for c in self.columns)
 
     @property
-    def shape(self) -> Composite:
+    def type(self) -> Composite:
         return Composite(
-            tuple(zip(self.names, (c.shape for c in self.columns))), self.stored
+            tuple(zip(self.names, (c.type for c in self.columns))), self.stored
         )
 
     def col(self, column: Column):
@@ -280,3 +290,7 @@ class StoredView:
     @property
     def support(self):
         return support(self.formulas)
+
+
+def support(fs: Sequence[Formula]):
+    return set().union(*(f.support for f in fs))

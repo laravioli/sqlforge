@@ -19,8 +19,7 @@ from sqlforge.introspection.structures import (
     PseudoType,
 )
 
-from .relation import ViewStore
-from .structures import Array, Composite, Shape
+from .relation import AbstractType, Array, Composite, ViewStore
 
 PGKey = NewType("PGKey", tuple[str | None, str])
 
@@ -40,7 +39,7 @@ class Catalog:
         self._sources: dict[tuple[str, str], Table | View] = {
             (s.ns, s.name): s for s in sources(pg_types)
         }
-        self._shapes: dict[Oid, Shape] = {}
+        self._abstract_types: dict[Oid, AbstractType] = {}
 
     def _resolve[T](
         self, types: dict[tuple[str, str], T], ns: str | None, typ: str
@@ -60,27 +59,29 @@ class Catalog:
         """
         return self._resolve(self._sources, key[0], key[1])
 
-    def shape(self, key: int | PGKey) -> Shape:
+    def abstract_type(self, key: int | PGKey) -> AbstractType:
         if not isinstance(key, int):
             pg_type = self.pg_type(key)
             if pg_type is None:
                 return "unknown"
             key = pg_type.oid
 
-        s = self._shapes.get(key)
+        s = self._abstract_types.get(key)
         if s is None:
             t = self._unwrap_domain(key)
             if t is None or isinstance(t, PseudoType):
                 s = "unknown"
             elif isinstance(t, ArrayType):
-                s = Array(self.shape(t.elemtype))
+                s = Array(self.abstract_type(t.elemtype))
             elif not isinstance(t, CompositeType):
                 s = "scalar"
             else:
                 s = Composite(
-                    tuple((a.name, self.shape(a.attr_type)) for a in t.attributes)
+                    tuple(
+                        (a.name, self.abstract_type(a.attr_type)) for a in t.attributes
+                    )
                 )
-            self._shapes[key] = s
+            self._abstract_types[key] = s
         return s
 
     def _unwrap_domain(self, oid: Oid) -> PGType | None:

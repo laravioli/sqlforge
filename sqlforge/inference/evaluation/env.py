@@ -11,7 +11,6 @@ from sqlforge.inference.context import Context, Formula
 from sqlforge.inference.exception import UnknownColumn
 from sqlforge.inference.relation import Alias, Item, Row, Subquery
 
-from .evaluator import Evaluator
 from .notebook import Notebook
 
 type PredicateFormula = tuple[Formula, Formula]
@@ -36,9 +35,6 @@ class Env:
     scope: ScopeProtocol
     items: Mapping[Alias, Item]
     outer: Env | None
-
-    def evaluator(self):
-        return Evaluator(self)
 
     def bind(self, *rows: Row) -> Env:
         return replace(
