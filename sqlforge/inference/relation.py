@@ -20,6 +20,12 @@ class Composite:
     fields: tuple[tuple[str, AbstractType], ...]
     stored: Oid | None = None
 
+    def abstract_type(self, field: str) -> AbstractType:
+        for i, (n, _) in enumerate(self.fields):
+            if n == field:
+                return self.fields[i][1]
+        assert False
+
 
 @dataclass(frozen=True, slots=True)
 class Array:
@@ -78,11 +84,11 @@ class Relation:
         return tuple(c.null for c in self.columns)
 
     @property
-    def formulas(self):
+    def formulas(self) -> tuple[Formula, ...]:
         """
         [*nulls, invariant]
         """
-        return [*self.nulls, self.invariant]  # dont forget card when u add feature
+        return (*self.nulls, self.invariant)  # dont forget card when u add feature
 
     @property
     def support(self):
@@ -123,7 +129,34 @@ class Relation:
             self.invariant,
         )
 
-    def subquery(self, empty: bool | None):
+    def union(self, right: Relation) -> Relation:
+        ctx = self.ctx
+        side = ctx.fresh(Kind.UNION)
+        return Relation(
+            ctx,
+            names=self.names,
+            columns=tuple(
+                Col(
+                    (side & l.null) | (~side & r.null),
+                    l.type if l.type == r.type else l.unstored,
+                )
+                for l, r in zip(self.columns, right.columns, strict=True)
+            ),
+            invariant=(side.implies(self.invariant) & (~side).implies(right.invariant)),
+        )
+
+    def inter(self, right: Relation) -> Relation:
+        ctx = self.ctx
+        return Relation(
+            ctx=ctx,
+            names=self.names,
+            columns=self.columns,
+            invariant=self.invariant
+            & right.invariant
+            & ctx.all(l.equiv(r) for l, r in zip(self.nulls, right.nulls, strict=True)),
+        )
+
+    def subquery(self, empty: bool | None) -> Subquery:
         if empty is True:
             eps = self.ctx.true
         elif empty is False:
@@ -143,6 +176,18 @@ class Row:
     @staticmethod
     def unit(ctx: Context):
         return Row(items={}, invariant=ctx.true)
+
+    def cross(self, right: Row) -> Row:
+        return Row({**self.items, **right.items}, self.invariant & right.invariant)
+
+    def filter(self, on: Formula) -> Row:
+        return Row(self.items, self.invariant & on)
+
+    def pad(self, real: Formula) -> Row:
+        return Row(
+            {a: i.pad(real) for a, i in self.items.items()},
+            real.implies(self.invariant),
+        )
 
 
 @dataclass(frozen=True, slots=True)

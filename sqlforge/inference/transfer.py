@@ -6,52 +6,19 @@ from sqlglot import exp
 
 from .context import Context, Formula, Kind
 from .exception import Unsupported
-from .relation import Col, Relation, Row
+from .relation import Relation, Row
 
 
 def setop(node: exp.SetOperation, left: Relation, right: Relation) -> Relation:
     match node:
         case exp.Union():
-            return union(left, right)
+            return left.union(right)
         case exp.Intersect():
-            return intersection(left, right)
+            return left.inter(right)
         case exp.Except():
             return left
         case _:
             assert False
-
-
-def union(left: Relation, right: Relation) -> Relation:
-    ctx = left.ctx
-    side = ctx.fresh(Kind.UNION)
-    return Relation(
-        ctx=left.ctx,
-        names=left.names,
-        columns=tuple(
-            Col(
-                (side & l.null) | (~side & r.null),
-                l.type if l.type == r.type else l.unstored,
-            )
-            for l, r in zip(left.columns, right.columns, strict=True)
-        ),
-        invariant=(side.implies(left.invariant) & (~side).implies(right.invariant)),
-    )
-
-
-def intersection(left: Relation, right: Relation) -> Relation:
-    ctx = left.ctx
-    return Relation(
-        ctx=ctx,
-        names=left.names,
-        columns=left.columns,
-        invariant=left.invariant
-        & right.invariant
-        & ctx.all(l.equiv(r) for l, r in zip(left.nulls, right.nulls, strict=True)),
-    )
-
-
-def filter_(row: Row, on: Formula) -> Row:
-    return Row(row.items, row.invariant & on)
 
 
 class JoinKind(StrEnum):
@@ -76,20 +43,8 @@ class JoinKind(StrEnum):
         raise Unsupported(f"{side} {kind} JOIN")  # SEMI, ANTI, … are not Postgres
 
 
-def cross(left: Row, right: Row) -> Row:
-    return Row({**left.items, **right.items}, left.invariant & right.invariant)
-
-
-def _pad(row: Row, real: Formula) -> Row:
-    return Row(
-        {a: i.pad(real) for a, i in row.items.items()}, real.implies(row.invariant)
-    )
-
-
 def join(ctx: Context, expr: exp.Join, left: Row, right: Row, on: Formula) -> Row:
     kind = JoinKind.from_expr(expr)
     ml = ctx.fresh(Kind.MATCH) if kind in (JoinKind.RIGHT, JoinKind.FULL) else ctx.true
     mr = ctx.fresh(Kind.MATCH) if kind in (JoinKind.LEFT, JoinKind.FULL) else ctx.true
-    return filter_(
-        cross(_pad(left, ml), _pad(right, mr)), (ml | mr) & (ml & mr).implies(on)
-    )
+    return left.pad(ml).cross(right.pad(mr)).filter((ml | mr) & (ml & mr).implies(on))

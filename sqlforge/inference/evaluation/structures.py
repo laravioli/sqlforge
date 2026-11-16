@@ -9,7 +9,7 @@ from sqlglot import exp
 
 from sqlforge.inference.catalog import Composite
 from sqlforge.inference.context import Context, Formula, Kind
-from sqlforge.inference.relation import AbstractType, Array, Item
+from sqlforge.inference.relation import AbstractType, Array, Column, Item
 
 type NullFormula = Formula
 type PredicateFormula = tuple[Formula, Formula]
@@ -83,6 +83,9 @@ class KeyedItem:
     @property
     def fields(self):
         return self.item.nulls
+
+    def col(self, column: Column):
+        return self.item.col(column)
 
     def cast(self, type: AbstractType, key: exp.Expr):
         return _cast(self, type, self.null, key)

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from functools import reduce
 from typing import Protocol
 
 from sqlglot import exp
@@ -33,26 +33,23 @@ class Env:
     """
 
     scope: ScopeProtocol
-    items: Mapping[Alias, Item]
+    row: Row
     outer: Env | None
 
-    def bind(self, *rows: Row) -> Env:
-        return replace(
-            self,
-            items={a: i for row in rows for a, i in row.items.items()},
-        )
+    def bind(self, row: Row) -> Env:
+        return replace(self, row=row)
 
     def extend(self, *rows: Row) -> Env:
         return replace(
             self,
-            items={a: i for row in (self, *rows) for a, i in row.items.items()},
+            row=reduce(Row.cross, (self.row, *rows)),
         )
 
     def item(self, alias: Alias) -> Item:
         """the FROM item `alias`"""
         env: Env | None = self
         while env is not None:
-            if (item := env.items.get(alias)) is not None:
+            if (item := env.row.items.get(alias)) is not None:
                 return item
             env = env.outer
         raise UnknownColumn((alias, "*"))

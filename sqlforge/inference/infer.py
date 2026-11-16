@@ -69,7 +69,7 @@ class ScopedAnalyzer:
         from_ = select.args.get("from_")
         if from_ is None:
             return Row.unit(self.ctx)
-        return self._join(select, Env(self, {}, self.outer))
+        return self._join(select, Env(self, Row.unit(self.ctx), self.outer))
 
     def _join(self, expr: exp.Expr, env: Env) -> Row:
         """
@@ -99,7 +99,7 @@ class ScopedAnalyzer:
             # closed: the comma trees already finished, left: the one being built
             closed, left = acc
             if t.JoinKind.from_expr(join) is t.JoinKind.COMMA:
-                closed = t.cross(closed, left)
+                closed = closed.cross(left)
                 right = self._join(join.this, env.extend(closed))
                 return closed, right
 
@@ -107,20 +107,20 @@ class ScopedAnalyzer:
             on = join.args.get("on")
 
             if on is not None:
-                t_on, _ = Evaluator(env.bind(left, right)).pred(on)
+                t_on, _ = Evaluator(env.bind(left.cross(right))).pred(on)
             else:
                 t_on = self.ctx.true
             return closed, t.join(self.ctx, join, left, right, t_on)
 
         closed, tree = reduce(step, joins, (Row.unit(self.ctx), left))
-        return t.cross(closed, tree)
+        return closed.cross(tree)
 
     def _where(self, row: Row):
         where = self.scope.expression.args.get("where")
         if where is None:
             return row
-        t_where, _ = Evaluator(Env(self, row.items, self.outer)).pred(where.this)
-        return t.filter_(row, t_where)
+        t_where, _ = Evaluator(Env(self, row, self.outer)).pred(where.this)
+        return row.filter(t_where)
 
     def _group_by(self, row: Row):
         if is_plain_aggregate(self.scope.expression):  # type: ignore
@@ -136,7 +136,7 @@ class ScopedAnalyzer:
 
     def _project(self, row: Row) -> Relation:
         select = cast(exp.Select, self.scope.expression)
-        ev = Evaluator(Env(self, row.items, self.outer))
+        ev = Evaluator(Env(self, row, self.outer))
 
         return Relation(
             ctx=self.ctx,
