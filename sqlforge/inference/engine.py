@@ -6,16 +6,14 @@ import time
 from msgspec.structs import replace
 from sqlglot.errors import SqlglotError
 
-from sqlforge.inference.structures import PreparedSQL
-from sqlforge.introspection.structures import PGTypeRegister, ViewType
+from sqlforge.introspection.structures import PGTypeRegister, PreparedSQL, ViewType
 
 from .catalog import Catalog
 from .context import Context
 from .exception import ByPassed, Unsupported
 from .infer import Analyzer
-from .lattice import MAYBE_NULL
 from .prepare import prepare_sql
-from .structures import Analysis, AnalyzedSQL, ColumnResult
+from .structures.result import MAYBE_NULL, Analysis, AnalyzedSQL, ColumnResult
 
 logger = logging.getLogger(__name__)
 

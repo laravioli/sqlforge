@@ -1,7 +1,7 @@
 from collections.abc import Iterable
 
 from sqlforge.config import Format
-from sqlforge.inference.structures import AnalyzedSQL
+from sqlforge.inference.structures.result import AnalyzedSQL
 from sqlforge.introspection.structures import (
     ArrayType,
     BaseType,

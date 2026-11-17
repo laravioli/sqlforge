@@ -13,10 +13,10 @@ from .catalog import Catalog, PGKey, Table, View
 from .context import Context, Formula, Kind
 from .evaluation import Env, Evaluator, Notebook
 from .evaluation.syntax import is_join_group, is_plain_aggregate
-from .evaluation.utils import to_col
 from .exception import Unsupported
 from .prepare import prepare_view
-from .relation import Col, Relation, Row, Subquery, Template
+from .structures.col import Col
+from .structures.relation import Relation, Row, Subquery, Template
 
 logger = logging.getLogger(__name__)
 
@@ -43,8 +43,7 @@ class ScopedAnalyzer:
                 relation = t.setop(node, left, right)
             case node:
                 raise Unsupported(f"scope {type(node).__name__}")
-        keep = scope.is_correlated_subquery or scope.is_root
-        return relation if keep else relation.compress()
+        return relation
 
     def child(self, scope: Scope, outer: Env | None):
         """
@@ -141,7 +140,7 @@ class ScopedAnalyzer:
         return Relation(
             ctx=self.ctx,
             names=tuple(e.alias_or_name for e in select.selects),
-            columns=tuple(to_col(ev.eval(e)) for e in select.selects),
+            columns=tuple(ev.eval(e).col() for e in select.selects),
             invariant=row.invariant & self.ctx.all(self.side),
         )
 
@@ -281,7 +280,9 @@ class Analyzer:
 
         if template is None:
             relation = self.run(cte_scope)
-            template = self._cte_cache[cte_scope] = Template(relation)
+            template = self._cte_cache[cte_scope] = Template(
+                relation if cte_scope.is_correlated_subquery else relation.compress()
+            )
             return relation.row(alias)
 
         return template.materialize().row(alias)

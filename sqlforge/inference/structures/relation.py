@@ -1,69 +1,18 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Literal
 
-from sqlforge.inference.structures import Oid
+from sqlforge.inference.context import Context, Formula, Kind
+from sqlforge.introspection.structures import Oid
 
-from .context import Context, Formula, Kind
-from .lattice import Nullability
-from .structures import ColumnResult
+from .col import Col
+from .result import ColumnResult, Nullability
+from .types import Composite
 
 type Alias = str
 type Column = str
 type ColKey = tuple[Alias, Column]  # alias.column
-
-
-@dataclass(frozen=True, slots=True)
-class Composite:
-    fields: tuple[tuple[str, AbstractType], ...]
-    stored: Oid | None = None
-
-    def abstract_type(self, field: str) -> AbstractType:
-        for i, (n, _) in enumerate(self.fields):
-            if n == field:
-                return self.fields[i][1]
-        assert False
-
-
-@dataclass(frozen=True, slots=True)
-class Array:
-    elem: AbstractType
-
-
-type AbstractType = Composite | Array | Literal["scalar", "untyped", "unknown"]
-
-
-@dataclass(frozen=True, slots=True)
-class Col:
-    null: Formula
-    type: AbstractType
-
-    def map(self, f: Callable[[Formula], Formula]) -> Col:  # rename, copy, pad
-        """transform null formula"""
-        return replace(self, null=f(self.null))
-
-    @property
-    def stored(self) -> Oid | None:
-        """the table whose rows the values are (for an array: its elements), if any"""
-        match self.type:
-            case Composite(stored=table) | Array(elem=Composite(stored=table)):
-                return table
-        return None
-
-    @property
-    def unstored(self) -> AbstractType:
-        return _unstored(self.type)
-
-
-def _unstored(type: AbstractType) -> AbstractType:
-    match type:
-        case Composite(fields=fields):
-            return Composite(tuple((name, _unstored(s)) for name, s in fields))
-        case Array(elem=elem):
-            return Array(_unstored(elem))
-    return type
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,7 +46,7 @@ class Relation:
     def result(self) -> tuple[ColumnResult, ...]:
         sat, inv = self.ctx.sat, self.invariant
         return tuple(
-            ColumnResult(Nullability(sat(inv & c.null), sat(inv & ~c.null)), c.stored)
+            ColumnResult(Nullability(sat(inv & c.null), sat(inv & ~c.null)))
             for c in self.columns
         )
 
@@ -108,7 +57,12 @@ class Relation:
             if not self.ctx.is_global(v)
         }
         return (
-            replace(self, invariant=self.ctx.bdd.exist(hidden, self.invariant))
+            Relation(
+                self.ctx,
+                self.names,
+                self.columns,
+                self.ctx.bdd.exist(hidden, self.invariant),
+            )
             if hidden
             else self
         )
@@ -138,7 +92,7 @@ class Relation:
             columns=tuple(
                 Col(
                     (side & l.null) | (~side & r.null),
-                    l.type if l.type == r.type else l.unstored,
+                    l.type,
                 )
                 for l, r in zip(self.columns, right.columns, strict=True)
             ),
@@ -208,9 +162,7 @@ class Item:
 
     @property
     def type(self) -> Composite:
-        return Composite(
-            tuple(zip(self.names, (c.type for c in self.columns))), self.stored
-        )
+        return Composite(tuple(zip(self.names, (c.type for c in self.columns))))
 
     def col(self, column: Column):
         return self.columns[self._index[column]]

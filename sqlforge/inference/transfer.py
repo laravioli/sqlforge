@@ -6,7 +6,7 @@ from sqlglot import exp
 
 from .context import Context, Formula, Kind
 from .exception import Unsupported
-from .relation import Relation, Row
+from .structures.relation import Relation, Row
 
 
 def setop(node: exp.SetOperation, left: Relation, right: Relation) -> Relation:

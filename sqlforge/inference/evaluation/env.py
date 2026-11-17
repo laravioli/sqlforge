@@ -9,7 +9,7 @@ from sqlglot import exp
 from sqlforge.inference.catalog import Catalog
 from sqlforge.inference.context import Context, Formula
 from sqlforge.inference.exception import UnknownColumn
-from sqlforge.inference.relation import Alias, Item, Row, Subquery
+from sqlforge.inference.structures.relation import Alias, Item, Row, Subquery
 
 from .notebook import Notebook
 

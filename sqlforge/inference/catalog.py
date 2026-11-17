@@ -19,7 +19,8 @@ from sqlforge.introspection.structures import (
     PseudoType,
 )
 
-from .relation import AbstractType, Array, Composite, ViewStore
+from .structures.relation import ViewStore
+from .structures.types import AbstractType, Array, Composite
 
 PGKey = NewType("PGKey", tuple[str | None, str])
 
@@ -79,7 +80,8 @@ class Catalog:
                 s = Composite(
                     tuple(
                         (a.name, self.abstract_type(a.attr_type)) for a in t.attributes
-                    )
+                    ),
+                    key,
                 )
             self._abstract_types[key] = s
         return s

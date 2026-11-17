@@ -9,23 +9,38 @@ from sqlglot import exp
 from sqlforge.inference.catalog import Catalog, PGKey
 from sqlforge.inference.context import Formula, Kind
 from sqlforge.inference.exception import StarNotExpanded, UnknownColumn
-from sqlforge.inference.relation import Composite, Subquery
+from sqlforge.inference.structures.eval import (
+    AbstractType,
+    Composite,
+    CompositeV,
+    Pred,
+    Scalar,
+    Tuple,
+    Unknown,
+    Value,
+    to_value,
+)
 
 from .env import Env
 from .notebook import ALL_NULL, ALL_SET, CONCAT, DOTTED_FIELD, PRED, UNKNOWN, Notebook
-from .structures import KeyedItem, Opaque, Pred, Scalar, Tuple, Value
 from .syntax import (
     Comparison,
     is_boolean_expr,
     is_cast_row,
     is_comparison,
+    is_empty_value,
     is_non_null_constant,
     is_row,
     is_strict_binary_operator,
     is_strict_binary_predicate,
     quantifier,
 )
-from .utils import same_type, to_value
+
+
+def same_type(options: Sequence[tuple[exp.Expr, AbstractType]]) -> AbstractType:
+    """CASE, COALESCE, ARRAY[...]: the type of every option that may give a value"""
+    types: set[AbstractType] = {s for x, s in options if not is_empty_value(x)}
+    return types.pop() if len(types) == 1 else "unknown"
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,11 +84,11 @@ class Evaluator:
 
             case exp.TableColumn(name=alias):
                 item = self.env.item(alias)
-                return KeyedItem(item, e)
+                return CompositeV.build(item, e)
 
             case exp.Dot(this=base, expression=field):
                 match self.eval(base):
-                    case Opaque(null=null, type=type, key=key):
+                    case Unknown(null=null, type=type, key=key):
                         type = (
                             dict(type.fields) if isinstance(type, Composite) else {}
                         ).get(field.name, "unknown")
@@ -88,18 +103,18 @@ class Evaluator:
                         return to_value(type, null, e)
 
                     case _:  # (ROW(a, b)).f1: rare, stay unknown
-                        return Opaque(ctx.fresh(Kind.MAYBE), "unknown", e)
+                        return Unknown(ctx.fresh(Kind.MAYBE), e)
 
             case _ if is_row(e):
                 return Tuple(
-                    self.ctx.false, e.expressions, lambda expr: self.eval(expr).null, e
+                    self.ctx.false, e, e.expressions, lambda expr: self.eval(expr).null
                 )
 
             case exp.Subquery(this=this):
                 return self.eval(this)  # unwrap
 
             case exp.Parameter(this=this):
-                return Opaque(ctx.param(this.to_py()), "unknown", e)
+                return Unknown(ctx.param(this.to_py()), e)
 
             case exp.Null():
                 return Scalar(ctx.true, "untyped", e)
@@ -172,7 +187,7 @@ class Evaluator:
                 except StarNotExpanded:
                     this = this.unnest()
                     if isinstance(this, exp.Column) and this.is_star and this.table:
-                        return KeyedItem(self.env.item(this.table), this)
+                        return CompositeV.build(self.env.item(this.table), this)
                     raise
 
                 return value.cast(type, e)
@@ -181,7 +196,7 @@ class Evaluator:
                 null = self.notebook.null(CONCAT, e) & (
                     self.eval(l).null | self.eval(r).null
                 )
-                return Opaque(null, "unknown", e)
+                return Unknown(null, e)
 
             case _ if is_strict_binary_operator(e):
                 return Scalar(
@@ -207,10 +222,10 @@ class Evaluator:
 
             # this block should stay here
             case exp.Func():
-                return Opaque(self._func(e), "unknown", e)
+                return Unknown(self._func(e), e)
 
             case _:
-                return Opaque(ctx.fresh(Kind.MAYBE), "unknown", e)
+                return Unknown(ctx.fresh(Kind.MAYBE), e)
 
     def pred(self, e: exp.Expr) -> Pred:
         ctx = self.ctx
@@ -320,7 +335,7 @@ class Evaluator:
                     self._not_distinct(x, y) for x, y in zip(lk, rk, strict=True)
                 )
 
-            case Tuple() | KeyedItem(), Tuple() | KeyedItem():
+            case Tuple() | CompositeV(), Tuple() | CompositeV():
                 same_nulls = self.ctx.all(
                     (nl & nr) | (~nl & ~nr)
                     for nl, nr in zip(l.fields, r.fields, strict=True)
@@ -481,7 +496,7 @@ class Evaluator:
             case exp.Null():
                 match self.eval(left):
                     case (
-                        KeyedItem(null=null, fields=fields)
+                        CompositeV(null=null, fields=fields)
                         | Tuple(null=null, fields=fields)
                     ):
                         return Pred.binary(
@@ -493,7 +508,7 @@ class Evaluator:
                     case Scalar(null=null):
                         return Pred.binary(null if not negate else ~null)
 
-                    case Opaque(null=null, key=key):
+                    case Unknown(null=null, key=key):
                         return Pred.binary(
                             null | self.notebook.holds(ALL_NULL, key)
                             if not negate
@@ -557,7 +572,7 @@ class Evaluator:
     def _func(self, e: exp.Func):
         return self.ctx.fresh(Kind.MAYBE)
 
-    def _subquery(self, expr: exp.Select | exp.SetOperation) -> Subquery:
+    def _subquery(self, expr: exp.Select | exp.SetOperation):
         sub = self.env.scope.subquery(expr, self.env)
         self.env.scope.side.append((~sub.empty).implies(sub.relation.invariant))
         return sub

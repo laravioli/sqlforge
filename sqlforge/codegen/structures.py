@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Protocol
 
 from sqlforge.config import Format
-from sqlforge.inference.structures import AnalyzedSQL, Nullability
+from sqlforge.inference.structures.result import AnalyzedSQL, Nullability
 from sqlforge.introspection.structures import Oid, PGTypeRegister
 from sqlforge.structures import TransformedSQL
 from sqlforge.utils import normalize_name

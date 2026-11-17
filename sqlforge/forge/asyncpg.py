@@ -5,7 +5,7 @@ from sqlglot import exp
 from sqlforge.codegen.asyncpg import Codegen
 from sqlforge.config import Config
 from sqlforge.errors import DriverError
-from sqlforge.inference.structures import AnalyzedSQL
+from sqlforge.inference.structures.result import AnalyzedSQL
 from sqlforge.introspection.structures import PGTypeRegister
 from sqlforge.structures import SQL, TransformedSQL
 from sqlforge.utils import isidentifier
