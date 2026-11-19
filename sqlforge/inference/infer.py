@@ -15,8 +15,9 @@ from .evaluation import Env, Evaluator, Notebook
 from .evaluation.syntax import is_join_group, is_plain_aggregate
 from .exception import Unsupported
 from .prepare import prepare_view
-from .structures.col import Col
+from .structures.col import fresh_col
 from .structures.relation import Relation, Row, Subquery, Template
+from .structures.types import Composite
 
 logger = logging.getLogger(__name__)
 
@@ -136,12 +137,14 @@ class ScopedAnalyzer:
     def _project(self, row: Row) -> Relation:
         select = cast(exp.Select, self.scope.expression)
         ev = Evaluator(Env(self, row, self.outer))
+        values = [ev.eval(e) for e in select.selects]  # side-effect : self.side
+        invariant = row.invariant & self.ctx.all(self.side)
 
         return Relation(
             ctx=self.ctx,
             names=tuple(e.alias_or_name for e in select.selects),
-            columns=tuple(ev.eval(e).col() for e in select.selects),
-            invariant=row.invariant & self.ctx.all(self.side),
+            columns=tuple(v.to_col() for v in values),
+            invariant=invariant,
         )
 
     @cached_property
@@ -205,16 +208,18 @@ class Analyzer:
         match source:
             # tables and views are the only sources of stored oid
             case Table() as table:
-                return self._table_relation(table).row(alias, table.oid)
+                type = cast(Composite, self.catalog.abstract_type(table.oid))
+                return self._table_relation(table).row(alias, True, type)
 
             case View() as view:
                 template = self._view_cache.get(key)
+                type = cast(Composite, self.catalog.abstract_type(view.oid))
                 if template is not None:
-                    return template.materialize().row(alias, view.oid)
+                    return template.materialize().row(alias, True, type)
 
                 relation = self._view_relation(view)
                 self._view_cache[key] = Template(relation)
-                return relation.row(alias, view.oid)
+                return relation.row(alias, True, type)
 
             case None:
                 raise Unsupported(f"Unknown source {key}")
@@ -225,17 +230,17 @@ class Analyzer:
             ctx=self.ctx,
             names=tuple(source.columns.keys()),
             columns=tuple(
-                Col(
+                fresh_col(
                     self.ctx.fresh(Kind.BASE)
                     if source.maybe_null(col.name)
                     else self.ctx.false,
                     self.catalog.abstract_type(col.attr_type),
+                    self.ctx,
                 )
                 for col in source.columns.values()
             ),
             invariant=self.ctx.true,
         )
-        # compression is not needed
 
     def _view_relation(self, view: View) -> Relation:
         key = view.oid
@@ -263,9 +268,10 @@ class Analyzer:
                 ctx=self.ctx,
                 names=tuple(view.columns),
                 columns=tuple(
-                    Col(
+                    fresh_col(
                         self.ctx.fresh(Kind.MAYBE),
                         self.catalog.abstract_type(col.attr_type),
+                        self.ctx,
                     )
                     for col in view.columns.values()
                 ),

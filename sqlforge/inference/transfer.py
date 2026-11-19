@@ -16,9 +16,9 @@ def setop(node: exp.SetOperation, left: Relation, right: Relation) -> Relation:
         case exp.Intersect():
             return left.inter(right)
         case exp.Except():
-            return left
+            return left.except_(right)
         case _:
-            assert False
+            raise AssertionError()
 
 
 class JoinKind(StrEnum):

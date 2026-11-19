@@ -6,6 +6,7 @@ import time
 from msgspec.structs import replace
 from sqlglot.errors import SqlglotError
 
+from sqlforge.introspection.catalog import DEFAULT_SEARCH_PATH
 from sqlforge.introspection.structures import PGTypeRegister, PreparedSQL, ViewType
 
 from .catalog import Catalog
@@ -19,8 +20,12 @@ logger = logging.getLogger(__name__)
 
 
 class Engine:
-    def __init__(self, pg_types: PGTypeRegister):
-        self.catalog = Catalog(pg_types)
+    def __init__(
+        self,
+        pg_types: PGTypeRegister,
+        search_path: tuple[str, ...] = DEFAULT_SEARCH_PATH,
+    ):
+        self.catalog = Catalog(pg_types, search_path)
 
     def analyze(self, statements: list[PreparedSQL]) -> list[AnalyzedSQL]:
 

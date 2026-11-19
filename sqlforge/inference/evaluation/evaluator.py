@@ -9,17 +9,20 @@ from sqlglot import exp
 from sqlforge.inference.catalog import Catalog, PGKey
 from sqlforge.inference.context import Formula, Kind
 from sqlforge.inference.exception import StarNotExpanded, UnknownColumn
+from sqlforge.inference.structures.col import CCol
 from sqlforge.inference.structures.eval import (
     AbstractType,
-    Composite,
     CompositeV,
     Pred,
     Scalar,
     Tuple,
     Unknown,
     Value,
+    load,
+    pick,
     to_value,
 )
+from sqlforge.inference.structures.types import common_type
 
 from .env import Env
 from .notebook import ALL_NULL, ALL_SET, CONCAT, DOTTED_FIELD, PRED, UNKNOWN, Notebook
@@ -35,12 +38,6 @@ from .syntax import (
     is_strict_binary_predicate,
     quantifier,
 )
-
-
-def same_type(options: Sequence[tuple[exp.Expr, AbstractType]]) -> AbstractType:
-    """CASE, COALESCE, ARRAY[...]: the type of every option that may give a value"""
-    types: set[AbstractType] = {s for x, s in options if not is_empty_value(x)}
-    return types.pop() if len(types) == 1 else "unknown"
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,19 +77,17 @@ class Evaluator:
                     c = self.env.item(alias).col(col)
                 except KeyError:
                     raise UnknownColumn((alias, col)) from None
-                return to_value(c.type, c.null, e)
+                return load(c, e)
 
             case exp.TableColumn(name=alias):
-                item = self.env.item(alias)
-                return CompositeV.build(item, e)
+                return CompositeV.from_item(self.env.item(alias), e)
 
             case exp.Dot(this=base, expression=field):
                 match self.eval(base):
-                    case Unknown(null=null, type=type, key=key):
-                        type = (
-                            dict(type.fields) if isinstance(type, Composite) else {}
-                        ).get(field.name, "unknown")
+                    case CompositeV() as v:
+                        return v.field(v.type.index(field.name), e)
 
+                    case Unknown(null=null, type=type, key=key):
                         null = null | (
                             ~self.notebook.holds(ALL_SET, key)
                             & (
@@ -100,15 +95,13 @@ class Evaluator:
                                 | (self.notebook.null(DOTTED_FIELD, e))
                             )
                         )
-                        return to_value(type, null, e)
+                        return Unknown(null, e)
 
                     case _:  # (ROW(a, b)).f1: rare, stay unknown
                         return Unknown(ctx.fresh(Kind.MAYBE), e)
 
             case _ if is_row(e):
-                return Tuple(
-                    self.ctx.false, e, e.expressions, lambda expr: self.eval(expr).null
-                )
+                return Tuple(self.ctx.false, e, e.expressions, self.eval)
 
             case exp.Subquery(this=this):
                 return self.eval(this)  # unwrap
@@ -131,30 +124,38 @@ class Evaluator:
             case exp.Select() | exp.SetOperation():  # scalar subquery
                 sub = self._subquery(e)
                 cols = sub.relation.columns
-                # TODO: verify scalar_null is accurate
+                if len(cols) == 1 and isinstance(c := cols[0], CCol):
+                    return CompositeV(sub.scalar_null, c.type, e, c.stored, c.fields)
                 return to_value(
-                    cols[0].type if len(cols) == 1 else "unknown", sub.scalar_null, e
+                    cols[0].type if len(cols) == 1 else "unknown",
+                    sub.scalar_null,
+                    e,
+                    self.ctx,
                 )
 
             case exp.Expr(this=head, expressions=tail) if isinstance(
                 e, (exp.Coalesce, exp.Greatest, exp.Least)
             ):
                 options = [(x, self.eval(x)) for x in [head, *tail]]
-                return to_value(
-                    same_type([(x, v.type) for x, v in options]),
-                    ctx.all(v.null for _, v in options),
-                    e,
-                )
+                type = same_type([(x, v.type) for x, v in options])
+                null = ctx.all(v.null for _, v in options)
+                if isinstance(e, exp.Coalesce):  # the first argument that isn't NULL
+                    return pick(type, null, [(~v.null, v) for _, v in options], e, ctx)
+                # GREATEST, LEAST: which argument wins depends on the values
+                return to_value(type, null, e, ctx)
 
             case exp.Nullif(this=left, expression=right):
                 l, r = self.eval(left), self.eval(right)
                 null = l.null | self._compare_values(exp.EQ, l, r).t
-                return to_value(l.type, null, e)
+                if isinstance(l, CompositeV):  # l itself, or NULL
+                    return CompositeV(null, l.type, e, l.stored, l.fields)
+                return to_value(r.type if l.type == "untyped" else l.type, null, e, ctx)
 
             case exp.Case():
                 arms = [(taken, x, self.eval(x)) for taken, x in self._case(e)]
                 null = ctx.any(taken & v.null for taken, _, v in arms)
-                return to_value(same_type([(x, v.type) for _, x, v in arms]), null, e)
+                type = same_type([(x, v.type) for _, x, v in arms])
+                return pick(type, null, [(taken, v) for taken, _, v in arms], e, ctx)
 
             case _ if is_boolean_expr(e):
                 return Scalar(self.pred(e).as_null, "scalar", e)
@@ -163,9 +164,8 @@ class Evaluator:
                 return Scalar(self.eval(this).null, "scalar", e)
 
             case exp.Cast(this=this, to=to):
-                if (
-                    to.this != exp.DataType.Type.USERDEFINED
-                ):  # TODO: Some user defined type are wrongly parsed as builtin
+                if to.this != exp.DataType.Type.USERDEFINED:
+                    # TODO: Some user defined type are wrongly parsed as builtin
                     type = "scalar"
                 else:
                     fold = lambda i: i.this if i.quoted else i.this.lower()
@@ -186,11 +186,13 @@ class Evaluator:
                     value = self.eval(this)
                 except StarNotExpanded:
                     this = this.unnest()
-                    if isinstance(this, exp.Column) and this.is_star and this.table:
-                        return CompositeV.build(self.env.item(this.table), this)
-                    raise
+                    if not (
+                        isinstance(this, exp.Column) and this.is_star and this.table
+                    ):
+                        raise
+                    value = CompositeV.from_item(self.env.item(this.table), this)
 
-                return value.cast(type, e)
+                return value.cast(type, e, ctx)
 
             case exp.DPipe(this=l, expression=r):
                 null = self.notebook.null(CONCAT, e) & (
@@ -336,9 +338,9 @@ class Evaluator:
                 )
 
             case Tuple() | CompositeV(), Tuple() | CompositeV():
+                ln, rn = l.nulls, r.nulls
                 same_nulls = self.ctx.all(
-                    (nl & nr) | (~nl & ~nr)
-                    for nl, nr in zip(l.fields, r.fields, strict=True)
+                    (nl & nr) | (~nl & ~nr) for nl, nr in zip(ln, rn)
                 )
                 return same_nulls & self.notebook.compare(exp.EQ, l.key, r.key)
 
@@ -425,9 +427,9 @@ class Evaluator:
                 can_null = any(ctx.sat(sub.relation.invariant & n) for n in sub.nulls)
                 match self.eval(left):
                     case Tuple(
-                        fields=fields
+                        nulls=nulls
                     ):  # written ROW(...): one NULL-ness per field
-                        lnulls = fields
+                        lnulls = nulls
                     case l:
                         lnulls = [l.null]
                 return self._quantify_unseen(
@@ -496,13 +498,13 @@ class Evaluator:
             case exp.Null():
                 match self.eval(left):
                     case (
-                        CompositeV(null=null, fields=fields)
-                        | Tuple(null=null, fields=fields)
+                        CompositeV(null=null, nulls=nulls)
+                        | Tuple(null=null, nulls=nulls)
                     ):
                         return Pred.binary(
-                            null | self.ctx.all(fields)
+                            null | self.ctx.all(nulls)
                             if not negate
-                            else ~null & self.ctx.all(~f for f in fields)
+                            else ~null & self.ctx.all(~f for f in nulls)
                         )
 
                     case Scalar(null=null):
@@ -576,3 +578,11 @@ class Evaluator:
         sub = self.env.scope.subquery(expr, self.env)
         self.env.scope.side.append((~sub.empty).implies(sub.relation.invariant))
         return sub
+
+
+def same_type(options: Sequence[tuple[exp.Expr, AbstractType]]) -> AbstractType:
+    """CASE, COALESCE, ARRAY[...]: the type of every option that may give a value, else the type"""
+    types: set[AbstractType] = {s for x, s in options if not is_empty_value(x)}
+    if len(types) == 1 and "untyped" not in types:
+        return types.pop()
+    return common_type(s for _, s in options)

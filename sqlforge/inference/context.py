@@ -123,6 +123,15 @@ class Context:
             cp = [self.bdd.copy(f, dest_bdd) for f in fs]
         return cp
 
+    def substitute(self, definitions: dict[str, Formula], f: Formula) -> Formula:
+        """bdd.let, without its cost for constants and single variables"""
+        v = f.var
+        if v is None:  # a constant
+            return f
+        if f == self.bdd.var(v):  # a single variable
+            return definitions.get(v, f)
+        return self.bdd.let(definitions, f)
+
     @contextmanager
     def reordering_off(self):
         try:

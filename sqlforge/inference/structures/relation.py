@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
+from functools import cached_property
 
 from sqlforge.inference.context import Context, Formula, Kind
 from sqlforge.introspection.structures import Oid
 
-from .col import Col
+from .col import Col, matched, merge
 from .result import ColumnResult, Nullability
 from .types import Composite
 
@@ -35,9 +36,13 @@ class Relation:
     @property
     def formulas(self) -> tuple[Formula, ...]:
         """
-        [*nulls, invariant]
+        [*every column formula, nested ones included, invariant]
         """
-        return (*self.nulls, self.invariant)  # dont forget card when u add feature
+        # NOTE: dont forget card when u add feature
+        return (
+            *[f for c in self.columns for f in c.formulas()],
+            self.invariant,
+        )
 
     @property
     def support(self):
@@ -53,7 +58,10 @@ class Relation:
     def compress(self):
         hidden = {
             v
-            for v in (self.invariant.support - support(self.nulls))
+            for v in (
+                self.invariant.support
+                - support(f for c in self.columns for f in c.formulas())
+            )
             if not self.ctx.is_global(v)
         }
         return (
@@ -67,7 +75,7 @@ class Relation:
             else self
         )
 
-    def row(self, alias: str, stored: Oid | None = None):
+    def row(self, alias: str, stored: bool = False, type: Composite | None = None):
         columns = self.columns
         names = self.names
         return Row(
@@ -77,6 +85,7 @@ class Relation:
                     columns,
                     self.ctx.false,
                     stored,
+                    type,
                     {name: names.index(name) for name in names},
                 )
             },
@@ -86,16 +95,15 @@ class Relation:
     def union(self, right: Relation) -> Relation:
         ctx = self.ctx
         side = ctx.fresh(Kind.UNION)
+        with ctx.reordering_off():
+            columns = tuple(
+                merge(side, *matched(l, r, ctx))
+                for l, r in zip(self.columns, right.columns, strict=True)
+            )
         return Relation(
             ctx,
             names=self.names,
-            columns=tuple(
-                Col(
-                    (side & l.null) | (~side & r.null),
-                    l.type,
-                )
-                for l, r in zip(self.columns, right.columns, strict=True)
-            ),
+            columns=columns,
             invariant=(side.implies(self.invariant) & (~side).implies(right.invariant)),
         )
 
@@ -104,10 +112,22 @@ class Relation:
         return Relation(
             ctx=ctx,
             names=self.names,
-            columns=self.columns,
+            columns=tuple(
+                matched(l, r, ctx)[0]
+                for l, r in zip(self.columns, right.columns, strict=True)
+            ),
             invariant=self.invariant
             & right.invariant
             & ctx.all(l.equiv(r) for l, r in zip(self.nulls, right.nulls, strict=True)),
+        )
+
+    def except_(self, right: Relation) -> Relation:
+        return replace(
+            self,
+            columns=tuple(
+                matched(l, r, self.ctx)[0]
+                for l, r in zip(self.columns, right.columns, strict=True)
+            ),
         )
 
     def subquery(self, empty: bool | None) -> Subquery:
@@ -149,7 +169,8 @@ class Item:
     names: tuple[str, ...]
     columns: tuple[Col, ...]
     padded: Formula
-    stored: Oid | None
+    stored: bool
+    _type: Composite | None
     _index: dict[str, int]
 
     @property
@@ -162,6 +183,8 @@ class Item:
 
     @property
     def type(self) -> Composite:
+        if self._type is not None:
+            return self._type
         return Composite(tuple(zip(self.names, (c.type for c in self.columns))))
 
     def col(self, column: Column):
@@ -170,7 +193,7 @@ class Item:
     def pad(self, real: Formula) -> Item:
         return replace(
             self,
-            columns=tuple(col.map(real.implies) for col in self.columns),
+            columns=tuple(col.pad(real) for col in self.columns),
             padded=real.implies(self.padded),
         )
 
@@ -180,7 +203,7 @@ class Subquery:
     """A variant of relation for subquery in an expression"""
 
     relation: Relation
-    empty: Formula  # subquery returns no row
+    empty: Formula
 
     @property
     def scalar_null(self):
@@ -200,20 +223,21 @@ class Template:
 
     _relation: Relation
 
+    @cached_property
+    def _support(self) -> list[str]:
+        return sorted(self._relation.support, key=self._relation.ctx.bdd.level_of_var)
+
     def materialize(self):
         rel = self._relation
         ctx = rel.ctx
-
         fresh = {
-            v: ctx.fresh(ctx.kind(v))
-            for v in sorted(rel.support, key=ctx.bdd.level_of_var)
-            if not ctx.is_global(v)
+            v: ctx.fresh(ctx.kind(v)) for v in self._support if not ctx.is_global(v)
         }
 
         if not fresh:
             return rel
 
-        let = lambda f: ctx.bdd.let(fresh, f)
+        let = lambda f: ctx.substitute(fresh, f)
         return replace(
             rel,
             columns=tuple(col.map(let) for col in rel.columns),
@@ -237,13 +261,11 @@ class ViewStore:
 
         src = self._ctx
         dest.declare(sorted(view.support, key=src.bdd.level_of_var))
-        fs = src.copy(view.formulas, dest)
-
+        fs = list(dict.fromkeys(view.formulas))
+        cp = dict(zip(fs, src.copy(fs, dest)))
         return StoredView(
-            columns=tuple(
-                col.map(lambda _, i=i: fs[i]) for i, col in enumerate(view.columns)
-            ),
-            invariant=fs[-1],
+            columns=tuple(c.map(cp.__getitem__) for c in view.columns),
+            invariant=cp[view.invariant],
         )
 
     def export(self, src: Context, key: Oid, rel: Relation):
@@ -254,17 +276,16 @@ class ViewStore:
         rel = rel.compress()
         dest = self._ctx
         order = sorted(rel.support, key=src.bdd.level_of_var)
+        # canonical names, shared by all stored views (safe: every import_ is materialized to fresh variables)
         rename = {v: f"_{Context.kind(v).value}{i}" for i, v in enumerate(order)}
         src.declare(rename.values())
         dest.declare(rename.values())
-        fs = [src.bdd.let(rename, f) for f in rel.formulas] if rename else rel.formulas
-        fs = src.copy(fs, dest)
-
+        new = {v: src.var(n) for v, n in rename.items()}
+        fs = list(dict.fromkeys(rel.formulas))
+        cp = dict(zip(fs, src.copy([src.substitute(new, f) for f in fs], dest)))
         self._store[key] = StoredView(
-            columns=tuple(
-                col.map(lambda _, i=i: fs[i]) for i, col in enumerate(rel.columns)
-            ),
-            invariant=fs[-1],
+            columns=tuple(c.map(cp.__getitem__) for c in rel.columns),
+            invariant=cp[rel.invariant],
         )
 
 
@@ -278,16 +299,20 @@ class StoredView:
         return tuple(c.null for c in self.columns)
 
     @property
-    def formulas(self):
+    def formulas(self) -> tuple[Formula, ...]:
         """
-        [*nulls, invariant]
+        [*every column formula, nested ones included, invariant]
         """
-        return [*self.nulls, self.invariant]  # dont forget card when u add feature
+        # NOTE: dont forget card when u add feature
+        return (
+            *[f for c in self.columns for f in c.formulas()],
+            self.invariant,
+        )
 
     @property
     def support(self):
         return support(self.formulas)
 
 
-def support(fs: Sequence[Formula]):
+def support(fs: Iterable[Formula]):
     return set().union(*(f.support for f in fs))

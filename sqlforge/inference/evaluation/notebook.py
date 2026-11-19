@@ -73,7 +73,7 @@ class Notebook:
             case exp.GTE:
                 return ~less
             case _:
-                assert False
+                raise AssertionError()
 
     def _order(
         self, left: exp.Expr, right: exp.Expr
