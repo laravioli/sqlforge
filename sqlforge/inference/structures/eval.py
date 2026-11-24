@@ -9,7 +9,7 @@ from sqlglot import exp
 
 from sqlforge.inference.context import Context, Formula, Kind
 
-from .col import CCol, Col, SCol, as_type, fresh_col, merge
+from .col import CCol, Col, SCol, as_type, fresh_col, ite
 from .relation import Item
 from .types import AbstractType, Array, Composite
 
@@ -173,7 +173,7 @@ def pick(
     (_, last), *rest = reversed(arms)
     col = as_type(last.to_col(), type, ctx)
     for cond, v in rest:
-        col = merge(cond, as_type(v.to_col(), type, ctx), col)
+        col = ite(cond, as_type(v.to_col(), type, ctx), col)
     assert isinstance(col, CCol)
     return CompositeV(null, type, key, col.stored, col.fields)
 

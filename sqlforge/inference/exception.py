@@ -1,5 +1,9 @@
 class Unsupported(Exception):
-    pass
+    """Engine Error"""
+
+
+class BudgetExceeded(Exception):
+    """the statement is too large to analyse"""
 
 
 class ByPassed(Unsupported):

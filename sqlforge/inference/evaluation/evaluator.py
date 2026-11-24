@@ -115,9 +115,6 @@ class Evaluator:
             case _ if is_non_null_constant(e):
                 return Scalar(ctx.false, "untyped" if e.is_string else "scalar", e)
 
-            case _ if is_non_null_constant(e):
-                return Scalar(ctx.false, "scalar", e)
-
             case exp.Count():
                 return Scalar(ctx.false, "scalar", e)
 

@@ -29,11 +29,7 @@ class SCol:
 
 @dataclass(frozen=True, slots=True)
 class CCol:
-    """
-    composite column:
-    one column per field, whose formula says when the field is
-    NULL given the composite isn't
-    """
+    """composite column"""
 
     null: Formula
     type: Composite
@@ -83,13 +79,13 @@ def fresh_col(
             return SCol(null, type)
 
 
-def merge(side: Formula, l: Col, r: Col) -> Col:
-    """UNION of two matched columns: the left row when `side` holds, else the right row"""
-    null = (side & l.null) | (~side & r.null)
+def ite(cond: Formula, l: Col, r: Col) -> Col:
+    """“l where cond holds, else r"""
+    null = (cond & l.null) | (~cond & r.null)
     match l, r:
         case CCol(), CCol():
             fields = tuple(
-                merge(side, a, b) for a, b in zip(l.fields, r.fields, strict=True)
+                ite(cond, a, b) for a, b in zip(l.fields, r.fields, strict=True)
             )
             return CCol(null, l.type, l.stored and r.stored, fields)
         case SCol(), SCol():
@@ -97,7 +93,7 @@ def merge(side: Formula, l: Col, r: Col) -> Col:
     raise AssertionError()
 
 
-def matched(l: Col, r: Col, ctx: Context) -> tuple[Col, Col]:
+def as_common_type(l: Col, r: Col, ctx: Context) -> tuple[Col, Col]:
     """two columns a set operation matches, as values of their common type"""
     t = common_type((l.type, r.type))
     return as_type(l, t, ctx), as_type(r, t, ctx)

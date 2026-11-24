@@ -7,7 +7,7 @@ from functools import cached_property
 from sqlforge.inference.context import Context, Formula, Kind
 from sqlforge.introspection.structures import Oid
 
-from .col import Col, matched, merge
+from .col import Col, as_common_type, ite
 from .result import ColumnResult, Nullability
 from .types import Composite
 
@@ -97,7 +97,7 @@ class Relation:
         side = ctx.fresh(Kind.UNION)
         with ctx.reordering_off():
             columns = tuple(
-                merge(side, *matched(l, r, ctx))
+                ite(side, *as_common_type(l, r, ctx))
                 for l, r in zip(self.columns, right.columns, strict=True)
             )
         return Relation(
@@ -113,7 +113,7 @@ class Relation:
             ctx=ctx,
             names=self.names,
             columns=tuple(
-                matched(l, r, ctx)[0]
+                as_common_type(l, r, ctx)[0]
                 for l, r in zip(self.columns, right.columns, strict=True)
             ),
             invariant=self.invariant
@@ -125,7 +125,7 @@ class Relation:
         return replace(
             self,
             columns=tuple(
-                matched(l, r, self.ctx)[0]
+                as_common_type(l, r, self.ctx)[0]
                 for l, r in zip(self.columns, right.columns, strict=True)
             ),
         )
