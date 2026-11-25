@@ -3,7 +3,6 @@ from __future__ import annotations
 import logging
 import time
 
-from msgspec.structs import replace
 from sqlglot.errors import SqlglotError
 
 from sqlforge.introspection.catalog import DEFAULT_SEARCH_PATH
@@ -44,7 +43,7 @@ class Engine:
             return Analysis(columns=(), bypassed=False)
 
         error, internal = None, False
-        size = len(statement.result_oids)
+        size = len(statement.results)
         try:
             scope = prepare_sql(statement.source, self.catalog.mapping_schema)
             bypassed = False
@@ -81,15 +80,9 @@ class Engine:
         )
 
     def update_views(self, reg: PGTypeRegister):
-        """Update reg views in place with engine result. Call engine.analyze first"""
+        """Update reg views (in place) with engine result. Call engine.analyze first"""
         for oid, result in self.catalog.views.results.items():
             old_view = reg.get(oid)
             assert isinstance(old_view, ViewType)
-            reg[oid] = replace(
-                old_view,
-                attributes=[
-                    replace(a, nullable=result[i].nullability.may_null)
-                    for i, a in enumerate(old_view.attributes)
-                ],
-            )
+            reg[oid] = old_view.update_nulls(r.nullability.may_null for r in result)
         return reg

@@ -1,4 +1,3 @@
-from collections.abc import Sequence
 from contextlib import asynccontextmanager
 from typing import cast
 
@@ -9,7 +8,13 @@ from msgspec.json import Decoder
 from sqlforge.errors import IntrospectionError
 from sqlforge.structures import QueryKind, TransformedSQL
 
-from .stmt import LOOKUP_TYPES, RESULT_TYPES, TYPE_ENUM, USER_TYPE_OIDS
+from .stmt import (
+    LOOKUP_TYPES,
+    PREPARED_RESULT_TYPES,
+    TYPE_ENUM,
+    USER_FN_CALLS,
+    USER_TYPE_OIDS,
+)
 from .structures import (
     ArrayType,
     BaseType,
@@ -18,6 +23,7 @@ from .structures import (
     EnumType,
     Oid,
     PGAttribute,
+    PGCall,
     PGTypeRegister,
     PreparedSQL,
     PseudoType,
@@ -56,9 +62,10 @@ class Fetcher:
         )
         return pg_types, prepared
 
-    async def _prepare_stmts(self, sqls: list[TransformedSQL]):
+    async def _prepare_stmts(self, sqls: list[TransformedSQL]) -> list[PreparedSQL]:
         # this way prepared stmt are not gc'ed, avoiding I/O from asyncpg
         self._stmts: list[PreparedStatement] = []
+
         for sql in sqls:
             try:
                 stmt = await self._conn.prepare(sql.text)
@@ -68,31 +75,42 @@ class Fetcher:
                 raise IntrospectionError(f"{sql.origin}: returns no column, use :exec")
             self._stmts.append(stmt)
 
-        result_oids = await self._result_oids([stmt.get_name() for stmt in self._stmts])
         return [
-            PreparedSQL(
-                source,
-                [param.oid for param in prepared.get_parameters()],
-                _stmt_result_oids(prepared, result_oids),
-                [attr.name for attr in prepared.get_attributes()],
+            PreparedSQL.from_fetch(source, prepared, r_oids)
+            for source, prepared, r_oids in zip(
+                sqls, self._stmts, await self._resolve_result_oids(self._stmts)
             )
-            for source, prepared in zip(sqls, self._stmts)
         ]
 
-    async def _result_oids(self, names: Sequence[str]) -> dict[str, list[Oid]] | None:
+    async def _resolve_result_oids(
+        self, stmts: list[PreparedStatement]
+    ) -> list[list[int]]:
+        if not stmts:
+            return []
+
         if self._conn.get_server_version() < (16,):
-            return None
-        records = await self._conn.fetch(RESULT_TYPES, names)
-        return {r["name"]: r["result_types"] for r in records}
+            return [[attr.type.oid for attr in stmt.get_attributes()] for stmt in stmts]
+
+        rows = await self._conn.fetch(
+            PREPARED_RESULT_TYPES, [stmt.get_name() for stmt in stmts]
+        )
+        rows_by_name: dict[str, list[int]] = {
+            r["name"]: r["result_types"] for r in rows
+        }
+        return [rows_by_name[stmt.get_name()] for stmt in stmts]
 
     async def _fetch_types(self, oids: set[int]):
         records = cast(list[TypeRecord], await self._conn.fetch(LOOKUP_TYPES, oids))
         enums = {r["oid"]: r["values"] for r in await self._conn.fetch(TYPE_ENUM)}
-        return _convert_type_records(records, enums)
+        return _convert_type_records(
+            records,
+            enums,
+            tuple(PGCall(**dict(r)) for r in await self._conn.fetch(USER_FN_CALLS)),
+        )
 
 
 def _convert_type_records(
-    recs: list[TypeRecord], enums: dict[Oid, list[str]]
+    recs: list[TypeRecord], enums: dict[Oid, list[str]], calls: tuple[PGCall, ...]
 ) -> PGTypeRegister:
 
     register: PGTypeRegister = {}
@@ -153,17 +171,6 @@ def _convert_type_records(
                 )
 
     return register
-
-
-def _stmt_result_oids(
-    stmt: PreparedStatement, result_oids: dict[str, list[Oid]] | None
-):
-    attrs = stmt.get_attributes()
-    if result_oids is None:
-        oids = [a.type.oid for a in attrs]  # < 16: domains lost (known limitation)
-    else:
-        oids = result_oids[stmt.get_name()]
-    return oids
 
 
 @asynccontextmanager

@@ -131,7 +131,7 @@ class Context:
     def substitute(self, definitions: dict[str, Formula], f: Formula) -> Formula:
         """bdd.let, without its cost for constants and single variables"""
         v = f.var
-        if v is None:  # a constant
+        if v is None or not definitions:  # a constant or nothing
             return f
         if f == self.bdd.var(v):  # a single variable
             return definitions.get(v, f)

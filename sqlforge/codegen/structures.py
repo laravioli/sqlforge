@@ -187,9 +187,6 @@ class TypedSQL:
             typed_params={
                 p: reg[oid] for p, oid in zip(transformed.params, prepared.param_oids)
             },
-            typed_attrs=[
-                (name, reg[oid])
-                for name, oid in zip(prepared.result_names, prepared.result_oids)
-            ],
+            typed_attrs=[(r.name, reg[r.oid]) for r in prepared.results],
             nulls=[c.nullability for c in source.analysis.columns],
         )

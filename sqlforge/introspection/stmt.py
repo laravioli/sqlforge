@@ -1,5 +1,7 @@
 import typing
 
+# NOTE require PG > 13
+
 USER_TYPE_OIDS: typing.Final = """\
 SELECT
     coalesce(array_agg(t.oid ORDER BY n.nspname, t.typname), '{}'::oid[]) AS oids
@@ -153,10 +155,50 @@ GROUP BY
   t.typname
 """
 
-RESULT_TYPES = """\
+PREPARED_RESULT_TYPES = """\
 SELECT name, coalesce(result_types::oid[], '{}'::oid[]) AS result_types
 FROM pg_catalog.pg_prepared_statements
 WHERE name = any($1::text[])
 """
 
-# NOTE require PG > 13
+USER_FN_CALLS: typing.Final = """\
+SELECT
+    n.nspname AS schema,                                                    
+    x.name,                                                                 
+    x.kind,                                                                
+    p.proisstrict AS strict,                                                
+    p.pronargs::int AS nargs,                                               
+    p.provariadic NOT IN (0, '"any"'::regtype) AS packed,                   
+    p.proretset AS retset,                                                 
+    p.provolatile = 'i' AS immutable,                                       
+    (SELECT CASE WHEN t.typtype IN ('r', 'm') THEN 'range'                  
+                 WHEN t.typcategory = 'A' THEN 'array'                      
+                 WHEN t.typtype IN ('b', 'e') THEN 'scalar'                
+                 WHEN t.typtype = 'c' THEN 'row'                           
+                 ELSE 'other' END                                           
+     FROM pg_catalog.pg_type AS r                                           
+     JOIN pg_catalog.pg_type AS t ON t.oid = CASE WHEN r.typtype = 'd' THEN r.typbasetype ELSE r.oid END
+     WHERE r.oid = p.prorettype) AS returns,
+    CASE x.kind                                                            
+        WHEN 'c' THEN true                                                  
+        WHEN 'o' THEN EXISTS (SELECT FROM pg_catalog.pg_operator AS b       
+                              WHERE b.oprname = x.name AND b.oprnamespace = 'pg_catalog'::regnamespace)
+        ELSE EXISTS (SELECT FROM pg_catalog.pg_proc AS b                    
+                     WHERE b.proname = x.name AND b.pronamespace = 'pg_catalog'::regnamespace)
+    END AS builtin_too
+FROM (
+    SELECT p.oid AS fn, p.pronamespace AS ns, p.proname AS name, p.prokind::text AS kind, p.pronamespace AS owner
+    FROM pg_catalog.pg_proc AS p WHERE p.prokind <> 'p'                    
+    UNION ALL
+    SELECT o.oprcode, o.oprnamespace, o.oprname, 'o', o.oprnamespace       
+    FROM pg_catalog.pg_operator AS o
+    UNION ALL
+    SELECT c.castfunc, t.typnamespace, t.typname, 'c', f.pronamespace       
+    FROM pg_catalog.pg_cast AS c                                           
+    JOIN pg_catalog.pg_type AS t ON c.casttarget IN (t.oid, t.typbasetype)  
+    JOIN pg_catalog.pg_proc AS f ON f.oid = c.castfunc
+) AS x
+JOIN pg_catalog.pg_proc AS p ON p.oid = x.fn
+JOIN pg_catalog.pg_namespace AS n ON n.oid = x.ns
+WHERE x.owner NOT IN ('pg_catalog'::regnamespace, 'information_schema'::regnamespace)
+"""

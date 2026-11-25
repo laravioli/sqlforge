@@ -1,12 +1,14 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import cached_property
-from typing import TypedDict
+from typing import Literal, TypedDict
 
+from asyncpg.prepared_stmt import PreparedStatement
 from msgspec import Struct, convert
+from msgspec.structs import replace
 
 from sqlforge.structures import TransformedSQL
 
@@ -114,6 +116,15 @@ class CompositeType(PGType):
 class ViewType(CompositeType):
     query: str
 
+    def update_nulls(self, nulls: Iterable[bool]):
+        return replace(
+            self,
+            attributes=[
+                replace(a, nullable=n)
+                for a, n in zip(self.attributes, nulls, strict=True)
+            ],
+        )
+
 
 class DomainType(PGType):
     # TODO: add pg_type.typnotnull
@@ -124,20 +135,32 @@ class EnumType(PGType):
     values: list[str]
 
 
+class PGCall(Struct, frozen=True):
+    schema: str
+    name: str
+    kind: str
+    strict: bool
+    nargs: int
+    packed: bool
+    retset: bool
+    immutable: bool
+    returns: Literal["scalar", "range", "array", "row", "other"]
+    builtin_too: bool
+
+
 @dataclass(frozen=True)
 class PreparedSQL:
     source: TransformedSQL
-    param_oids: Sequence[int]
-    result_oids: Sequence[int]
-    result_names: Sequence[str]
+    param_oids: tuple[int, ...]
+    results: tuple[R, ...]
 
     @property
     def is_empty(self):
-        return len(self.result_oids) == 0
+        return len(self.results) == 0
 
     @cached_property
     def oids(self):
-        return set(self.param_oids) | set(self.result_oids)
+        return set(self.param_oids) | {r.oid for r in self.results}
 
     @cached_property
     def name(self):
@@ -146,3 +169,18 @@ class PreparedSQL:
     @cached_property
     def origin(self):
         return self.source.origin
+
+    @classmethod
+    def from_fetch(
+        cls, source: TransformedSQL, stmt: PreparedStatement, result_oids: list[Oid]
+    ):
+        return cls(
+            source,
+            tuple(param.oid for param in stmt.get_parameters()),
+            tuple(R(a.name, o) for a, o in zip(stmt.get_attributes(), result_oids)),
+        )
+
+
+class R(Struct, frozen=True):
+    name: str
+    oid: int
