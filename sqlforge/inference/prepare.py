@@ -2,74 +2,60 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from sqlglot import exp, parse_one
-from sqlglot.optimizer import Scope, build_scope
-from sqlglot.optimizer.qualify import qualify
-from sqlglot.optimizer.simplify import simplify_parens
-from sqlglot.schema import MappingSchema
+from pglast import ast, parse_sql
+from pglast.enums import GroupingSetKind
 
 from sqlforge.introspection.catalog import View
-from sqlforge.structures import SQL
+from sqlforge.structures import TransformedSQL
 
-from .exception import ByPassed, Unsupported
-
-
-def not_query(ast: exp.Expr) -> bool:
-    return not isinstance(ast, exp.Query)
-
-
-def contain_dml(ast: exp.Expr) -> bool:
-    return bool(ast.find(exp.Insert, exp.Update, exp.Delete, exp.Merge))
+from .catalog import Catalog
+from .evaluation.syntax import walk
+from .exception import ByPassed
+from .scope import Scope, build_scope
 
 
-def is_recursive(ast: exp.Expr) -> bool:
+def contain_dml(node: ast.Node) -> bool:
+    return isinstance(
+        node, (ast.InsertStmt, ast.UpdateStmt, ast.DeleteStmt, ast.MergeStmt)
+    )
+
+
+def is_recursive(node: ast.Node) -> bool:
     """WITH RECURSIVE isn't analyzed yet"""
-    return any(w.args.get("recursive") for w in ast.find_all(exp.With))
+    return isinstance(node, ast.WithClause) and bool(node.recursive)
 
 
-def has_grouping_sets(ast: exp.Expr) -> bool:
-    return bool(ast.find(exp.Rollup, exp.Cube, exp.GroupingSets))
+def has_grouping_sets(node: ast.Node) -> bool:
+    """ROLLUP, CUBE, GROUPING SETS; GROUP BY () is one plain group"""
+    return (
+        isinstance(node, ast.GroupingSet)
+        and node.kind is not GroupingSetKind.GROUPING_SET_EMPTY
+    )
 
 
-BYPASS: list[Callable[[exp.Expr], bool]] = [
-    not_query,
+BYPASS: list[Callable[[ast.Node], bool]] = [
     contain_dml,
     is_recursive,
     has_grouping_sets,
 ]
 
 
-def bypass(ast: exp.Expr):
-    return any(fn(ast) for fn in BYPASS)
+def bypass(stmt: ast.Node) -> bool:
+    return any(fn(node) for node in walk(stmt) for fn in BYPASS)
 
 
-def _simplify_parens(ast: exp.Expr) -> exp.Expr:
-    """only sqlglot's paren rule of simplify, bottom-up: drops the parens SQL doesn't need"""
-    for paren in reversed(list(ast.find_all(exp.Paren, bfs=False))):
-        paren.replace(simplify_parens(paren, "postgres"))
-    return ast
+def _prepare(text: str, catalog: Catalog) -> Scope:
+    """the one statement of text, as PostgreSQL's parser reads it, bound"""
+    match parse_sql(text)[0].stmt:
+        case ast.SelectStmt() as stmt if not bypass(stmt):
+            return build_scope(stmt, catalog)
+        case _:  # not a query, or a node a BYPASS rule holds for
+            raise ByPassed("The analyzer does not support this statement yet")
 
 
-def _prepare(ast: exp.Expr, name: str, schema: MappingSchema) -> Scope:
-    scope = None
-
-    if bypass(ast):
-        raise ByPassed("The analyzer does not support this statement yet")
-
-    scope = build_scope(
-        _simplify_parens(qualify(ast, schema=schema, dialect="postgres"))
-    )
-
-    if scope is None:
-        raise Unsupported(f"{name} could not create a sqlglot scope")
-
-    return scope
+def prepare_sql(sql: TransformedSQL, catalog: Catalog) -> Scope:
+    return _prepare(sql.text, catalog)  # the text PostgreSQL prepared
 
 
-def prepare_sql(sql: SQL, schema: MappingSchema) -> Scope:
-    return _prepare(sql.expr.copy().unnest(), sql.name, schema)
-
-
-def prepare_view(view: View, schema: MappingSchema) -> Scope:
-    ast = parse_one(view.query, dialect="postgres")
-    return _prepare(ast.unnest(), view.name, schema)
+def prepare_view(view: View, catalog: Catalog) -> Scope:
+    return _prepare(view.query, catalog)  # pg_get_viewdef's text

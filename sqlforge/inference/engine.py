@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import time
 
-from sqlglot.errors import SqlglotError
+from pglast.parser import ParseError
 
 from sqlforge.introspection.catalog import DEFAULT_SEARCH_PATH
 from sqlforge.introspection.structures import PGTypeRegister, PreparedSQL, ViewType
@@ -45,14 +45,14 @@ class Engine:
         error, internal = None, False
         size = len(statement.results)
         try:
-            scope = prepare_sql(statement.source, self.catalog.mapping_schema)
+            scope = prepare_sql(statement.source, self.catalog)
             bypassed = False
 
             columns = Analyzer(Context(), self.catalog).run(scope).result()
             if size != len(columns):
                 raise Unsupported(f"{len(columns)} columns inferred, {size} expected")
 
-        except (SqlglotError, Unsupported) as e:
+        except (ParseError, Unsupported) as e:
             columns, bypassed, error = (
                 (ColumnResult(MAYBE_NULL),) * size,
                 isinstance(e, ByPassed),

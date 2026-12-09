@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Literal, TypeIs
 
+from pglast import ast
 from sqlglot import exp
 from sqlglot.optimizer.simplify import extract_date
 
@@ -185,3 +186,29 @@ def quantifier(e: exp.Expr) -> tuple[Literal["any", "all"], exp.Expr] | None:
         ):  # SOME is ANY
             return "any", (e.expressions[0]).unnest()
     return None
+
+
+_POSITIONS = frozenset(
+    (
+        "location",
+        "list_start",
+        "list_end",
+        "rexpr_list_start",
+        "rexpr_list_end",
+        "stmt_location",
+        "stmt_len",
+    )
+)
+
+
+def walk(node: ast.Node, skip: type | tuple[type, ...] = ()) -> Iterator[ast.Node]:
+    """node and every node under it; nothing under a node of type skip (but node itself)"""
+    stack: list = [node]
+    while stack:
+        n = stack.pop()
+        if isinstance(n, tuple):
+            stack.extend(n)
+        elif isinstance(n, ast.Node):
+            yield n
+            if n is node or not isinstance(n, skip):
+                stack.extend(getattr(n, a) for a in n if a not in _POSITIONS)
