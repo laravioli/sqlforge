@@ -12,7 +12,6 @@ from .stmt import (
     LOOKUP_TYPES,
     PREPARED_RESULT_TYPES,
     TYPE_ENUM,
-    USER_FN_CALLS,
     USER_TYPE_OIDS,
 )
 from .structures import (
@@ -23,7 +22,6 @@ from .structures import (
     EnumType,
     Oid,
     PGAttribute,
-    PGCall,
     PGTypeRegister,
     PreparedSQL,
     PseudoType,
@@ -105,12 +103,11 @@ class Fetcher:
         return _convert_type_records(
             records,
             enums,
-            tuple(PGCall(**dict(r)) for r in await self._conn.fetch(USER_FN_CALLS)),
         )
 
 
 def _convert_type_records(
-    recs: list[TypeRecord], enums: dict[Oid, list[str]], calls: tuple[PGCall, ...]
+    recs: list[TypeRecord], enums: dict[Oid, list[str]]
 ) -> PGTypeRegister:
 
     register: PGTypeRegister = {}

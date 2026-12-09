@@ -6,7 +6,6 @@ from sqlforge.introspection.catalog import (
     DEFAULT_SEARCH_PATH,
     Table,
     View,
-    mapping_schema,
     sources,
 )
 from sqlforge.introspection.structures import (
@@ -31,7 +30,6 @@ class Catalog:
             search_path  # TODO: would need an override in config
         )
         self.views = ViewStore()
-        self.mapping_schema = mapping_schema(pg_types, search_path)
 
         self._types = pg_types
         self._types_by_name: dict[tuple[str, str], PGType] = {

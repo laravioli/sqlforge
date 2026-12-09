@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import cached_property
-from typing import Literal, TypedDict
+from typing import TypedDict
 
 from asyncpg.prepared_stmt import PreparedStatement
 from msgspec import Struct, convert
@@ -135,24 +135,11 @@ class EnumType(PGType):
     values: list[str]
 
 
-class PGCall(Struct, frozen=True):
-    schema: str
-    name: str
-    kind: str
-    strict: bool
-    nargs: int
-    packed: bool
-    retset: bool
-    immutable: bool
-    returns: Literal["scalar", "range", "array", "row", "other"]
-    builtin_too: bool
-
-
 @dataclass(frozen=True)
 class PreparedSQL:
     source: TransformedSQL
     param_oids: tuple[int, ...]
-    results: tuple[R, ...]
+    results: tuple[Res, ...]
 
     @property
     def is_empty(self):
@@ -177,10 +164,10 @@ class PreparedSQL:
         return cls(
             source,
             tuple(param.oid for param in stmt.get_parameters()),
-            tuple(R(a.name, o) for a, o in zip(stmt.get_attributes(), result_oids)),
+            tuple(Res(a.name, o) for a, o in zip(stmt.get_attributes(), result_oids)),
         )
 
 
-class R(Struct, frozen=True):
+class Res(Struct, frozen=True):
     name: str
     oid: int

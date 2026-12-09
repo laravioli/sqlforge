@@ -41,13 +41,12 @@ class Param(Struct):
 
 
 def parameters(sql: SQL):
-    txt = sql.statement
     tokens = [_EDGE, *(tk for tk in sql.tokens if tk.name not in _COMMENT_TOKEN), _EDGE]
 
     for before, left, tk, right in zip(tokens, tokens[1:], tokens[2:], tokens[3:]):
         match tk.name:
-            case "ASCII_58" if _is_param(left, tk, right, before):
-                name = _token_txt(txt, right)
+            case "ASCII_58" if _is_param(before, left, tk, right):
+                name = _token_txt(sql.statement, right)
                 try:
                     yield Param(tk.start, right.end + 1, name)
 
@@ -58,11 +57,11 @@ def parameters(sql: SQL):
 
             case "PARAM":
                 raise DriverError(
-                    f"{sql.origin}: use :name parameters, not {_token_txt(txt, tk)}"
+                    f"{sql.origin}: use :name parameters, not {_token_txt(sql.statement, tk)}"
                 )
 
 
-def _is_param(left: Token, colon: Token, right: Token, before: Token):
+def _is_param(before: Token, left: Token, colon: Token, right: Token):
     if not (_is_attached(colon, right) and _is_name(right)):
         return False
 
