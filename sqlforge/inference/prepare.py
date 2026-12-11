@@ -5,10 +5,9 @@ from collections.abc import Callable
 from pglast import ast, parse_sql
 from pglast.enums import GroupingSetKind
 
-from sqlforge.introspection.catalog import View
 from sqlforge.structures import TransformedSQL
 
-from .catalog import Catalog
+from .catalog import Catalog, View
 from .evaluation.syntax import walk
 from .exception import ByPassed
 from .scope import Scope, build_scope

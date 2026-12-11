@@ -46,15 +46,15 @@ class Evaluator:
 
     @property
     def ctx(self):
-        return self.env.scope.ctx
+        return self.env.analyzer.ctx
 
     @property
     def notebook(self) -> Notebook:
-        return self.env.scope.notebook
+        return self.env.analyzer.notebook
 
     @property
     def catalog(self) -> Catalog:
-        return self.env.scope.catalog
+        return self.env.analyzer.catalog
 
     def eval(self, e: exp.Expr) -> Value:
         ctx = self.ctx
@@ -572,8 +572,8 @@ class Evaluator:
         return self.ctx.fresh(Kind.MAYBE)
 
     def _subquery(self, expr: exp.Select | exp.SetOperation):
-        sub = self.env.scope.subquery(expr, self.env)
-        self.env.scope.side.append((~sub.empty).implies(sub.relation.invariant))
+        sub = self.env.analyzer.subquery(expr, self.env)
+        self.env.analyzer.side.append((~sub.empty).implies(sub.relation.invariant))
         return sub
 
 

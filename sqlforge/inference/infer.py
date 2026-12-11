@@ -257,7 +257,7 @@ class Analyzer:
             ).materialize()
 
         try:
-            relation = self.run(prepare_view(view, self.catalog.mapping_schema))
+            relation = self.run(prepare_view(view, self.catalog))
         except Exception as e:
             if not isinstance(e, (SqlglotError, Unsupported)):
                 logger.warning(

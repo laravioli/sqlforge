@@ -17,7 +17,7 @@ type PredicateFormula = tuple[Formula, Formula]
 type NullFormula = Formula
 
 
-class ScopeProtocol(Protocol):
+class AnalyzerProtocol(Protocol):
     ctx: Context
     side: list[Formula]
     notebook: Notebook
@@ -32,7 +32,7 @@ class Env:
     A view of the current row, at this point of evaluation
     """
 
-    scope: ScopeProtocol
+    analyzer: AnalyzerProtocol
     row: Row
     outer: Env | None
 

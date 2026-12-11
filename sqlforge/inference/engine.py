@@ -5,10 +5,9 @@ import time
 
 from pglast.parser import ParseError
 
-from sqlforge.introspection.catalog import DEFAULT_SEARCH_PATH
 from sqlforge.introspection.structures import PGTypeRegister, PreparedSQL, ViewType
 
-from .catalog import Catalog
+from .catalog import DEFAULT_SEARCH_PATH, Catalog
 from .context import Context
 from .exception import ByPassed, Unsupported
 from .infer import Analyzer
