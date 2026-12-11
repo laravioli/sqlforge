@@ -3,26 +3,27 @@ from __future__ import annotations
 import logging
 import time
 
-from msgspec.structs import replace
-from sqlglot.errors import SqlglotError
+from pglast.parser import ParseError
 
-from sqlforge.inference.structures import PreparedSQL
-from sqlforge.introspection.structures import PGTypeRegister, ViewType
+from sqlforge.introspection.structures import PGTypeRegister, PreparedSQL, ViewType
 
-from .catalog import Catalog
+from .catalog import DEFAULT_SEARCH_PATH, Catalog
 from .context import Context
 from .exception import ByPassed, Unsupported
 from .infer import Analyzer
-from .lattice import MAYBE_NULL
 from .prepare import prepare_sql
-from .structures import Analysis, AnalyzedSQL, ColumnResult
+from .structures.result import MAYBE_NULL, Analysis, AnalyzedSQL, ColumnResult
 
 logger = logging.getLogger(__name__)
 
 
 class Engine:
-    def __init__(self, pg_types: PGTypeRegister):
-        self.catalog = Catalog(pg_types)
+    def __init__(
+        self,
+        pg_types: PGTypeRegister,
+        search_path: tuple[str, ...] = DEFAULT_SEARCH_PATH,
+    ):
+        self.catalog = Catalog(pg_types, search_path)
 
     def analyze(self, statements: list[PreparedSQL]) -> list[AnalyzedSQL]:
 
@@ -41,16 +42,16 @@ class Engine:
             return Analysis(columns=(), bypassed=False)
 
         error, internal = None, False
-        size = len(statement.result_oids)
+        size = len(statement.results)
         try:
-            scope = prepare_sql(statement.source, self.catalog.mapping_schema)
+            scope = prepare_sql(statement.source, self.catalog)
             bypassed = False
 
             columns = Analyzer(Context(), self.catalog).run(scope).result()
             if size != len(columns):
                 raise Unsupported(f"{len(columns)} columns inferred, {size} expected")
 
-        except (SqlglotError, Unsupported) as e:
+        except (ParseError, Unsupported) as e:
             columns, bypassed, error = (
                 (ColumnResult(MAYBE_NULL),) * size,
                 isinstance(e, ByPassed),
@@ -78,15 +79,9 @@ class Engine:
         )
 
     def update_views(self, reg: PGTypeRegister):
-        """Update reg views in place with engine result. Call engine.analyze first"""
+        """Update reg views (in place) with engine result. Call engine.analyze first"""
         for oid, result in self.catalog.views.results.items():
             old_view = reg.get(oid)
             assert isinstance(old_view, ViewType)
-            reg[oid] = replace(
-                old_view,
-                attributes=[
-                    replace(a, nullable=result[i].nullability.may_null)
-                    for i, a in enumerate(old_view.attributes)
-                ],
-            )
+            reg[oid] = old_view.update_nulls(r.nullability.may_null for r in result)
         return reg

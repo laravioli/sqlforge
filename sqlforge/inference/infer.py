@@ -1,22 +1,26 @@
 from __future__ import annotations
 
 import logging
-from functools import cached_property, reduce
-from typing import cast, overload
+from functools import cached_property
+from typing import cast
 
-from sqlglot import exp
-from sqlglot.errors import SqlglotError
-from sqlglot.optimizer import Scope
+from pglast import ast
+from pglast.enums import SetOperation
+from pglast.parser import ParseError
+
+from sqlforge.introspection.structures import Oid
 
 from . import transfer as t
-from .catalog import Catalog, PGKey, Table, View
+from .catalog import Catalog, Table, View
 from .context import Context, Formula, Kind
-from .evaluation import Env, Notebook
-from .evaluation.syntax import is_join_group, is_plain_aggregate
-from .evaluation.utils import to_col
+from .evaluation import Env, Evaluator, Notebook
+from .evaluation.syntax import is_plain_aggregate
 from .exception import Unsupported
 from .prepare import prepare_view
-from .relation import Col, Relation, Row, Subquery, Template
+from .structures.col import CCol, fresh_col
+from .structures.relation import Relation, Row, Subquery, Template
+from .structures.scope import Cte, DerivedTable, Scope, UsingJoin
+from .structures.types import Composite
 
 logger = logging.getLogger(__name__)
 
@@ -32,19 +36,14 @@ class ScopedAnalyzer:
         self.catalog = self.analyzer.catalog
 
     def analyse(self):
-        scope = self.scope
-        match scope.expression:
-            case exp.Select():
-                relation = self.select()
-            case exp.SetOperation() as node:
-                left, right = (
-                    self.child(s, self.outer) for s in scope.set_operation_scopes
-                )
-                relation = t.setop(node, left, right)
-            case node:
-                raise Unsupported(f"scope {type(node).__name__}")
-        keep = scope.is_correlated_subquery or scope.is_root
-        return relation if keep else relation.compress()
+        node = self.scope.stmt
+        if node.op is SetOperation.SETOP_NONE:
+            return self.select()
+
+        left, right = (
+            self.child(s, self.outer) for s in self.scope.set_operation_scopes
+        )
+        return t.setop(node, left, right)
 
     def child(self, scope: Scope, outer: Env | None):
         """
@@ -65,65 +64,49 @@ class ScopedAnalyzer:
         return self._project(row)
 
     def _from(self):
-        select = self.scope.expression
-        from_ = select.args.get("from_")
-        if from_ is None:
-            return Row.unit(self.ctx)
-        return self._join(select, Env(self, {}, self.outer))
+        env = Env(self, Row.unit(self.ctx), self.outer)
+        row = Row.unit(self.ctx)
+        for item in self.scope.stmt.fromClause or ():
+            row = row.cross(self._join(item, env.extend(row)))
+        return row
 
-    def _join(self, expr: exp.Expr, env: Env) -> Row:
+    def _join(self, expr: ast.Node, env: Env) -> Row:
         """
         Rules:
 
-        - JOIN is left-associative and binds tighter than the comma:
-          a, b RIGHT JOIN c  =  a × (b ⟖ c)        a is never padded
+        - JOIN is left-associative and binds tighter than the comma: PostgreSQL's tree
+          says it, a, b RIGHT JOIN c is (a, (b RIGHT JOIN c)) and a is never padded
         - a LATERAL item sees every FROM item on its left; an ON sees only its two operands.
         """
         match expr:
-            case exp.Select():
-                left = self._join(expr.args.get("from_").this, env)  # type: ignore
-            case _ if is_join_group(expr):
-                left = self._join(expr.this, env)  # resolve to a subquery
-            case exp.Table() | exp.Subquery():
-                left = self.source(expr)
-            case exp.Lateral():
-                left = self.source(expr, env)
-            case _:
-                raise Unsupported(f"{expr} is not supported in a join")
+            case ast.JoinExpr(larg=ast.Node() as l, rarg=ast.Node() as r, quals=on):
+                left = self._join(l, env)
+                right = self._join(r, env.extend(left))
+                if on is not None:
+                    t_on, _ = Evaluator(env.bind(left.cross(right))).pred(on)
+                else:
+                    t_on = self.ctx.true
+                row = t.join(self.ctx, expr, left, right, t_on)
 
-        joins = expr.args.get("joins")
-        if not joins:
-            return left
+                if expr.rtindex:  # using or natural
+                    return row.cross(self.source(expr.rtindex, env.bind(row)))
+                return row
 
-        def step(acc: tuple[Row, Row], join: exp.Join) -> tuple[Row, Row]:
-            # closed: the comma trees already finished, left: the one being built
-            closed, left = acc
-            if t.JoinKind.from_expr(join) is t.JoinKind.COMMA:
-                closed = t.cross(closed, left)
-                right = self._join(join.this, env.extend(closed))
-                return closed, right
+            case ast.RangeTblRef(rtindex=int() as n):
+                return self.source(n, env)
 
-            right = self._join(join.this, env.extend(closed, left))
-            on = join.args.get("on")
-
-            if on is not None:
-                t_on, _ = env.bind(left, right).evaluator().pred(on)
-            else:
-                t_on = self.ctx.true
-            return closed, t.join(self.ctx, join, left, right, t_on)
-
-        closed, tree = reduce(step, joins, (Row.unit(self.ctx), left))
-        return t.cross(closed, tree)
+            case _:  # the resolver refused the others
+                raise AssertionError(f"FROM {type(expr).__name__}")
 
     def _where(self, row: Row):
-        where = self.scope.expression.args.get("where")
+        where = self.scope.stmt.whereClause
         if where is None:
             return row
-        t_where, _ = Env(self, row.items, self.outer).evaluator().pred(where.this)
-        return t.filter_(row, t_where)
+        t_where, _ = Evaluator(Env(self, row, self.outer)).pred(where)
+        return row.filter(t_where)
 
     def _group_by(self, row: Row):
-        if is_plain_aggregate(self.scope.expression):  # type: ignore
+        if is_plain_aggregate(self.scope.stmt):
             no_input_row = self.ctx.fresh(Kind.EMPTY)
             return Row(row.items, (~no_input_row).implies(row.invariant))
         return row
@@ -135,53 +118,49 @@ class ScopedAnalyzer:
         return row
 
     def _project(self, row: Row) -> Relation:
-        select = cast(exp.Select, self.scope.expression)
-        ev = Env(self, row.items, self.outer).evaluator()
+        ev = Evaluator(Env(self, row, self.outer))
+        columns = tuple(ev.eval(o).to_col() for o in self.scope.outputs)
+        invariant = row.invariant & self.ctx.all(self.side)
 
         return Relation(
             ctx=self.ctx,
-            names=tuple(e.alias_or_name for e in select.selects),
-            columns=tuple(to_col(ev.eval(e)) for e in select.selects),
-            invariant=row.invariant & self.ctx.all(self.side),
+            columns=columns,
+            invariant=invariant,
         )
 
     @cached_property
-    def _subqueries(self) -> dict[exp.Expr, Scope]:
-        return {s.expression: s for s in self.scope.subquery_scopes}
+    def _subqueries(self) -> dict[int, Scope]:
 
-    def subquery(self, expr: exp.Select | exp.SetOperation, env: Env) -> Subquery:
+        return {id(s.stmt): s for s in self.scope.subquery_scopes}
+
+    def subquery(self, expr: ast.SelectStmt, env: Env) -> Subquery:
         return Subquery(
-            self.child(self._subqueries[expr], env), self.ctx.fresh(Kind.EMPTY)
+            self.child(self._subqueries[id(expr)], env), self.ctx.fresh(Kind.EMPTY)
         )
 
-    @overload
-    def source(self, node: exp.Table | exp.Subquery, outer: None = None) -> Row: ...
-    @overload
-    def source(self, node: exp.Lateral, outer: Env) -> Row: ...
-    def source(
-        self, node: exp.Table | exp.Subquery | exp.Lateral, outer: Env | None = None
-    ) -> Row:
-        alias = node.alias_or_name
-        if alias not in self.scope.selected_sources:
-            raise Unsupported(f"source {type(node).__name__} {alias!r}")
+    def source(self, rtindex: int, env: Env) -> Row:
+        """
+        the row of FROM item rtindex (1 for the first); env: what a LATERAL item sees (the
+        items on its left), or a join's joined row
+        """
+        item = self.scope.from_items[rtindex - 1]
+        match item.source:
+            case Table() | View() as source:
+                return self.analyzer.scan(source, rtindex)
 
-        _, src = self.scope.selected_sources[alias]
+            case Cte(scope=cte):
+                return self.analyzer.cte(cte, rtindex, item.colnames)
 
-        match node:
-            case exp.Table() if isinstance(node.this, exp.Identifier):
-                if isinstance(src, Scope):
-                    return self.analyzer.cte(src, alias)
-                else:
-                    return self.analyzer.scan(src, alias)
+            case DerivedTable(scope=sub, lateral=lateral):
+                relation = self.child(sub, env if lateral else self.outer)
+                return relation.row(rtindex, item.colnames)
 
-            case exp.Subquery():
-                return self.child(src, self.outer).row(alias)  # type: ignore
-
-            case exp.Lateral() if isinstance(node.this, exp.Subquery):  # not LATERAL fn
-                return self.child(src.subquery_scopes[0], outer).row(alias)  # type: ignore
-
-            case _:
-                raise Unsupported(f"source {type(node).__name__}")
+            # a USING join's merged columns, each what it reads on the joined row
+            case UsingJoin(aliases=aliases):
+                ev = Evaluator(env)
+                columns = tuple(ev.eval(a).to_col() for a in aliases)
+                relation = Relation(self.ctx, columns, self.ctx.true)
+                return relation.row(rtindex, item.colnames)
 
 
 class Analyzer:
@@ -193,50 +172,47 @@ class Analyzer:
         self.ctx = ctx
         self.catalog = catalog
         self._cte_cache: dict[Scope, Template] = {}
-        self._view_cache: dict[tuple[str | None, str], Template] = {}
+        self._view_cache: dict[Oid, Template] = {}
 
     def run(self, scope: Scope):
         return ScopedAnalyzer(self, scope, None).analyse()
 
-    def scan(self, tab: exp.Table, alias: str) -> Row:
-
-        key = PGKey((tab.db or None, tab.name))
-        source = self.catalog.source(key)
-
+    def scan(self, source: Table | View, rtindex: int) -> Row:
+        """FROM item rtindex, a table or view"""
+        type = cast(Composite, self.catalog.abstract_type(source.oid))
         match source:
-            # tables and views are the only sources of stored oid
             case Table() as table:
-                return self._table_relation(table).row(alias, table.oid)
+                relation = self._table_relation(table)
 
             case View() as view:
-                template = self._view_cache.get(key)
+                template = self._view_cache.get(view.oid)
                 if template is not None:
-                    return template.materialize().row(alias, view.oid)
+                    relation = template.materialize()
+                else:
+                    relation = self._view_relation(view)
+                    self._view_cache[view.oid] = Template(relation)
 
-                relation = self._view_relation(view)
-                self._view_cache[key] = Template(relation)
-                return relation.row(alias, view.oid)
-
-            case None:
-                raise Unsupported(f"Unknown source {key}")
+        return Row(
+            {rtindex: CCol(self.ctx.false, type, True, relation.columns)},
+            relation.invariant,
+        )
 
     def _table_relation(self, source: Table) -> Relation:
 
         return Relation(
             ctx=self.ctx,
-            names=tuple(source.columns.keys()),
             columns=tuple(
-                Col(
+                fresh_col(
                     self.ctx.fresh(Kind.BASE)
                     if source.maybe_null(col.name)
                     else self.ctx.false,
-                    self.catalog.shape(col.attr_type),
+                    self.catalog.abstract_type(col.attr_type),
+                    self.ctx,
                 )
                 for col in source.columns.values()
             ),
             invariant=self.ctx.true,
         )
-        # compression is not needed
 
     def _view_relation(self, view: View) -> Relation:
         key = view.oid
@@ -246,25 +222,27 @@ class Analyzer:
             return Template(
                 Relation(
                     ctx=self.ctx,
-                    names=tuple(view.columns),
                     columns=stored_view.columns,
                     invariant=stored_view.invariant,
                 )
             ).materialize()
 
         try:
-            relation = self.run(prepare_view(view, self.catalog.mapping_schema))
+            relation = self.run(prepare_view(view, self.catalog))
         except Exception as e:
-            if not isinstance(e, (SqlglotError, Unsupported)):
+            if not isinstance(e, (ParseError, Unsupported)):
                 logger.warning(
                     "inference failed on view %s.%s", *(view.ns, view.name), exc_info=e
                 )
 
             relation = Relation(
                 ctx=self.ctx,
-                names=tuple(view.columns),
                 columns=tuple(
-                    Col(self.ctx.fresh(Kind.MAYBE), self.catalog.shape(col.attr_type))
+                    fresh_col(
+                        self.ctx.fresh(Kind.MAYBE),
+                        self.catalog.abstract_type(col.attr_type),
+                        self.ctx,
+                    )
                     for col in view.columns.values()
                 ),
                 invariant=self.ctx.true,
@@ -273,12 +251,18 @@ class Analyzer:
         self.catalog.views.export(self.ctx, key, relation)
         return relation
 
-    def cte(self, cte_scope: Scope, alias: str) -> Row:
+    def cte(self, cte_scope: Scope, rtindex: int, names: tuple[str, ...]) -> Row:
+        """
+        FROM item rtindex, a WITH query; names: the reading's column names (WITH c(x),
+        FROM c AS d(y) rename), its whole row's field names
+        """
         template = self._cte_cache.get(cte_scope)
 
         if template is None:
             relation = self.run(cte_scope)
-            template = self._cte_cache[cte_scope] = Template(relation)
-            return relation.row(alias)
+            template = self._cte_cache[cte_scope] = Template(
+                relation if cte_scope.is_correlated_subquery else relation.compress()
+            )
+            return relation.row(rtindex, names)
 
-        return template.materialize().row(alias)
+        return template.materialize().row(rtindex, names)

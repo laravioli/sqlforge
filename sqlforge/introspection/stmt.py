@@ -1,5 +1,7 @@
 import typing
 
+# NOTE require PG > 13
+
 USER_TYPE_OIDS: typing.Final = """\
 SELECT
     coalesce(array_agg(t.oid ORDER BY n.nspname, t.typname), '{}'::oid[]) AS oids
@@ -153,10 +155,8 @@ GROUP BY
   t.typname
 """
 
-RESULT_TYPES = """\
+PREPARED_RESULT_TYPES = """\
 SELECT name, coalesce(result_types::oid[], '{}'::oid[]) AS result_types
 FROM pg_catalog.pg_prepared_statements
 WHERE name = any($1::text[])
 """
-
-# NOTE require PG > 13

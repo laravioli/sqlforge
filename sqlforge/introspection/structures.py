@@ -1,12 +1,14 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import cached_property
 from typing import TypedDict
 
+from asyncpg.prepared_stmt import PreparedStatement
 from msgspec import Struct, convert
+from msgspec.structs import replace
 
 from sqlforge.structures import TransformedSQL
 
@@ -114,6 +116,15 @@ class CompositeType(PGType):
 class ViewType(CompositeType):
     query: str
 
+    def update_nulls(self, nulls: Iterable[bool]):
+        return replace(
+            self,
+            attributes=[
+                replace(a, nullable=n)
+                for a, n in zip(self.attributes, nulls, strict=True)
+            ],
+        )
+
 
 class DomainType(PGType):
     # TODO: add pg_type.typnotnull
@@ -127,17 +138,16 @@ class EnumType(PGType):
 @dataclass(frozen=True)
 class PreparedSQL:
     source: TransformedSQL
-    param_oids: Sequence[int]
-    result_oids: Sequence[int]
-    result_names: Sequence[str]
+    param_oids: tuple[int, ...]
+    results: tuple[Res, ...]
 
     @property
     def is_empty(self):
-        return len(self.result_oids) == 0
+        return len(self.results) == 0
 
     @cached_property
     def oids(self):
-        return set(self.param_oids) | set(self.result_oids)
+        return set(self.param_oids) | {r.oid for r in self.results}
 
     @cached_property
     def name(self):
@@ -146,3 +156,18 @@ class PreparedSQL:
     @cached_property
     def origin(self):
         return self.source.origin
+
+    @classmethod
+    def from_fetch(
+        cls, source: TransformedSQL, stmt: PreparedStatement, result_oids: list[Oid]
+    ):
+        return cls(
+            source,
+            tuple(param.oid for param in stmt.get_parameters()),
+            tuple(Res(a.name, o) for a, o in zip(stmt.get_attributes(), result_oids)),
+        )
+
+
+class Res(Struct, frozen=True):
+    name: str
+    oid: int

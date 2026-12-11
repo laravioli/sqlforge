@@ -3,6 +3,8 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING
 
+from .exception import BudgetExceeded
+
 if TYPE_CHECKING:
     import dd.autoref as _bdd
 else:
@@ -39,15 +41,16 @@ class Kind(Enum):
     PARAM = "pa"
 
 
-_KIND_OF = {k.value: k for k in Kind}
 GLOBAL_KINDS = frozenset({Kind.PARAM})
-MIB = 2**20
+_KIND_OF = {k.value: k for k in Kind}
+_MAX_VARS = 5000
+_MIB = 2**20
 
 
 def new_bdd():
     if _bdd.__name__ == "dd.cudd":
-        bdd = _bdd.BDD(memory_estimate=16 * MIB, initial_cache_size=2**10)  # type: ignore[call-arg]
-        bdd.configure(reordering=True, max_memory=1024 * MIB)
+        bdd = _bdd.BDD(memory_estimate=16 * _MIB, initial_cache_size=2**10)  # type: ignore[call-arg]
+        bdd.configure(reordering=True, max_memory=1024 * _MIB)
     else:
         bdd = _bdd.BDD()
         bdd.configure(reordering=True)
@@ -71,6 +74,8 @@ class Context:
         var = f"{kind.value}{self._counter}"
         self.bdd.declare(var)
         self._counter += 1
+        if self._counter > _MAX_VARS:
+            raise BudgetExceeded(f"var limit {_MAX_VARS} is exceeded")
         return self.bdd.var(var)
 
     def var(self, name: VarName) -> Formula:
@@ -122,6 +127,15 @@ class Context:
         with dest.reordering_off() as dest_bdd:
             cp = [self.bdd.copy(f, dest_bdd) for f in fs]
         return cp
+
+    def substitute(self, definitions: dict[str, Formula], f: Formula) -> Formula:
+        """bdd.let, without its cost for constants and single variables"""
+        v = f.var
+        if v is None or not definitions:  # a constant or nothing
+            return f
+        if f == self.bdd.var(v):  # a single variable
+            return definitions.get(v, f)
+        return self.bdd.let(definitions, f)
 
     @contextmanager
     def reordering_off(self):

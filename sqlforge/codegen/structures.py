@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Protocol
 
 from sqlforge.config import Format
-from sqlforge.inference.structures import AnalyzedSQL, Nullability
+from sqlforge.inference.structures.result import AnalyzedSQL, Nullability
 from sqlforge.introspection.structures import Oid, PGTypeRegister
 from sqlforge.structures import TransformedSQL
 from sqlforge.utils import normalize_name
@@ -187,9 +187,6 @@ class TypedSQL:
             typed_params={
                 p: reg[oid] for p, oid in zip(transformed.params, prepared.param_oids)
             },
-            typed_attrs=[
-                (name, reg[oid])
-                for name, oid in zip(prepared.result_names, prepared.result_oids)
-            ],
+            typed_attrs=[(r.name, reg[r.oid]) for r in prepared.results],
             nulls=[c.nullability for c in source.analysis.columns],
         )

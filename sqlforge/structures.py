@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Self
 
-from sqlglot import exp
+from pglast.parser import Token
+
+from .params import parameters
 
 
 class QueryKind(StrEnum):
@@ -37,24 +37,33 @@ class SQL:
     name: str
     origin: Origin
     kind: QueryKind
-    expr: exp.Expr
+    statement: str
+    tokens: tuple[Token, ...]
+
+    @property
+    def text(self) -> str:
+        return self.statement[self.tokens[0].start : self.tokens[-1].end + 1]
 
     def __str__(self):
-        return self.expr.sql(dialect="postgres")
+        return self.text
 
-    def transform(self, t: Callable[[Self], tuple[exp.Expr, dict[str, int]]]):
-        expr, params = t(self)
-        return TransformedSQL(
-            self.name,
-            self.origin,
-            self.kind,
-            expr,
-            params,
-            expr.sql(dialect="postgres", pretty=True, copy=False),
-        )
+    def transform(self):
+        out: list[str] = []
+        params: dict[str, int] = {}
+        copied = self.tokens[0].start
+
+        for p in parameters(self):
+            n = params.setdefault(p.name, len(params) + 1)
+            out.append(f"{self.statement[copied : p.start]}${n}")
+            copied = p.end
+        text = "".join(out) + self.statement[copied : self.tokens[-1].end + 1]
+        return TransformedSQL(self.name, self.origin, self.kind, text, params)
 
 
 @dataclass(frozen=True, slots=True)
-class TransformedSQL(SQL):
-    params: dict[str, int]
+class TransformedSQL:
+    name: str
+    origin: Origin
+    kind: QueryKind
     text: str
+    params: dict[str, int]

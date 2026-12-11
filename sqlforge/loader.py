@@ -4,13 +4,13 @@ import re
 from keyword import iskeyword
 from pathlib import Path
 
-from sqlglot import ParseError, TokenError, exp, parse
+from pglast.parser import ParseError, Token, scan, split
 
 from .config import Config
 from .errors import LoaderError
 from .structures import *
 
-# Regex Metadata
+# METADATA
 
 H = r"[^\S\r\n]*:[^\S\r\n]*"
 METADATA = rf"""
@@ -23,7 +23,7 @@ name
 META_PATTERN = re.compile(METADATA, re.VERBOSE)
 
 
-# Loader
+# LOADER
 
 
 def load_sql(cfg: Config) -> list[SQL]:
@@ -38,32 +38,39 @@ def _load_from_source(src: Path) -> list[SQL]:
     return [sql for f in files for sql in _load_file(src, f)]
 
 
+_COMMENTS = ("SQL_COMMENT", "C_COMMENT")  # the scanner's -- ... and /* ... */
+
+
 def _load_file(src: Path, file: Path) -> list[SQL]:
     try:
-        exprs = parse(file.read_text(encoding="utf-8"), dialect="postgres")
-    except (ParseError, TokenError, UnicodeDecodeError) as e:
+        text = file.read_text(encoding="utf-8")
+        cuts = split(text, with_parser=False, only_slices=True)
+        statements = [(text[cut], scan(text[cut])) for cut in cuts]
+    except (ParseError, UnicodeDecodeError) as e:
         raise LoaderError(f"{file}: {e}") from e
 
-    exprs = [e for e in exprs if e is not None and not isinstance(e, exp.Semicolon)]
-    sqls = [_load_query(e, Origin(src, file, i)) for i, e in enumerate(exprs)]
+    sqls = [_load_query(*s, Origin(src, file, i)) for i, s in enumerate(statements)]
     _check_fn_dup_name(file, sqls)
 
     return sqls
 
 
-def _load_query(expr: exp.Expr, origin: Origin):
-    target: exp.Expr = expr.args.get("with_") or expr
-    while not target.comments and isinstance(target, (exp.SetOperation, exp.Subquery)):
-        target = target.this
+def _load_query(statement: str, tokens: list[Token], origin: Origin):
+    first = next(i for i, t in enumerate(tokens) if t.name not in _COMMENTS)
 
-    for com in target.comments or []:
-        if match := META_PATTERN.fullmatch(com.strip()):  # match the first meta_pattern
-            target.comments = []
+    for t in tokens[first:]:
+        if t.name in _COMMENTS and META_PATTERN.fullmatch(_comment(statement, t)):
+            written = statement[t.start : t.end + 1]
+            raise LoaderError(f"{origin}: missing ';' before {written!r}")
+
+    for t in tokens[:first]:
+        if match := META_PATTERN.fullmatch(_comment(statement, t)):  # the first one
             return SQL(
                 name=_validate_fn_name(match["name"], origin),
                 origin=origin,
                 kind=_validate_fn_kind(match["kind"], origin),
-                expr=expr,
+                statement=statement,
+                tokens=tuple(tokens[first:]),
             )
 
     raise LoaderError(
@@ -71,7 +78,13 @@ def _load_query(expr: exp.Expr, origin: Origin):
     )
 
 
-# Validation
+def _comment(statement: str, token) -> str:
+    """a comment token's text, without -- or /* */"""
+    written = statement[token.start : token.end + 1]  # a token's end is inclusive
+    return (written[2:] if token.name == "SQL_COMMENT" else written[2:-2]).strip()
+
+
+# VALIDATION
 
 
 def _validate_files(src: Path, files: list[Path]):

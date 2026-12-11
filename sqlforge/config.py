@@ -42,7 +42,7 @@ def _resolve_path(base: Path, p: Path) -> Path:
     return (base / p.expanduser()).resolve()
 
 
-# Validation
+# VALIDATION
 
 
 def _validate_sources(cfg_file: Path, sources: list[Path]) -> list[Path]:
@@ -66,7 +66,7 @@ def _validate_sources(cfg_file: Path, sources: list[Path]) -> list[Path]:
     return sources
 
 
-# Loader
+# LOADER
 
 
 def load_cfg(start: Path) -> Config:
