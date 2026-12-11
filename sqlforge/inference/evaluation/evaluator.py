@@ -1,14 +1,21 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
-from typing import Literal
+from dataclasses import dataclass, replace
+from functools import reduce
 
-from sqlglot import exp
+from pglast import ast
+from pglast.enums import (
+    A_Expr_Kind,
+    BoolExprType,
+    BoolTestType,
+    NullTestType,
+    SubLinkType,
+)
 
 from sqlforge.inference.catalog import Catalog, PGKey
 from sqlforge.inference.context import Formula, Kind
-from sqlforge.inference.exception import StarNotExpanded, UnknownColumn
+from sqlforge.inference.exception import StarNotExpanded
 from sqlforge.inference.structures.col import CCol
 from sqlforge.inference.structures.eval import (
     AbstractType,
@@ -27,16 +34,24 @@ from sqlforge.inference.structures.types import common_type
 from .env import Env
 from .notebook import ALL_NULL, ALL_SET, CONCAT, DOTTED_FIELD, PRED, UNKNOWN, Notebook
 from .syntax import (
+    ARRAY_QUANTIFIERS,
+    BETWEEN_KINDS,
+    COMPARISONS,
+    DATETIME,
+    NULL,
+    NULL_FROM_INFINITY,
+    STRICT_PREDICATES,
+    SUBQUERY_QUANTIFIERS,
     Comparison,
+    Quantifier,
     is_boolean_expr,
     is_cast_row,
-    is_comparison,
     is_empty_value,
-    is_non_null_constant,
-    is_row,
     is_strict_binary_operator,
     is_strict_binary_predicate,
-    quantifier,
+    never_null_call,
+    operands,
+    operator,
 )
 
 
@@ -56,38 +71,36 @@ class Evaluator:
     def catalog(self) -> Catalog:
         return self.env.analyzer.catalog
 
-    def eval(self, e: exp.Expr) -> Value:
+    def eval(self, e: ast.Node) -> Value:
         ctx = self.ctx
-        e = e.unnest()
 
         match e:
-            case exp.Paren(this=this) | exp.Alias(this=this):
-                return self.eval(this)
+            case ast.Var(varno=int() as n, varattno=0, varlevelsup=int() as up):
+                return load(self.env.item(n, up), e)
 
-            case (
-                exp.Column(table=alias, name=col)
-                | exp.Dot(
-                    this=exp.TableColumn(name=alias),
-                    expression=exp.Identifier(this=col),
+            case ast.Var(
+                varno=int() as n, varattno=int() as attno, varlevelsup=int() as up
+            ):
+                return load(self.env.item(n, up), e).field(attno - 1, e)
+
+            case ast.A_Indirection(arg=ast.Var(), indirection=(ast.A_Star(),)):
+                raise StarNotExpanded("c.* must be expanded")
+
+            case ast.A_Indirection(
+                arg=ast.Node() as arg,
+                indirection=(*steps, ast.String(sval=str() as field)),
+            ):
+                # (base).f, one step at a time: (base).a.b is ((base).a).b
+                base = (
+                    ast.A_Indirection(arg=arg, indirection=tuple(steps))
+                    if steps
+                    else arg
                 )
-            ):  # (t).f is t.f
-                if e.is_star:
-                    raise StarNotExpanded("c.* must be expanded")
-                try:
-                    c = self.env.item(alias).col(col)
-                except KeyError:
-                    raise UnknownColumn((alias, col)) from None
-                return load(c, e)
-
-            case exp.TableColumn(name=alias):
-                return CompositeV.from_item(self.env.item(alias), e)
-
-            case exp.Dot(this=base, expression=field):
                 match self.eval(base):
                     case CompositeV() as v:
-                        return v.field(v.type.index(field.name), e)
+                        return v.field(v.type.index(field), e)
 
-                    case Unknown(null=null, type=type, key=key):
+                    case Unknown(null=null, key=key):
                         null = null | (
                             ~self.notebook.holds(ALL_SET, key)
                             & (
@@ -100,26 +113,27 @@ class Evaluator:
                     case _:  # (ROW(a, b)).f1: rare, stay unknown
                         return Unknown(ctx.fresh(Kind.MAYBE), e)
 
-            case _ if is_row(e):
-                return Tuple(self.ctx.false, e, e.expressions, self.eval)
+            case ast.RowExpr(args=args):
+                return Tuple(ctx.false, e, args or (), self.eval)
 
-            case exp.Subquery(this=this):
-                return self.eval(this)  # unwrap
+            case ast.ParamRef(number=int() as n):
+                return Unknown(ctx.param(n), e)
 
-            case exp.Parameter(this=this):
-                return Unknown(ctx.param(this.to_py()), e)
-
-            case exp.Null():
+            case ast.A_Const(isnull=True):
                 return Scalar(ctx.true, "untyped", e)
 
-            case _ if is_non_null_constant(e):
-                return Scalar(ctx.false, "untyped" if e.is_string else "scalar", e)
+            case ast.A_Const(val=val):  # a string constant's type is decided by its use
+                untyped = isinstance(val, ast.String)
+                return Scalar(ctx.false, "untyped" if untyped else "scalar", e)
 
-            case exp.Count():
+            case _ if never_null_call(e):  # count(...), now()
                 return Scalar(ctx.false, "scalar", e)
 
-            case exp.Select() | exp.SetOperation():  # scalar subquery
-                sub = self._subquery(e)
+            case ast.SubLink(
+                subLinkType=SubLinkType.EXPR_SUBLINK,
+                subselect=ast.SelectStmt() as query,
+            ):
+                sub = self._subquery(query)  # scalar subquery
                 cols = sub.relation.columns
                 if len(cols) == 1 and isinstance(c := cols[0], CCol):
                     return CompositeV(sub.scalar_null, c.type, e, c.stored, c.fields)
@@ -127,28 +141,31 @@ class Evaluator:
                     cols[0].type if len(cols) == 1 else "unknown",
                     sub.scalar_null,
                     e,
-                    self.ctx,
+                    ctx,
                 )
 
-            case exp.Expr(this=head, expressions=tail) if isinstance(
-                e, (exp.Coalesce, exp.Greatest, exp.Least)
-            ):
-                options = [(x, self.eval(x)) for x in [head, *tail]]
+            case ast.CoalesceExpr(args=args) | ast.MinMaxExpr(args=args):
+                options = [(x, self.eval(x)) for x in args or ()]
                 type = same_type([(x, v.type) for x, v in options])
                 null = ctx.all(v.null for _, v in options)
-                if isinstance(e, exp.Coalesce):  # the first argument that isn't NULL
+                # COALESCE: the first argument that isn't NULL
+                if isinstance(e, ast.CoalesceExpr):
                     return pick(type, null, [(~v.null, v) for _, v in options], e, ctx)
                 # GREATEST, LEAST: which argument wins depends on the values
                 return to_value(type, null, e, ctx)
 
-            case exp.Nullif(this=left, expression=right):
+            case ast.A_Expr(
+                kind=A_Expr_Kind.AEXPR_NULLIF,
+                lexpr=ast.Node() as left,
+                rexpr=ast.Node() as right,
+            ):
                 l, r = self.eval(left), self.eval(right)
-                null = l.null | self._compare_values(exp.EQ, l, r).t
+                null = l.null | self._compare_values("=", l, r).t
                 if isinstance(l, CompositeV):  # l itself, or NULL
                     return CompositeV(null, l.type, e, l.stored, l.fields)
                 return to_value(r.type if l.type == "untyped" else l.type, null, e, ctx)
 
-            case exp.Case():
+            case ast.CaseExpr():
                 arms = [(taken, x, self.eval(x)) for taken, x in self._case(e)]
                 null = ctx.any(taken & v.null for taken, _, v in arms)
                 type = same_type([(x, v.type) for _, x, v in arms])
@@ -157,134 +174,205 @@ class Evaluator:
             case _ if is_boolean_expr(e):
                 return Scalar(self.pred(e).as_null, "scalar", e)
 
-            case exp.Neg(this=this) | exp.BitwiseNot(this=this):
+            case ast.A_Expr(
+                kind=A_Expr_Kind.AEXPR_OP,
+                name=(ast.String(sval="-" | "~" | "+"),),
+                lexpr=None,
+                rexpr=ast.Node() as this,
+            ):  # -x, ~x, +x
                 return Scalar(self.eval(this).null, "scalar", e)
 
-            case exp.Cast(this=this, to=to):
-                if to.this != exp.DataType.Type.USERDEFINED:
-                    # TODO: Some user defined type are wrongly parsed as builtin
-                    type = "scalar"
-                else:
-                    fold = lambda i: i.this if i.quoted else i.this.lower()
-                    match to.args["kind"]:
-                        case exp.Identifier() as name:
-                            type = self.catalog.abstract_type(PGKey((None, fold(name))))
-                        case exp.Dot(
-                            this=exp.Identifier() as ns,
-                            expression=exp.Identifier() as name,
-                        ):
-                            type = self.catalog.abstract_type(
-                                PGKey((fold(ns), fold(name)))
-                            )
-                        case _:
-                            type = "unknown"
-
+            case ast.TypeCast(arg=ast.Node() as this, typeName=ast.TypeName() as to):
                 try:
                     value = self.eval(this)
-                except StarNotExpanded:
-                    this = this.unnest()
-                    if not (
-                        isinstance(this, exp.Column) and this.is_star and this.table
-                    ):
-                        raise
-                    value = CompositeV.from_item(self.env.item(this.table), this)
+                except StarNotExpanded:  # CAST(t.* AS type): the row of t
+                    match this:
+                        case ast.A_Indirection(
+                            arg=ast.Var(varno=int() as n, varlevelsup=int() as up)
+                        ):
+                            value = load(self.env.item(n, up), this)
+                        case _:
+                            raise
+                cast = value.cast(self._cast_type(to), e, ctx)
+                if self._cast_gives_null(value, to):  # an infinite timestamp to time
+                    return replace(cast, null=cast.null | ctx.fresh(Kind.MAYBE))
+                return cast
 
-                return value.cast(type, e, ctx)
+            case ast.CollateClause(arg=ast.Node() as this):
+                return self.eval(this)
 
-            case exp.DPipe(this=l, expression=r):
+            case ast.A_Expr(lexpr=ast.Node() as l, rexpr=ast.Node() as r) if (
+                operator(e) == "||"
+            ):
                 null = self.notebook.null(CONCAT, e) & (
                     self.eval(l).null | self.eval(r).null
                 )
                 return Unknown(null, e)
 
-            case _ if is_strict_binary_operator(e):
-                return Scalar(
-                    self.eval(e.this).null | self.eval(e.expression).null,
-                    "scalar",
-                    e,
-                )
+            case _ if is_strict_binary_operator(e):  # a + b, power(a, b)
+                l, r = operands(e)
+                return Scalar(self.eval(l).null | self.eval(r).null, "scalar", e)
 
-            case exp.Array():
+            case ast.A_ArrayExpr() | ast.SubLink(subLinkType=SubLinkType.ARRAY_SUBLINK):
                 return Scalar(ctx.false, "scalar", e)
 
-            case (
-                exp.CurrentDate()
-                | exp.CurrentTime()
-                | exp.CurrentTimestamp()
-                | exp.Localtime()
-                | exp.Localtimestamp()
-            ):
+            case ast.SQLValueFunction(op=op) if op in DATETIME:
                 return Scalar(ctx.false, "scalar", e)
-
-            case exp.Star():
-                raise StarNotExpanded("* must be expanded")
 
             # this block should stay here
-            case exp.Func():
+            case ast.FuncCall():
                 return Unknown(self._func(e), e)
 
             case _:
                 return Unknown(ctx.fresh(Kind.MAYBE), e)
 
-    def pred(self, e: exp.Expr) -> Pred:
+    def _cast_type(self, to: ast.TypeName) -> AbstractType:
+        """
+        the type a cast gives, the catalog's by its name. An array is a scalar here (arrays
+        aren't followed through casts)
+        """
+        if to.arrayBounds:
+            return "scalar"
+        key = _type_key(to)
+        if key is None:
+            return "unknown"
+        if (found := self.catalog.pg_type(key)) is not None:
+            return self.catalog.abstract_type(found.oid)
+        # not among the types the statements use, so not a user's (they all are): a
+        # built-in type, a scalar unless it may be a composite. pg_catalog's composites are
+        # its catalogs' rows, all named pg_*, information_schema's are its views; record's
+        # fields are unknown
+        ns, name = key
+        path = self.catalog.search_path
+        builtin = ns == "pg_catalog" or (
+            ns is None and "information_schema" not in path
+        )
+        if builtin and not name.startswith("pg_") and name != "record":
+            return "scalar"
+        return "unknown"
+
+    def _cast_gives_null(self, value: Value, to: ast.TypeName) -> bool:
+        """
+        PostgreSQL casts an infinite timestamp to time or timetz (or a domain over them) as
+        NULL, and the engine doesn't know the value's type: a typed value may give NULL. A
+        string constant is read by the type's input function instead, and an array's
+        elements are cast inside it. A known gap: jsonb's null cast to int, numeric, bool
+        or float is NULL on PostgreSQL 18 (an error on 16), which the target type can't tell
+        """
+        key = _type_key(to)
+        if value.type == "untyped" or to.arrayBounds or key is None:
+            return False
+        match self.catalog.base_type(key):
+            case None:  # not among the types the statements use: a built-in one
+                return key[0] in (None, "pg_catalog") and key[1] in NULL_FROM_INFINITY
+            case base:
+                return base.ns == "pg_catalog" and base.name in NULL_FROM_INFINITY
+
+    def pred(self, e: ast.Node) -> Pred:
         ctx = self.ctx
         match e:
-            case exp.Paren(this=this):
-                return self.pred(this)
+            case ast.BoolExpr(boolop=BoolExprType.AND_EXPR, args=args):
+                return reduce(Pred.__and__, map(self.pred, args or ()))
 
-            case exp.And(this=l, expression=r):
-                return self.pred(l) & self.pred(r)
+            case ast.BoolExpr(boolop=BoolExprType.OR_EXPR, args=args):
+                return reduce(Pred.__or__, map(self.pred, args or ()))
 
-            case exp.Or(this=l, expression=r):
-                return self.pred(l) | self.pred(r)
-
-            case exp.Not(this=this):
+            case ast.BoolExpr(boolop=BoolExprType.NOT_EXPR, args=(this,)):
                 return ~self.pred(this)
 
-            case exp.Null():
+            case ast.A_Const(isnull=True):
                 return Pred(ctx.false, ctx.false)
 
-            case exp.Boolean(this=truth):
+            case ast.A_Const(val=ast.Boolean(boolval=truth)):
                 p = Pred.binary(ctx.true)
                 return p if truth else ~p
 
-            case exp.Is():
+            case ast.NullTest() | ast.BooleanTest():
                 return self._is(e)
 
-            case exp.Expr(left=l, right=r) if is_comparison(e):
-                if (q := quantifier(r)) is not None:
-                    return self._quantified(type(e), l, *q)
-                else:
-                    return self._compare(type(e), self.eval(l), self.eval(r))
+            case ast.A_Expr(lexpr=ast.Node() as l, rexpr=ast.Node() as r) if (
+                op := operator(e)
+            ) in COMPARISONS:
+                return self._compare(op, self.eval(l), self.eval(r))
 
-            case exp.NullSafeEQ(left=l, right=r):
+            case ast.A_Expr(
+                kind=A_Expr_Kind.AEXPR_OP_ANY | A_Expr_Kind.AEXPR_OP_ALL as kind,
+                name=(ast.String(sval=op),),
+                lexpr=ast.Node() as l,
+                rexpr=ast.Node() as r,
+            ) if op in COMPARISONS:  # x = ANY(array), SOME is ANY
+                return self._quantified(op, l, ARRAY_QUANTIFIERS[kind], r)
+
+            case ast.A_Expr(
+                kind=A_Expr_Kind.AEXPR_OP_ANY | A_Expr_Kind.AEXPR_OP_ALL,
+                name=(ast.String(sval=op),),
+                lexpr=ast.Node() as l,
+                rexpr=ast.A_ArrayExpr(elements=(_, *_)),
+            ) if op in STRICT_PREDICATES:
+                # x LIKE ANY (ARRAY['a%', ...]): a NULL x gives NULL, as each element would;
+                # an element may be NULL too. (An empty array would decide without x.)
+                return Pred.known(
+                    holds=self.notebook.holds(PRED, e),
+                    known=~self.eval(l).null & ~ctx.fresh(Kind.MAYBE),
+                )
+
+            case ast.SubLink(
+                subLinkType=SubLinkType.ANY_SUBLINK | SubLinkType.ALL_SUBLINK as kind,
+                testexpr=ast.Node() as l,
+                subselect=ast.SelectStmt() as query,
+            ) if (op := _sublink_operator(e)) in COMPARISONS:  # x IN (SELECT ...) too
+                return self._quantified(op, l, SUBQUERY_QUANTIFIERS[kind], query)
+
+            case ast.A_Expr(
+                kind=A_Expr_Kind.AEXPR_NOT_DISTINCT,
+                lexpr=ast.Node() as l,
+                rexpr=ast.Node() as r,
+            ):
                 return Pred.binary(self._not_distinct(l, r))
 
-            case exp.NullSafeNEQ(left=l, right=r):
+            case ast.A_Expr(
+                kind=A_Expr_Kind.AEXPR_DISTINCT,
+                lexpr=ast.Node() as l,
+                rexpr=ast.Node() as r,
+            ):
                 return Pred.binary(~self._not_distinct(l, r))
 
-            case exp.In():
-                return self._in(e)
+            case ast.A_Expr(
+                kind=A_Expr_Kind.AEXPR_IN,
+                name=(ast.String(sval=op),),
+                lexpr=ast.Node() as l,
+                rexpr=tuple() as items,
+            ):
+                p = self._in(l, items)
+                return ~p if op == "<>" else p
 
-            case exp.Exists(this=query):
-                sub = self._subquery(query.unnest())
+            case ast.SubLink(
+                subLinkType=SubLinkType.EXISTS_SUBLINK,
+                subselect=ast.SelectStmt() as query,
+            ):
+                sub = self._subquery(query)
                 return Pred.binary(~sub.empty)
 
-            case exp.Case():
+            case ast.CaseExpr():
                 return self._branches(
                     [(taken, self.pred(then)) for taken, then in self._case(e)]
                 )
 
-            case exp.Coalesce():
-                return self._coalesce([e.this, *e.expressions])
+            case ast.CoalesceExpr(args=args):
+                return self._coalesce(args or ())
 
-            case exp.Between():
-                return self._between(e)
+            case ast.A_Expr(
+                kind=A_Expr_Kind() as kind,
+                lexpr=ast.Node() as x,
+                rexpr=(ast.Node() as low, ast.Node() as high),
+            ) if kind in BETWEEN_KINDS:
+                return self._between(kind, x, low, high)
 
-            case _ if is_strict_binary_predicate(e):
+            case _ if is_strict_binary_predicate(e):  # a LIKE b, regexp_like(a, b)
+                l, r = operands(e)
                 return Pred.known(
                     holds=self.notebook.holds(PRED, e),
-                    known=~self.eval(e.this).null & ~self.eval(e.expression).null,
+                    known=~self.eval(l).null & ~self.eval(r).null,
                 )
 
             case _:
@@ -303,24 +391,25 @@ class Evaluator:
     def _any(self, ps: Sequence[Pred]):
         return Pred(self.ctx.any(p.t for p in ps), self.ctx.all(p.f for p in ps))
 
-    def _compare(self, op: type[Comparison], l: Value, r: Value) -> Pred:
+    def _compare(self, op: Comparison, l: Value, r: Value) -> Pred:
         match l, r:
             case (Tuple(), Tuple()):
                 return self._compare_rows(op, l, r)
 
-            case (Tuple(), _) if isinstance(r.key, (exp.Select, exp.SetOperation)):
+            # ROW(...) = (SELECT ...)
+            case (Tuple(), _) if isinstance(r.key, ast.SubLink):
                 return Pred.fresh(self.ctx)
 
             case _:
                 return self._compare_values(op, l, r)
 
-    def _compare_values(self, op: type[Comparison], l: Value, r: Value) -> Pred:
+    def _compare_values(self, op: Comparison, l: Value, r: Value) -> Pred:
         """
         record operator record (9.25.6)
         """
-        if op in (exp.EQ, exp.NEQ):
+        if op in ("=", "<>"):
             eq = self._are_values_equal(l, r)
-            holds = eq if op is exp.EQ else ~eq
+            holds = eq if op == "=" else ~eq
         else:
             holds = self.notebook.compare(op, l.key, r.key)
 
@@ -339,18 +428,18 @@ class Evaluator:
                 same_nulls = self.ctx.all(
                     (nl & nr) | (~nl & ~nr) for nl, nr in zip(ln, rn)
                 )
-                return same_nulls & self.notebook.compare(exp.EQ, l.key, r.key)
+                return same_nulls & self.notebook.compare("=", l.key, r.key)
 
             case _:
-                return self.notebook.compare(exp.EQ, l.key, r.key)
+                return self.notebook.compare("=", l.key, r.key)
 
-    def _not_distinct(self, left: exp.Expr, right: exp.Expr) -> Formula:
+    def _not_distinct(self, left: ast.Node, right: ast.Node) -> Formula:
         l, r = self.eval(left), self.eval(right)
         return (l.null & r.null) | (~l.null & ~r.null & self._are_values_equal(l, r))
 
     def _compare_rows(
         self,
-        op: type[Comparison],
+        op: Comparison,
         l: Tuple,
         r: Tuple,
         lv: Sequence[Value] | None = None,
@@ -366,15 +455,15 @@ class Evaluator:
                 strict=True,
             )
         )
-        eq = [self._compare_values(exp.EQ, a, b) for a, b in pairs]
+        eq = [self._compare_values("=", a, b) for a, b in pairs]
 
         match op:
-            case exp.EQ:
+            case "=":
                 return self._all(eq)
-            case exp.NEQ:
+            case "<>":
                 return ~self._all(eq)
 
-        strict = exp.LT if op in (exp.LT, exp.LTE) else exp.GT
+        strict = "<" if op in ("<", "<=") else ">"
         paths: Sequence[tuple[Formula, Pred]] = []
         equal_so_far = ctx.true
 
@@ -386,17 +475,17 @@ class Evaluator:
         paths.append(
             (
                 equal_so_far,
-                Pred.binary(ctx.true if op in (exp.LTE, exp.GTE) else ctx.false),
+                Pred.binary(ctx.true if op in ("<=", ">=") else ctx.false),
             )
         )
         return self._branches(paths)
 
     def _quantified(
         self,
-        op: type[Comparison],
-        left: exp.Expr,
-        quantifier: Literal["any", "all"],
-        inner: exp.Expr,
+        op: Comparison,
+        left: ast.Node,
+        quantifier: Quantifier,
+        inner: ast.Node,
     ) -> Pred:
         """
         left op ANY | ALL (array | subquery), SOME is ANY (9.24.3-4, 9.25.3-4).
@@ -406,19 +495,16 @@ class Evaluator:
           and a NULL array gives NULL.
         """
         ctx = self.ctx
-        inner = inner.unnest()
         match inner:
-            case exp.Array(expressions=items) if not any(
-                isinstance(i, (exp.Query, exp.Array)) for i in items
+            case ast.A_ArrayExpr(elements=items) if not any(
+                isinstance(i, (ast.SubLink, ast.A_ArrayExpr)) for i in items or ()
             ):
                 l = self.eval(left)
-                preds = [self._compare_values(op, l, self.eval(i)) for i in items]
+                preds = [self._compare_values(op, l, self.eval(i)) for i in items or ()]
                 return self._any(preds) if quantifier == "any" else self._all(preds)
 
-            case exp.Subquery() | exp.Select() | exp.SetOperation():
-                while isinstance(inner, exp.Subquery):
-                    inner = inner.this
-                sub = self._subquery(inner)  # type: ignore[arg-type]
+            case ast.SelectStmt():  # the subquery of x op ANY (SELECT ...)
+                sub = self._subquery(inner)
                 if is_cast_row(left):
                     return Pred.fresh(ctx)
                 can_null = any(ctx.sat(sub.relation.invariant & n) for n in sub.nulls)
@@ -447,8 +533,8 @@ class Evaluator:
 
     def _quantify_unseen(
         self,
-        op: type[Comparison],
-        quantifier: Literal["any", "all"],
+        op: Comparison,
+        quantifier: Quantifier,
         lnulls: Sequence[Formula],
         empty: Formula,
         can_null: bool,
@@ -458,9 +544,9 @@ class Evaluator:
         all_set = ctx.all(~n for n in lnulls)
         any_set = ctx.any(~n for n in lnulls)
         match op:
-            case exp.EQ:
+            case "=":
                 can_true, can_false = all_set, any_set
-            case exp.NEQ:
+            case "<>":
                 can_true, can_false = any_set, all_set
             case _:
                 can_true = can_false = ~lnulls[0] if lnulls else ctx.true
@@ -475,63 +561,72 @@ class Evaluator:
             true = empty | (~some_false & can_true & (never_null | some_true))
         return Pred(true, false)
 
-    def _in(self, e: exp.In) -> Pred:
-        left = e.this
-        if (query := e.args.get("query")) is not None:
-            return self._quantified(exp.EQ, left, "any", query)
-
-        if not e.expressions or any(is_cast_row(x) for x in (left, *e.expressions)):
+    def _in(self, left: ast.Node, items: tuple[ast.Node, ...]) -> Pred:
+        """x IN (a, b) (x IN (SELECT ...) is a SubLink)"""
+        if any(is_cast_row(x) for x in (left, *items)):
             return Pred.fresh(self.ctx)
 
         l = self.eval(left)
-        return self._any(
-            [self._compare(exp.EQ, l, self.eval(i)) for i in e.expressions]
-        )
+        return self._any([self._compare("=", l, self.eval(i)) for i in items])
 
-    def _is(self, e: exp.Is) -> Pred:
-        left, right, negate = e.this, e.expression, bool(e.args.get("negate"))
+    def _is(self, e: ast.NullTest | ast.BooleanTest) -> Pred:
+        match e:
+            case ast.BooleanTest(
+                arg=ast.Node() as left, booltesttype=BoolTestType() as test
+            ):  # IS [NOT] TRUE...
+                p = self.pred(left)
+                holds = {
+                    BoolTestType.IS_TRUE: p.t,
+                    BoolTestType.IS_NOT_TRUE: ~p.t,
+                    BoolTestType.IS_FALSE: p.f,
+                    BoolTestType.IS_NOT_FALSE: ~p.f,
+                    BoolTestType.IS_UNKNOWN: p.as_null,
+                    BoolTestType.IS_NOT_UNKNOWN: ~p.as_null,
+                }[test]
+                return Pred.binary(holds)
 
-        match right:
-            case exp.Null():
-                match self.eval(left):
-                    case (
-                        CompositeV(null=null, nulls=nulls)
-                        | Tuple(null=null, nulls=nulls)
-                    ):
-                        return Pred.binary(
-                            null | self.ctx.all(nulls)
-                            if not negate
-                            else ~null & self.ctx.all(~f for f in nulls)
-                        )
-
-                    case Scalar(null=null):
-                        return Pred.binary(null if not negate else ~null)
-
-                    case Unknown(null=null, key=key):
-                        return Pred.binary(
-                            null | self.notebook.holds(ALL_NULL, key)
-                            if not negate
-                            else ~null & self.notebook.holds(ALL_SET, key)
-                        )
-
-            case exp.Boolean() as b:
-                t, f = self.pred(left)
-                holds = t if b.to_py() else f
-                return Pred.binary(~holds if negate else holds)
+            case ast.NullTest(arg=ast.Node() as left, nulltesttype=test):
+                negate = test is NullTestType.IS_NOT_NULL
+                return Pred.binary(self._null_test(self.eval(left), negate))
 
             case _:
                 return Pred.fresh(self.ctx)
 
-    def _between(self, e: exp.Between) -> Pred:
-        x, low, high = e.this, e.args["low"], e.args["high"]
+    def _null_test(self, value: Value, negate: bool) -> Formula:
+        """
+        value IS NULL, or IS NOT NULL when negate. A row IS NULL when it is NULL or all its
+        fields are, IS NOT NULL when it isn't and none of its fields is: ROW(1, NULL) is
+        neither
+        """
+        match value:
+            case CompositeV(null=null, nulls=nulls) | Tuple(null=null, nulls=nulls):
+                if negate:
+                    return ~null & self.ctx.all(~f for f in nulls)
+                return null | self.ctx.all(nulls)
+
+            case Scalar(null=null):
+                return ~null if negate else null
+
+            # may be a row too: ALL_SET and ALL_NULL are facts on its fields
+            case Unknown(null=null, key=key):
+                if negate:
+                    return ~null & self.notebook.holds(ALL_SET, key)
+                return null | self.notebook.holds(ALL_NULL, key)
+
+    def _between(
+        self, kind: A_Expr_Kind, x: ast.Node, low: ast.Node, high: ast.Node
+    ) -> Pred:
+        """x [NOT] BETWEEN [SYMMETRIC] low AND high"""
         xv, lv, hv = (
             self.eval(x),
             self.eval(low),
             self.eval(high),
         )  # each evaluated once
-        p = self._compare(exp.GTE, xv, lv) & self._compare(exp.LTE, xv, hv)
-        if e.args.get("symmetric"):
-            p |= self._compare(exp.GTE, xv, hv) & self._compare(exp.LTE, xv, lv)
+        p = self._compare(">=", xv, lv) & self._compare("<=", xv, hv)
+        if kind in (A_Expr_Kind.AEXPR_BETWEEN_SYM, A_Expr_Kind.AEXPR_NOT_BETWEEN_SYM):
+            p |= self._compare(">=", xv, hv) & self._compare("<=", xv, lv)
+        if kind in (A_Expr_Kind.AEXPR_NOT_BETWEEN, A_Expr_Kind.AEXPR_NOT_BETWEEN_SYM):
+            return ~p
         return p
 
     def _branches(self, paths: Sequence[tuple[Formula, Pred]]) -> Pred:
@@ -541,25 +636,24 @@ class Evaluator:
             self.ctx.any(taken & p.f for taken, p in paths),
         )
 
-    def _case(self, expr: exp.Case) -> Sequence[tuple[Formula, exp.Expr]]:
+    def _case(self, expr: ast.CaseExpr) -> Sequence[tuple[Formula, ast.Node]]:
         """
         each arm with the condition to take it. In CASE x WHEN v, x is evaluated once and
         compared to each v with = (Postgres compares rows there as composite values).
         """
-        this = expr.this
-        xv = None if this is None else self.eval(this)
+        xv = None if expr.arg is None else self.eval(expr.arg)
         paths, none_taken = [], self.ctx.true
-        for i in expr.args.get("ifs", []):
-            if this is None or xv is None:
-                t, _ = self.pred(i.this)
+        for i in expr.args or ():  # CaseWhen
+            if xv is None:
+                t, _ = self.pred(i.expr)
             else:
-                t, _ = self._compare_values(exp.EQ, xv, self.eval(i.this))
-            paths.append((none_taken & t, i.args["true"]))
+                t, _ = self._compare_values("=", xv, self.eval(i.expr))
+            paths.append((none_taken & t, i.result))
             none_taken &= ~t
-        paths.append((none_taken, expr.args.get("default") or exp.Null()))
+        paths.append((none_taken, NULL if expr.defresult is None else expr.defresult))
         return paths
 
-    def _coalesce(self, items: Sequence[exp.Expr]) -> Pred:
+    def _coalesce(self, items: Sequence[ast.Node]) -> Pred:
         """the first argument that isn't NULL decides"""
         paths, null_so_far = [], self.ctx.true
         for item in items:
@@ -568,16 +662,36 @@ class Evaluator:
             null_so_far &= p.as_null
         return self._branches(paths)
 
-    def _func(self, e: exp.Func):
+    def _func(self, e: ast.FuncCall):
         return self.ctx.fresh(Kind.MAYBE)
 
-    def _subquery(self, expr: exp.Select | exp.SetOperation):
+    def _subquery(self, expr: ast.SelectStmt):
         sub = self.env.analyzer.subquery(expr, self.env)
         self.env.analyzer.side.append((~sub.empty).implies(sub.relation.invariant))
         return sub
 
 
-def same_type(options: Sequence[tuple[exp.Expr, AbstractType]]) -> AbstractType:
+def _type_key(to: ast.TypeName) -> PGKey | None:
+    """how the catalog names a cast's type (catalog.schema.type is never a fetched one)"""
+    match [n.sval for n in to.names or ()]:
+        case [name]:
+            return PGKey((None, name))
+        case [ns, name]:
+            return PGKey((ns, name))
+    return None
+
+
+def _sublink_operator(e: ast.SubLink) -> str | None:
+    """the comparison of x op ANY (SELECT ...): IN (SELECT ...) is written without one"""
+    match e.operName:
+        case None:
+            return "="
+        case (ast.String(sval=op),):
+            return op
+    return None
+
+
+def same_type(options: Sequence[tuple[ast.Node, AbstractType]]) -> AbstractType:
     """CASE, COALESCE, ARRAY[...]: the type of every option that may give a value, else the type"""
     types: set[AbstractType] = {s for x, s in options if not is_empty_value(x)}
     if len(types) == 1 and "untyped" not in types:

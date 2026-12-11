@@ -4,7 +4,7 @@ from collections.abc import Hashable, Iterator
 from typing import Literal
 
 from pglast import ast
-from pglast.enums import A_Expr_Kind, GroupingSetKind, SubLinkType
+from pglast.enums import A_Expr_Kind, GroupingSetKind, SQLValueFunctionOp, SubLinkType
 
 # TODO: a user operator may override one. PostgreSQL's lexer already writes != as <>.
 type Comparison = Literal["=", "<>", "<", ">", "<=", ">="]
@@ -68,6 +68,34 @@ BETWEEN_KINDS = (
     A_Expr_Kind.AEXPR_NOT_BETWEEN_SYM,
 )
 
+
+DATETIME = frozenset(
+    (
+        SQLValueFunctionOp.SVFOP_CURRENT_DATE,
+        SQLValueFunctionOp.SVFOP_CURRENT_TIME,
+        SQLValueFunctionOp.SVFOP_CURRENT_TIME_N,
+        SQLValueFunctionOp.SVFOP_CURRENT_TIMESTAMP,
+        SQLValueFunctionOp.SVFOP_CURRENT_TIMESTAMP_N,
+        SQLValueFunctionOp.SVFOP_LOCALTIME,
+        SQLValueFunctionOp.SVFOP_LOCALTIME_N,
+        SQLValueFunctionOp.SVFOP_LOCALTIMESTAMP,
+        SQLValueFunctionOp.SVFOP_LOCALTIMESTAMP_N,
+    )
+)
+
+
+NULL_FROM_INFINITY = frozenset(("time", "timetz"))
+
+
+type Quantifier = Literal["any", "all"]
+ARRAY_QUANTIFIERS: dict[A_Expr_Kind, Quantifier] = {
+    A_Expr_Kind.AEXPR_OP_ANY: "any",
+    A_Expr_Kind.AEXPR_OP_ALL: "all",
+}
+SUBQUERY_QUANTIFIERS: dict[SubLinkType, Quantifier] = {
+    SubLinkType.ANY_SUBLINK: "any",
+    SubLinkType.ALL_SUBLINK: "all",
+}
 _POSITIONS = frozenset(
     (
         "location",
@@ -217,13 +245,6 @@ def is_empty_value(e: ast.Node) -> bool:
     return False
 
 
-# REVIEW: c297591: without the catalog, any call outside a window may be an aggregate
-# (pglast_switch.md section 4): sound, and it fixed shadow_007 (upper as a user
-# aggregate; infer counted only sqlglot's AggFunc and untyped calls). The aggregates
-# parameter goes (infer.py never passed it). Its cost, found 2026-12-11: a query
-# with lower(...) beside a plain column loses its WHERE facts (u.bio NN becomes ⊤); 90
-# of the suite's 432 SELECTs taken as possible aggregates surely aren't. A fix is
-# proposed for after the review: review_plan.md section B item 11. Not a stop 6 change.
 def is_plain_aggregate(select: ast.SelectStmt) -> bool:
     """
     one row even without input row. The tree names calls without resolving them: any call
