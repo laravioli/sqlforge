@@ -7,13 +7,11 @@ from functools import cached_property
 from sqlforge.inference.context import Context, Formula, Kind
 from sqlforge.introspection.structures import Oid
 
-from .col import Col, as_common_type, ite
+from .col import CCol, Col, as_common_type, ite
 from .result import ColumnResult, Nullability
 from .types import Composite
 
-type Alias = str
-type Column = str
-type ColKey = tuple[Alias, Column]  # alias.column
+type RtIndex = int
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,7 +19,6 @@ class Relation:
     """Result of a scope or a cte/table/view materialization"""
 
     ctx: Context
-    names: tuple[str, ...]
     columns: tuple[Col, ...]
     invariant: Formula
 
@@ -67,7 +64,6 @@ class Relation:
         return (
             Relation(
                 self.ctx,
-                self.names,
                 self.columns,
                 self.ctx.bdd.exist(hidden, self.invariant),
             )
@@ -75,18 +71,14 @@ class Relation:
             else self
         )
 
-    def row(self, alias: str, stored: bool = False, type: Composite | None = None):
-        columns = self.columns
-        names = self.names
+    def row(self, rtindex: RtIndex, names: tuple[str, ...]) -> Row:
         return Row(
             {
-                alias: Item(
-                    names,
-                    columns,
+                rtindex: CCol(
                     self.ctx.false,
-                    stored,
-                    type,
-                    {name: names.index(name) for name in names},
+                    Composite(tuple(zip(names, (c.type for c in self.columns)))),
+                    False,
+                    self.columns,
                 )
             },
             self.invariant,
@@ -102,7 +94,6 @@ class Relation:
             )
         return Relation(
             ctx,
-            names=self.names,
             columns=columns,
             invariant=(side.implies(self.invariant) & (~side).implies(right.invariant)),
         )
@@ -111,7 +102,6 @@ class Relation:
         ctx = self.ctx
         return Relation(
             ctx=ctx,
-            names=self.names,
             columns=tuple(
                 as_common_type(l, r, ctx)[0]
                 for l, r in zip(self.columns, right.columns, strict=True)
@@ -144,7 +134,7 @@ class Relation:
 class Row:
     """The row being transformed inside one scope"""
 
-    items: Mapping[Alias, Item]
+    items: Mapping[RtIndex, CCol]
     invariant: Formula
 
     @staticmethod
@@ -161,40 +151,6 @@ class Row:
         return Row(
             {a: i.pad(real) for a, i in self.items.items()},
             real.implies(self.invariant),
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class Item:
-    names: tuple[str, ...]
-    columns: tuple[Col, ...]
-    padded: Formula
-    stored: bool
-    _type: Composite | None
-    _index: dict[str, int]
-
-    @property
-    def null(self) -> Formula:
-        return self.padded
-
-    @property
-    def nulls(self):
-        return tuple(c.null for c in self.columns)
-
-    @property
-    def type(self) -> Composite:
-        if self._type is not None:
-            return self._type
-        return Composite(tuple(zip(self.names, (c.type for c in self.columns))))
-
-    def col(self, column: Column):
-        return self.columns[self._index[column]]
-
-    def pad(self, real: Formula) -> Item:
-        return replace(
-            self,
-            columns=tuple(col.pad(real) for col in self.columns),
-            padded=real.implies(self.padded),
         )
 
 

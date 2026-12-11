@@ -3,14 +3,13 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
-from typing import Literal, NamedTuple
+from typing import Literal, NamedTuple, overload
 
-from sqlglot import exp
+from pglast import ast
 
 from sqlforge.inference.context import Context, Formula, Kind
 
 from .col import CCol, Col, SCol, as_type, fresh_col, ite
-from .relation import Item
 from .types import AbstractType, Array, Composite
 
 
@@ -18,12 +17,12 @@ from .types import AbstractType, Array, Composite
 class _V:
     null: Formula
     type: AbstractType
-    key: exp.Expr
+    key: ast.Node
 
     def to_col(self) -> Col:
         raise NotImplementedError()
 
-    def cast(self, type: AbstractType, key: exp.Expr, ctx: Context) -> Value:
+    def cast(self, type: AbstractType, key: ast.Node, ctx: Context) -> Value:
         match type:
             case "scalar" | "untyped" | Array():
                 return Scalar(self.null, type, key)
@@ -63,7 +62,7 @@ class CompositeV(_V):
     def nulls(self) -> tuple[Formula, ...]:
         return tuple(self.null | c.null for c in self.fields)
 
-    def field(self, i: int, key: exp.Expr) -> Value:
+    def field(self, i: int, key: ast.Node) -> Value:
         """one DOT step"""
         field = self.fields[i]
         null = self.null | field.null
@@ -79,14 +78,10 @@ class CompositeV(_V):
         return CCol(self.null, self.type, self.stored, self.fields)
 
     @staticmethod
-    def from_item(item: Item, key: exp.Expr):
-        return CompositeV(item.null, item.type, key, item.stored, item.columns)
-
-    @staticmethod
     def from_row(
         row: Tuple,
         type: Composite,
-        key: exp.Expr,
+        key: ast.Node,
         ctx: Context,
     ):
         cols: list[Col] = []
@@ -100,7 +95,7 @@ class CompositeV(_V):
 
     @staticmethod
     def fresh(
-        type: Composite, null: Formula, key: exp.Expr, ctx: Context
+        type: Composite, null: Formula, key: ast.Node, ctx: Context
     ) -> CompositeV:
         col = fresh_col(null, type, ctx)
         return CompositeV(null, type, key, col.stored, col.fields)
@@ -111,8 +106,8 @@ class Tuple(_V):
     """a ROW(...)"""
 
     type: Literal["unknown"] = field(default="unknown", init=False)
-    args: Sequence[exp.Expr]
-    _eval: Callable[[exp.Expr], Value]
+    args: Sequence[ast.Node]
+    _eval: Callable[[ast.Node], Value]
 
     @cached_property
     def values(self) -> tuple[Value, ...]:
@@ -137,7 +132,11 @@ class Unknown(_V):
         return SCol(self.null, "unknown")
 
 
-def load(col: Col, key: exp.Expr) -> Value:
+@overload
+def load(col: CCol, key: ast.Node) -> CompositeV: ...
+@overload
+def load(col: Col, key: ast.Node) -> Value: ...
+def load(col: Col, key: ast.Node) -> Value:
     match col:
         case CCol():
             return CompositeV(col.null, col.type, key, col.stored, col.fields)
@@ -148,7 +147,7 @@ def load(col: Col, key: exp.Expr) -> Value:
 
 
 def to_value(
-    type: AbstractType, null: Formula, key: exp.Expr, ctx: Context
+    type: AbstractType, null: Formula, key: ast.Node, ctx: Context
 ) -> Scalar | CompositeV | Unknown:
     match type:
         case "scalar" | "untyped" | Array():
@@ -163,7 +162,7 @@ def pick(
     type: AbstractType,
     null: Formula,
     arms: Sequence[tuple[Formula, Value]],
-    key: exp.Expr,
+    key: ast.Node,
     ctx: Context,
 ) -> Value:
     """the value of the first arm whose condition holds (the last arm when none does):
