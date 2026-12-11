@@ -10,7 +10,7 @@ from .config import Config
 from .errors import LoaderError
 from .structures import *
 
-# Regex Metadata
+# METADATA
 
 H = r"[^\S\r\n]*:[^\S\r\n]*"
 METADATA = rf"""
@@ -23,7 +23,7 @@ name
 META_PATTERN = re.compile(METADATA, re.VERBOSE)
 
 
-# Loader
+# LOADER
 
 
 def load_sql(cfg: Config) -> list[SQL]:
@@ -84,7 +84,7 @@ def _comment(statement: str, token) -> str:
     return (written[2:] if token.name == "SQL_COMMENT" else written[2:-2]).strip()
 
 
-# Validation
+# VALIDATION
 
 
 def _validate_files(src: Path, files: list[Path]):
