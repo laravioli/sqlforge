@@ -124,6 +124,15 @@ class Writer:
                     node.testexpr = self.rewrite(node.testexpr)
                 self.namespace.builder.subquery(query, self.namespace)
                 return node
+            case ast.A_Indirection(
+                arg=ast.ColumnRef(fields=(ast.String(sval=str() as name),)),
+                indirection=(ast.String(sval=str() as field), *rest),
+            ) if self.namespace.var((name,)).varattno == 0:
+                column = self.namespace.var((name, field))
+                if rest:  # (u).f[i], (u).f.g: the steps after f
+                    steps = ast.A_Indirection(arg=column, indirection=tuple(rest))
+                    return self.rewrite(steps)
+                return column
 
             case _:
                 for name in node:
