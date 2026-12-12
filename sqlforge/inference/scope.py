@@ -44,26 +44,47 @@ class Namespace:
         cols = self.cols + other.cols
         return Namespace(self.builder, rels, qualnames, cols, self.outer)
 
+    def find(self, f: Callable[[Namespace], Attr | None]) -> ast.Var | None:
+        crossed: list[Scope] = []
+        level = self
+
+        while level is not None:
+            if (found := f(level)) is not None:
+                for scope in crossed:
+                    scope.is_correlated_subquery = True
+                return found.node(len(crossed))
+
+            crossed.append(level.builder.scope)
+            level = level.outer
+
     def up(self, levels: int) -> Namespace:
         if self.outer is not None and levels > 0:
             return self.outer.up(levels - 1)
         return self
 
-    def var(self, key: tuple[str, ...]):
+    def col(self, key: tuple[str, ...]):
         found = None
         match key:
             case (col,):
                 found = self.find(lambda ns: ns._c1(col))
                 if found is None:
-                    found = self.find(lambda ns: ns._c2(col))
+                    found = self.find(lambda ns: ns._r1(col))
             case (alias, col):
-                found = self.find(lambda ns: ns._c3(alias, col))
-            case (schema, table, col):
-                found = self.find(lambda ns: ns._c4(schema, table, col))
+                found = self.find(lambda ns: ns._c2(alias, col))
+            case (schema, table, col) | (_, schema, table, col):
+                found = self.find(lambda ns: ns._c3(schema, table, col))
 
         if found is None:
             raise Unsupported(f"column {'.'.join(key)}")
         return found
+
+    def row(self, key: tuple[str, ...]) -> ast.Var | None:
+        match key:
+            case (name,):
+                return self.find(lambda ns: ns._r1(name))
+            case (schema, table) | (_, schema, table):
+                return self.find(lambda ns: ns._r2(schema, table))
+        return None
 
     def _c1(self, col: str):
         "col"
@@ -73,21 +94,26 @@ class Namespace:
             found = next((a for a in systems if a is not None), None)
         return found
 
-    def _c2(self, name: str) -> Attr | None:
-        "row"
-        n = self.rels.get(name)
-        return None if n is None else Attr(n, 0)
-
-    def _c3(self, alias: str, col: str):
+    def _c2(self, alias: str, col: str):
         "(alias,col)"
         n = self.rels.get(alias)
         return None if n is None else self._attr(n, col, f"{alias}.{col}")
 
-    def _c4(self, schema: str, table: str, col: str):
+    def _c3(self, schema: str, table: str, col: str):
         "(schema,table,col)"
         n = self.qualnames.get((schema, table))
         written = f"{schema}.{table}.{col}"
         return None if n is None else self._attr(n, col, written)
+
+    def _r1(self, name: str) -> Attr | None:
+        "row"
+        n = self.rels.get(name)
+        return None if n is None else Attr(n, 0)
+
+    def _r2(self, schema: str, table: str) -> Attr | None:
+        "(schema,table)"
+        n = self.qualnames.get((schema, table))
+        return None if n is None else Attr(n, 0)
 
     def _attr(self, n: int, column: str, written: str) -> Attr:
         names = self.builder.scope.from_items[n - 1].colnames
@@ -103,19 +129,6 @@ class Namespace:
         ):
             return Attr(n, -1 - SYSTEM_COLUMNS.index(column))
         return None
-
-    def find(self, f: Callable[[Namespace], Attr | None]) -> ast.Var | None:
-        crossed: list[Scope] = []
-        level = self
-
-        while level is not None:
-            if (found := f(level)) is not None:
-                for scope in crossed:
-                    scope.is_correlated_subquery = True
-                return found.node(len(crossed))
-
-            crossed.append(level.builder.scope)
-            level = level.outer
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,15 +150,29 @@ class Writer:
                     node.testexpr = self.rewrite(node.testexpr)
                 self.namespace.builder.subquery(query, self.namespace)
                 return node
+            # (u).email, u a FROM item's whole row: the column u.email, then any steps
             case ast.A_Indirection(
                 arg=ast.ColumnRef(fields=(ast.String(sval=str() as name),)),
                 indirection=(ast.String(sval=str() as field), *rest),
-            ) if self.namespace.var((name,)).varattno == 0:
-                column = self.namespace.var((name, field))
-                if rest:  # (u).f[i], (u).f.g: the steps after f
-                    steps = ast.A_Indirection(arg=column, indirection=tuple(rest))
-                    return self.rewrite(steps)
-                return column
+            ) if self.namespace.col((name,)).varattno == 0:
+                column = self.namespace.col((name, field))
+                return (
+                    self.rewrite(ast.A_Indirection(arg=column, indirection=tuple(rest)))
+                    if rest
+                    else column
+                )
+            # (u.*).email, (public.users.*).email: the same column, as PostgreSQL reads it
+            case ast.A_Indirection(
+                arg=ast.ColumnRef(fields=(*qualifiers, ast.A_Star())),
+                indirection=(ast.String(sval=str() as field), *rest),
+            ):
+                # the column u.f: the qualifiers, then the field
+                column = self.namespace.col((*(q.sval for q in qualifiers), field))
+                return (
+                    self.rewrite(ast.A_Indirection(arg=column, indirection=tuple(rest)))
+                    if rest
+                    else column
+                )
 
             case _:
                 for name in node:
@@ -166,20 +193,20 @@ class Writer:
 
     def _transform(self, ref: ast.ColumnRef) -> ast.Var | ast.A_Indirection:
         match ref.fields:
-            # t.* outside a select list: every column of t's row, (row).*, kept apart from
-            # the whole row t since PostgreSQL expands it in ROW(t.*):
-            # SELECT row_to_json(u.*) FROM users u
-            case (ast.String(sval=str() as alias), ast.A_Star()) if (
-                row := self.namespace.find(lambda ns: ns._c2(alias))
+            # t.* (or schema.table.*) outside a select list: every column of t's row,
+            # (row).*, kept apart from the whole row t since PostgreSQL expands it in
+            # ROW(t.*): SELECT row_to_json(u.*) FROM users u
+            case (*qualifiers, ast.A_Star()) if (
+                row := self.namespace.row(tuple(q.sval for q in qualifiers))
             ) is not None:
                 return ast.A_Indirection(arg=row, indirection=(ast.A_Star(),))
-            case (*qualifiers, ast.A_Star()):  # schema.table.*
+            case (*qualifiers, ast.A_Star()):
                 raise Unsupported(
                     f"{'.'.join(q.sval for q in qualifiers)}.* outside a select list"
                 )
 
             case _:
-                return self.namespace.var(tuple(f.sval for f in ref.fields or ()))
+                return self.namespace.col(tuple(f.sval for f in ref.fields or ()))
 
 
 class ScopeBuilder:
@@ -379,19 +406,9 @@ class ScopeBuilder:
                     targets += (
                         ast.ResTarget(name=n, val=c.node(0)) for n, c in namespace.cols
                     )
-                # u.*: the columns of the FROM item u
-                case ast.ColumnRef(
-                    fields=(ast.String(sval=str() as name), ast.A_Star())
-                ) if name in namespace.rels:
-                    n = namespace.rels[name]
-                    names = self.scope.from_items[n - 1].colnames
-                    targets += (
-                        ast.ResTarget(name=c, val=Attr(n, i).node(0))
-                        for i, c in enumerate(names, start=1)
-                    )
-                # public.users.*, or an outer query's u.*
+                # u.*, public.users.*: the columns of that FROM item
                 case ast.ColumnRef(fields=(*names, ast.A_Star())):
-                    raise Unsupported(f"{'.'.join(n.sval for n in names)}.*")
+                    targets += _item_star(namespace, tuple(n.sval for n in names))
                 # (c).*: one column per field of c's composite type, which isn't looked
                 # up here; read as one column, it would hand the engine a wrong column
                 # list: SELECT (u).* FROM users u
@@ -490,3 +507,15 @@ def _renamed(
     """names, the first ones renamed by an alias column list: t AS a(x, y), WITH c(x, y)"""
     written = tuple(c.sval for c in aliases if c.sval is not None)
     return written + names[len(written) :]
+
+
+def _item_star(namespace: Namespace, written: tuple[str, ...]) -> list[ast.ResTarget]:
+    match namespace.row(written):
+        case ast.Var(varno=int() as n, varlevelsup=int() as up):
+            names = namespace.up(up).builder.scope.from_items[n - 1].colnames
+            return [
+                ast.ResTarget(name=c, val=Attr(n, i).node(up))
+                for i, c in enumerate(names, start=1)
+            ]
+        case _:
+            raise Unsupported(f"{'.'.join(written)}.*")
