@@ -16,7 +16,7 @@ from pglast.enums import (
     XmlExprOp,
 )
 
-from .catalog import Catalog, PGKey
+from .catalog import SYSTEM_COLUMNS, Catalog, PGKey, Table
 from .exception import Unsupported
 from .structures.scope import *
 
@@ -67,7 +67,11 @@ class Namespace:
 
     def _c1(self, col: str):
         "col"
-        return next((a for c, a in self.cols if c == col), None)
+        found = next((a for c, a in self.cols if c == col), None)
+        if found is None:
+            systems = (self._system(n, col) for n in self.rels.values())
+            found = next((a for a in systems if a is not None), None)
+        return found
 
     def _c2(self, name: str) -> Attr | None:
         "row"
@@ -88,8 +92,17 @@ class Namespace:
     def _attr(self, n: int, column: str, written: str) -> Attr:
         names = self.builder.scope.from_items[n - 1].colnames
         if column not in names:
+            if (system := self._system(n, column)) is not None:
+                return system
             raise Unsupported(f"column {written}")
         return Attr(n, names.index(column) + 1)
+
+    def _system(self, n: int, column: str) -> Attr | None:
+        if column in SYSTEM_COLUMNS and isinstance(
+            self.builder.scope.from_items[n - 1].source, Table
+        ):
+            return Attr(n, -1 - SYSTEM_COLUMNS.index(column))
+        return None
 
     def find(self, f: Callable[[Namespace], Attr | None]) -> ast.Var | None:
         crossed: list[Scope] = []
@@ -419,10 +432,11 @@ def _colname(e: ast.Node, namespace: Namespace) -> tuple[str | None, int]:
         case ast.ColumnRef(fields=fields):
             names = [f.sval for f in fields or () if isinstance(f, ast.String)]
             return (names[-1], 2) if names else (None, 0)
-
         case ast.Var(
             varno=int() as n, varattno=int() as attno, varlevelsup=int() as up
         ):
+            if attno < 0:
+                return SYSTEM_COLUMNS[-1 - attno], 2
             item = namespace.up(up).builder.scope.from_items[n - 1]
             return (item.colnames[attno - 1] if attno else item.name), 2
         case ast.A_Indirection(arg=ast.Node() as arg, indirection=steps):  # (c).f, a[1]

@@ -81,6 +81,8 @@ class Evaluator:
             case ast.Var(
                 varno=int() as n, varattno=int() as attno, varlevelsup=int() as up
             ):
+                if attno < 0:  # system
+                    return Scalar(load(self.env.item(n, up), e).null, "scalar", e)
                 return load(self.env.item(n, up), e).field(attno - 1, e)
 
             case ast.A_Indirection(arg=ast.Var(), indirection=(ast.A_Star(),)):

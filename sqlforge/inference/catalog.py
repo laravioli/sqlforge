@@ -22,6 +22,7 @@ from .structures.types import AbstractType, Array, Composite
 
 PGKey = NewType("PGKey", tuple[str | None, str])
 
+SYSTEM_COLUMNS = ("ctid", "xmin", "cmin", "xmax", "cmax", "tableoid")
 
 type Column = PGAttribute
 
