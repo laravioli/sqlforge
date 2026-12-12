@@ -51,7 +51,7 @@ class Namespace:
         while level is not None:
             if (found := f(level)) is not None:
                 for scope in crossed:
-                    scope.is_correlated_subquery = True
+                    scope.is_correlated = True
                 return found.node(len(crossed))
 
             crossed.append(level.builder.scope)
@@ -245,7 +245,7 @@ class ScopeBuilder:
 
     def subquery(self, stmt: ast.SelectStmt, namespace: Namespace) -> Scope:
         scope = self.child(stmt, namespace)
-        self.scope.subquery_scopes.append(scope)
+        self.scope.subqueries.append(scope)
         return scope
 
     def select(self) -> Scope:
@@ -478,7 +478,7 @@ def _colname(e: ast.Node, namespace: Namespace) -> tuple[str | None, int]:
         case ast.SubLink(
             subLinkType=SubLinkType.EXPR_SUBLINK, subselect=ast.SelectStmt() as query
         ):
-            subqueries = namespace.builder.scope.subquery_scopes
+            subqueries = namespace.builder.scope.subqueries
             sub = next(s for s in subqueries if s.stmt is query)
             return sub.colnames[0], 2
         case ast.SubLink(subLinkType=SubLinkType.EXISTS_SUBLINK):

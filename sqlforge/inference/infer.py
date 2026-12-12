@@ -40,9 +40,7 @@ class ScopedAnalyzer:
         if node.op is SetOperation.SETOP_NONE:
             return self.select()
 
-        left, right = (
-            self.child(s, self.outer) for s in self.scope.set_operation_scopes
-        )
+        left, right = (self.child(s, self.outer) for s in self.scope.arms)
         return t.setop(node, left, right)
 
     def child(self, scope: Scope, outer: Env | None):
@@ -134,7 +132,7 @@ class ScopedAnalyzer:
     @cached_property
     def _subqueries(self) -> dict[int, Scope]:
 
-        return {id(s.stmt): s for s in self.scope.subquery_scopes}
+        return {id(s.stmt): s for s in self.scope.subqueries}
 
     def subquery(self, expr: ast.SelectStmt, env: Env) -> Subquery:
         return Subquery(
@@ -264,7 +262,7 @@ class Analyzer:
         if template is None:
             relation = self.run(cte_scope)
             template = self._cte_cache[cte_scope] = Template(
-                relation if cte_scope.is_correlated_subquery else relation.compress()
+                relation if cte_scope.is_correlated else relation.compress()
             )
             return relation.row(rtindex, names)
 

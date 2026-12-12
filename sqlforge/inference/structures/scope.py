@@ -37,14 +37,14 @@ class FromItem:
 class Scope:
     stmt: ast.SelectStmt
     from_items: list[FromItem]  # FROM item n is from_items[n - 1]
-    subquery_scopes: list[Scope]
-    set_operation_scopes: list[Scope]
-    is_correlated_subquery: bool = False
+    subqueries: list[Scope]
+    arms: list[Scope]
+    is_correlated: bool = False
 
     @property
     def colnames(self) -> tuple[str, ...]:
-        if self.set_operation_scopes:
-            return self.set_operation_scopes[0].colnames
+        if self.arms:
+            return self.arms[0].colnames
 
         return tuple(t.name for t in self.stmt.targetList or ())
 
@@ -58,8 +58,8 @@ class Scope:
 
     @classmethod
     def setop(cls, stmt: ast.SelectStmt, left: Scope, right: Scope) -> Scope:
-        correlated = left.is_correlated_subquery or right.is_correlated_subquery
-        return cls(stmt, [], [], [left, right], correlated)
+        is_correlated = left.is_correlated or right.is_correlated
+        return cls(stmt, [], [], [left, right], is_correlated)
 
 
 @dataclass(frozen=True, slots=True)
