@@ -9,6 +9,7 @@ from pglast.enums import A_Expr_Kind, GroupingSetKind, SQLValueFunctionOp, SubLi
 # TODO: a user operator may override one. PostgreSQL's lexer already writes != as <>.
 type Comparison = Literal["=", "<>", "<", ">", "<=", ">="]
 COMPARISONS = frozenset(("=", "<>", "<", ">", "<=", ">="))
+
 STRICT_PREDICATES = frozenset(
     (
         "~~",  # LIKE
@@ -27,6 +28,7 @@ STRICT_PREDICATES = frozenset(
         "?&",
     )
 )
+# box # box is NULL when the boxes don't meet; so # is not in STRICT_OPERATORS
 STRICT_OPERATORS = frozenset(("+", "-", "*", "/", "%", "^", "&", "|", "<<", ">>"))
 NEVER_NULL_CALLS = frozenset(("count", "now"))
 OPERATOR_CALLS = {
@@ -265,9 +267,20 @@ def is_plain_aggregate(select: ast.SelectStmt) -> bool:
         *(select.distinctClause or ()),
         *(select.windowClause or ()),
     )
-    return any(
-        isinstance(f, ast.FuncCall) and f.over is None  # a window call keeps the rows
+    nodes = (
+        f
         for clause in clauses
         if clause is not None
         for f in walk(clause, ast.SelectStmt)  # a subquery's calls are its own
     )
+    for f in nodes:
+        match f:
+            # a window call keeps the rows. JSON_ARRAYAGG and JSON_OBJECTAGG are their own
+            # nodes, not FuncCalls: SELECT json_arrayagg(1) WHERE false returns one row
+            case (
+                ast.FuncCall(over=None)
+                | ast.JsonArrayAgg(constructor=ast.JsonAggConstructor(over=None))
+                | ast.JsonObjectAgg(constructor=ast.JsonAggConstructor(over=None))
+            ):
+                return True
+    return False
