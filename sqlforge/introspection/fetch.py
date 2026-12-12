@@ -11,6 +11,7 @@ from sqlforge.structures import QueryKind, TransformedSQL
 from .stmt import (
     LOOKUP_TYPES,
     PREPARED_RESULT_TYPES,
+    SEARCH_PATH,
     TYPE_ENUM,
     USER_TYPE_OIDS,
 )
@@ -52,13 +53,15 @@ class Fetcher:
 
     async def _fetch(
         self, transformed: list[TransformedSQL]
-    ) -> tuple[PGTypeRegister, list[PreparedSQL]]:
+    ) -> tuple[PGTypeRegister, list[PreparedSQL], tuple[str, ...]]:
         prepared = await self._prepare_stmts(transformed)
         pg_types = await self._fetch_types(
             set().union(*(stmt.oids for stmt in prepared))
             | set(await self._conn.fetchval(USER_TYPE_OIDS))
         )
-        return pg_types, prepared
+        search_path = tuple(await self._conn.fetchval(SEARCH_PATH))
+
+        return pg_types, prepared, search_path
 
     async def _prepare_stmts(self, sqls: list[TransformedSQL]) -> list[PreparedSQL]:
         # this way prepared stmt are not gc'ed, avoiding I/O from asyncpg

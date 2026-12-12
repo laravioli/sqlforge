@@ -160,3 +160,7 @@ SELECT name, coalesce(result_types::oid[], '{}'::oid[]) AS result_types
 FROM pg_catalog.pg_prepared_statements
 WHERE name = any($1::text[])
 """
+
+SEARCH_PATH: typing.Final = """\
+SELECT pg_catalog.current_schemas(true)
+"""

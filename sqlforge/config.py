@@ -19,7 +19,6 @@ class Config(
     dsn: str | None = None
     driver: Literal["asyncpg"] = "asyncpg"
     format: Format = "dataclass"
-    search_path: tuple[str, ...] = ("public",)
     classes: dict[str, str] = {}
 
     def resolve(self, cfg_file: Path):

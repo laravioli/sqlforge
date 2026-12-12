@@ -25,8 +25,6 @@ PGKey = NewType("PGKey", tuple[str | None, str])
 
 type Column = PGAttribute
 
-DEFAULT_SEARCH_PATH = ("pg_catalog", "public")
-
 
 @dataclass(frozen=True)
 class Table:
@@ -64,10 +62,8 @@ def sources(register: PGTypeRegister) -> Generator[Table | View]:
 
 
 class Catalog:
-    def __init__(self, pg_types: PGTypeRegister, search_path=DEFAULT_SEARCH_PATH):
-        self.search_path: tuple[str, ...] = (
-            search_path  # TODO: would need an override in config
-        )
+    def __init__(self, pg_types: PGTypeRegister, search_path: tuple[str, ...]):
+        self.search_path = search_path
         self.views = ViewStore()
 
         self._types = pg_types
