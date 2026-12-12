@@ -140,11 +140,8 @@ class ScopedAnalyzer:
         )
 
     def source(self, rtindex: int, env: Env) -> Row:
-        """
-        the row of FROM item rtindex (1 for the first); env: what a LATERAL item sees (the
-        items on its left), or a join's joined row
-        """
-        item = self.scope.from_items[rtindex - 1]
+
+        item = self.scope.from_item(rtindex)
         match item.source:
             case Table() | View() as source:
                 return self.analyzer.scan(source, rtindex)

@@ -36,10 +36,13 @@ class FromItem:
 @dataclass(slots=True, eq=False)
 class Scope:
     stmt: ast.SelectStmt
-    from_items: list[FromItem]  # FROM item n is from_items[n - 1]
+    from_items: list[FromItem]
     subqueries: list[Scope]
     arms: list[Scope]
     is_correlated: bool = False
+
+    def from_item(self, rtindex: int) -> FromItem:
+        return self.from_items[rtindex - 1]
 
     @property
     def colnames(self) -> tuple[str, ...]:

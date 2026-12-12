@@ -116,7 +116,7 @@ class Namespace:
         return None if n is None else Attr(n, 0)
 
     def _attr(self, n: int, column: str, written: str) -> Attr:
-        names = self.builder.scope.from_items[n - 1].colnames
+        names = self.builder.scope.from_item(n).colnames
         if column not in names:
             if (system := self._system(n, column)) is not None:
                 return system
@@ -125,7 +125,7 @@ class Namespace:
 
     def _system(self, n: int, column: str) -> Attr | None:
         if column in SYSTEM_COLUMNS and isinstance(
-            self.builder.scope.from_items[n - 1].source, Table
+            self.builder.scope.from_item(n).source, Table
         ):
             return Attr(n, -1 - SYSTEM_COLUMNS.index(column))
         return None
@@ -454,7 +454,7 @@ def _colname(e: ast.Node, namespace: Namespace) -> tuple[str | None, int]:
         ):
             if attno < 0:
                 return SYSTEM_COLUMNS[-1 - attno], 2
-            item = namespace.up(up).builder.scope.from_items[n - 1]
+            item = namespace.up(up).builder.scope.from_item(n)
             return (item.colnames[attno - 1] if attno else item.name), 2
         case ast.A_Indirection(arg=ast.Node() as arg, indirection=steps):  # (c).f, a[1]
             names = [s.sval for s in steps or () if isinstance(s, ast.String)]
@@ -512,7 +512,7 @@ def _renamed(
 def _item_star(namespace: Namespace, written: tuple[str, ...]) -> list[ast.ResTarget]:
     match namespace.row(written):
         case ast.Var(varno=int() as n, varlevelsup=int() as up):
-            names = namespace.up(up).builder.scope.from_items[n - 1].colnames
+            names = namespace.up(up).builder.scope.from_item(n).colnames
             return [
                 ast.ResTarget(name=c, val=Attr(n, i).node(up))
                 for i, c in enumerate(names, start=1)
