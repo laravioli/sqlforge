@@ -257,6 +257,12 @@ class ScopeBuilder:
             case ast.RangeVar(relname=str() as name):
                 return self._table(item, name)
 
+            case ast.RangeTableSample(
+                relation=ast.RangeVar(relname=str() as name) as rv
+            ):
+                item.relation, ns = self._table(rv, name)
+                return item, ns
+
             case ast.RangeSubselect(
                 subquery=ast.SelectStmt() as query, lateral=bool() as lateral
             ):

@@ -92,7 +92,10 @@ class ScopedAnalyzer:
                     return row.cross(self.source(expr.rtindex, env.bind(row)))
                 return row
 
-            case ast.RangeTblRef(rtindex=int() as n):
+            case (
+                ast.RangeTblRef(rtindex=int() as n)
+                | ast.RangeTableSample(relation=ast.RangeTblRef(rtindex=int() as n))
+            ):
                 return self.source(n, env)
 
             case _:  # the resolver refused the others
