@@ -14,9 +14,6 @@ from sqlforge.inference.structures.relation import Row, RtIndex, Subquery
 
 from .notebook import Notebook
 
-type PredicateFormula = tuple[Formula, Formula]
-type NullFormula = Formula
-
 
 class AnalyzerProtocol(Protocol):
     ctx: Context

@@ -37,7 +37,6 @@ class Kind(Enum):
     MATCH = "ma"
     EMPTY = "e"
     UNION = "u"
-    PARTITION = "p"
     PARAM = "pa"
 
 
@@ -109,10 +108,6 @@ class Context:
             assert fresh.var is not None
             self._params[pos] = p = fresh.var
         return self.var(p)
-
-    @property
-    def params(self):
-        return {k: self.var(v) for k, v in self._params.items()}
 
     def declare(self, names: Iterable[str]) -> None:
         bdd = self.bdd

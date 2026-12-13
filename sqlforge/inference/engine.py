@@ -18,12 +18,8 @@ logger = logging.getLogger(__name__)
 
 
 class Engine:
-    def __init__(
-        self,
-        pg_types: PGTypeRegister,
-        search_path: tuple[str, ...],
-    ):
-        self.catalog = Catalog(pg_types, search_path)
+    def __init__(self, pg_types: PGTypeRegister):
+        self.catalog = Catalog(pg_types)
 
     def analyze(self, statements: list[PreparedSQL]) -> list[AnalyzedSQL]:
 
@@ -44,10 +40,10 @@ class Engine:
         error, internal = None, False
         size = len(statement.results)
         try:
-            scope = prepare_sql(statement.source, self.catalog)
+            stmt = prepare_sql(statement.source)
             bypassed = False
 
-            columns = Analyzer(Context(), self.catalog).run(scope).result()
+            columns = Analyzer(Context(), self.catalog).run(stmt).result()
             if size != len(columns):
                 raise Unsupported(f"{len(columns)} columns inferred, {size} expected")
 

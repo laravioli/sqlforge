@@ -177,10 +177,6 @@ def pick(
     return CompositeV(null, type, key, col.stored, col.fields)
 
 
-type NullFormula = Formula
-type PredicateFormula = tuple[Formula, Formula]
-
-
 class Pred(NamedTuple):
     """
     dual-rail encoding:

@@ -18,8 +18,8 @@ class Blacksmith:
 
     async def pipeline(self, sqls: list[SQL]) -> list[Output]:
         transformed = [sql.transform() for sql in sqls]
-        pg_types, prepared, search_path = await Fetcher.fetch(self.cfg.dsn, transformed)
-        engine = Engine(pg_types, search_path)
+        pg_types, prepared = await Fetcher.fetch(self.cfg.dsn, transformed)
+        engine = Engine(pg_types)
         analyzed = engine.analyze(prepared)
         return self.driver.out(engine.update_views(pg_types), analyzed)
 

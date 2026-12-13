@@ -1,7 +1,5 @@
 import typing
 
-# NOTE require PG > 13
-
 USER_TYPE_OIDS: typing.Final = """\
 SELECT
     coalesce(array_agg(t.oid ORDER BY n.nspname, t.typname), '{}'::oid[]) AS oids
@@ -24,10 +22,6 @@ _TYPEINFO: typing.Final = """\
             t.typname                       AS name,
             t.typtype                       AS kind,
             c.relkind                       AS comp_kind,
- 
-            (CASE WHEN c.relkind IN ('v', 'm')
-                THEN pg_get_viewdef(c.oid)
-            END)                            AS query,
  
             (CASE WHEN t.typtype = 'd' THEN
                 (WITH RECURSIVE typebases(oid, depth) AS (
@@ -99,11 +93,11 @@ _TYPEINFO: typing.Final = """\
 
 LOOKUP_TYPES: typing.Final = f"""\
 WITH RECURSIVE typeinfo_tree(
-    oid, ns, name, kind, comp_kind, query, basetype, elemtype,
+    oid, ns, name, kind, comp_kind, basetype, elemtype,
     category, range_subtype, attrtypoids, attributes, depth)
 AS (
     SELECT
-        ti.oid, ti.ns, ti.name, ti.kind, ti.comp_kind, ti.query,
+        ti.oid, ti.ns, ti.name, ti.kind, ti.comp_kind,
         ti.basetype, ti.elemtype, ti.category, ti.range_subtype,
         ti.attrtypoids, ti.attributes, 0
     FROM
@@ -114,7 +108,7 @@ AS (
     UNION ALL
  
     SELECT
-        ti.oid, ti.ns, ti.name, ti.kind, ti.comp_kind, ti.query,
+        ti.oid, ti.ns, ti.name, ti.kind, ti.comp_kind,
         ti.basetype, ti.elemtype, ti.category, ti.range_subtype,
         ti.attrtypoids, ti.attributes, tt.depth + 1
     FROM
@@ -126,11 +120,7 @@ AS (
         OR (tt.range_subtype IS NOT NULL AND ti.oid = tt.range_subtype)
         OR (tt.basetype IS NOT NULL AND ti.oid = tt.basetype)
 )
-SELECT DISTINCT ON (oid)
-    *,
-    basetype::regtype::text AS basetype_name,
-    elemtype::regtype::text AS elemtype_name,
-    range_subtype::regtype::text AS range_subtype_name
+SELECT DISTINCT ON (oid) *
 FROM typeinfo_tree
 ORDER BY oid, depth DESC;
 """
@@ -139,8 +129,6 @@ ORDER BY oid, depth DESC;
 TYPE_ENUM: typing.Final = """\
 SELECT
     t.oid AS oid,
-    n.nspname AS schema_name,
-    t.typname AS type_name,
   ARRAY_AGG(e.enumlabel ORDER BY e.enumsortorder) AS values
 FROM 
     pg_type AS t
@@ -150,17 +138,11 @@ JOIN pg_namespace AS n ON
     n.oid = t.typnamespace
     AND NOT n.nspname IN ('pg_catalog', 'information_schema')
 GROUP BY
-  t.oid,
-  n.nspname,
-  t.typname
+  t.oid
 """
 
 PREPARED_RESULT_TYPES = """\
 SELECT name, coalesce(result_types::oid[], '{}'::oid[]) AS result_types
 FROM pg_catalog.pg_prepared_statements
 WHERE name = any($1::text[])
-"""
-
-SEARCH_PATH: typing.Final = """\
-SELECT pg_catalog.current_schemas(true)
 """

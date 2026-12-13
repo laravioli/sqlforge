@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from dataclasses import dataclass
-from typing import NewType
 
 from sqlforge.introspection.structures import (
     ArrayType,
@@ -19,10 +18,6 @@ from sqlforge.introspection.structures import (
 
 from .structures.relation import ViewStore
 from .structures.types import AbstractType, Array, Composite
-
-PGKey = NewType("PGKey", tuple[str | None, str])
-
-SYSTEM_COLUMNS = ("ctid", "xmin", "cmin", "xmax", "cmax", "tableoid")
 
 type Column = PGAttribute
 
@@ -44,7 +39,6 @@ class View:
     name: str
     columns: dict[str, Column]
     oid: Oid
-    query: str
 
 
 def sources(register: PGTypeRegister) -> Generator[Table | View]:
@@ -59,55 +53,17 @@ def sources(register: PGTypeRegister) -> Generator[Table | View]:
                 yield Table(t.ns, t.name, columns, t.oid)
 
             case ViewType():
-                yield View(t.ns, t.name, columns, t.oid, t.query)
+                yield View(t.ns, t.name, columns, t.oid)
 
 
 class Catalog:
-    def __init__(self, pg_types: PGTypeRegister, search_path: tuple[str, ...]):
-        self.search_path = search_path
+    def __init__(self, pg_types: PGTypeRegister):
         self.views = ViewStore()
 
         self._types = pg_types
-        self._types_by_name: dict[tuple[str, str], PGType] = {
-            (t.ns, t.name): t for t in pg_types.values()
-        }
-        self._sources: dict[tuple[str, str], Table | View] = {
-            (s.ns, s.name): s for s in sources(pg_types)
-        }
         self._abstract_types: dict[Oid, AbstractType] = {}
 
-    def _resolve[T](
-        self, types: dict[tuple[str, str], T], ns: str | None, typ: str
-    ) -> T | None:
-        spaces = (ns,) if ns else self.search_path
-        return next((t for s in spaces if (t := types.get((s, typ))) is not None), None)
-
-    def pg_type(self, key: PGKey):
-        """
-        resolve (ns,type) as a postgres type
-        """
-        return self._resolve(self._types_by_name, key[0], key[1])
-
-    def base_type(self, key: PGKey) -> PGType | None:
-        """
-        resolve (ns,type) as a postgres type, under its domains
-        """
-        found = self.pg_type(key)
-        return None if found is None else self._unwrap_domain(found.oid)
-
-    def source(self, key: PGKey):
-        """
-        resolve (ns,type) as a source
-        """
-        return self._resolve(self._sources, key[0], key[1])
-
-    def abstract_type(self, key: int | PGKey) -> AbstractType:
-        if not isinstance(key, int):
-            pg_type = self.pg_type(key)
-            if pg_type is None:
-                return "unknown"
-            key = pg_type.oid
-
+    def abstract_type(self, key: Oid) -> AbstractType:
         s = self._abstract_types.get(key)
         if s is None:
             t = self._unwrap_domain(key)

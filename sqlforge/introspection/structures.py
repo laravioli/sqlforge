@@ -22,24 +22,13 @@ class TypeRecord(TypedDict):
     name: str
     kind: bytes
     comp_kind: bytes | None
-    query: str | None
     basetype: int | None
-    basetype_name: str | None
     elemtype: int
-    elemtype_name: str
     category: str
     range_subtype: int | None
-    range_subtype_name: str | None
     attrtypoids: list[int] | None
     attributes: str | None
     depth: int
-
-
-class EnumRecord(TypedDict):
-    oid: int
-    schema_name: str
-    type_name: str
-    values: list[str]
 
 
 class TypeKind(StrEnum):
@@ -70,10 +59,6 @@ class PGAttribute(Struct):
     name: str
     position: int
     nullable: bool
-
-
-class PGColumnResult(Struct):
-    pass
 
 
 class PGType(Struct):
@@ -114,8 +99,6 @@ class CompositeType(PGType):
 
 
 class ViewType(CompositeType):
-    query: str
-
     def update_nulls(self, nulls: Iterable[bool]):
         return replace(
             self,

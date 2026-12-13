@@ -8,7 +8,7 @@ from pglast import ast
 
 from sqlforge.inference.context import Context, Formula, Kind
 
-from .syntax import Comparison, key, never_null_call, operator, walk
+from .syntax import Comparison, key, walk
 
 # HOLDS
 ALL_NULL = "all_null"
@@ -116,16 +116,11 @@ class Notebook:
         """whitelist that allow storing a fact"""
         found = self._reusables.get(id(expr))
         if found is None:
+            # rewritten tree: a call's routine (FuncExpr.funcid) says whether it may give
+            # another value at each call (pg_proc.provolatile); until then, no call
             reusable = not any(
-                isinstance(n, (ast.SubLink, ast.SelectStmt)) or self._volatile(n)
+                isinstance(n, (ast.SubLink, ast.SelectStmt, ast.FuncCall))
                 for n in walk(expr)
             )
             found = self._reusables[id(expr)] = (expr, reusable)
         return found[1]
-
-    def _volatile(self, node: ast.Node):
-        """a call may give another value at each call (random(), nextval()...), but for the
-        calls infer has a rule for: the engine knows no function yet"""
-        if not isinstance(node, ast.FuncCall):
-            return False
-        return not (never_null_call(node) or operator(node) is not None)
