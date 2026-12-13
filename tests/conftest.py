@@ -16,8 +16,8 @@ from support.suite import Suite
 
 IMAGE = "postgres:18"
 LABEL = "owner=sqlforge-tests"
-PORT = 55432
-CONTAINER_DSN = f"postgresql://postgres@127.0.0.1:{PORT}/sqlforge_tests"
+# the pytest process a container belongs to: a run removes the containers of runs gone only
+RUN = "sqlforge-tests.pid"
 
 LAST_RUNS = Path(__file__).resolve().parents[1] / ".pytest_cache" / "sqlforge_last_runs"
 _server: dict[str, int] = {}
@@ -117,25 +117,40 @@ def _docker(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
 
 
 def container_name(image: str) -> str:
-    """sqlforge-tests-pg18 for postgres:18"""
+    """sqlforge-tests-pg18-<pid> for postgres:18: each run has a container of its own"""
     tag = image.rsplit(":", 1)[1] if ":" in image else "latest"
-    return "sqlforge-tests-pg" + re.sub(r"[^A-Za-z0-9_.-]", "-", tag)
+    return f"sqlforge-tests-pg{re.sub(r'[^A-Za-z0-9_.-]', '-', tag)}-{os.getpid()}"
 
 
 def _container(request: pytest.FixtureRequest) -> str:
     image: str = request.config.option.image
     name = container_name(image)
-    # a crashed run's container would hold the port
-    leftovers = _docker("ps", "-aq", "--filter", f"label={LABEL}", check=False)
-    for old in leftovers.stdout.split():
-        _docker("rm", "-f", old, check=False)
+    # a crashed run leaves its container: remove it once its pytest is gone, but never a
+    # live run's (removing that one made every test of the other run error)
+    listed = _docker(
+        "ps", "-a", "--filter", f"label={LABEL}",
+        "--format", f'{{{{.ID}}}} {{{{.Label "{RUN}"}}}}', check=False,
+    )  # fmt: skip
+    for line in listed.stdout.splitlines():
+        cid, _, pid = line.partition(" ")
+        if not pid.isdigit():
+            continue  # an older harness's container: its run can't be told alive
+        try:
+            os.kill(int(pid), 0)  # signal 0 checks the process, sends nothing
+        except ProcessLookupError:
+            _docker("rm", "-f", cid, check=False)
+        except PermissionError:
+            continue  # alive, another user's
+    # a free host port, chosen by docker: runs side by side never share one
     _docker(
-        "run", "-d", "--name", name, "--label", LABEL,
+        "run", "-d", "--name", name, "--label", LABEL, "--label", f"{RUN}={os.getpid()}",
         "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-e", "POSTGRES_DB=sqlforge_tests",
-        "-p", f"127.0.0.1:{PORT}:5432", "--tmpfs", "/var/lib/postgresql",
+        "-p", "127.0.0.1::5432", "--tmpfs", "/var/lib/postgresql",
         "--memory", "1g", image,
     )  # fmt: skip
     request.addfinalizer(lambda: _docker("rm", "-f", name, check=False))
+    # 127.0.0.1:<port>
+    port = _docker("port", name, "5432/tcp").stdout.split()[0].rsplit(":", 1)[1]
     deadline = time.monotonic() + 60
     # over TCP: the image's first-start server only listens on a socket
     ready = ("exec", name, "pg_isready", "-h", "127.0.0.1", "-U", "postgres")
@@ -143,7 +158,7 @@ def _container(request: pytest.FixtureRequest) -> str:
         if time.monotonic() > deadline:
             pytest.fail(f"{name} not ready after 60 s")
         time.sleep(0.5)
-    return CONTAINER_DSN
+    return f"postgresql://postgres@127.0.0.1:{port}/sqlforge_tests"
 
 
 _outcomes: dict[str, str] = {}

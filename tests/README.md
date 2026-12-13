@@ -237,9 +237,12 @@ From the project folder:
 uv run pytest tests -p no:cacheprovider -q --tb=no -rN
 ```
 
-Without `--dsn`, the suite starts a throwaway PostgreSQL container (`sqlforge-tests-pg18`,
-127.0.0.1:55432, database `sqlforge_tests`, data in RAM) and removes it at the end;
-`--image postgres:16` runs it on sqlforge's minimum. `--dsn` takes a database of its own,
+Without `--dsn`, the suite starts a throwaway PostgreSQL container
+(`sqlforge-tests-pg18-<pid of pytest>`, a free port of 127.0.0.1, database `sqlforge_tests`,
+data in RAM) and removes it at the end; `--image postgres:16` runs it on sqlforge's minimum.
+Each run has its own container, so runs side by side don't meet; a run that crashed leaves its
+container, which the next run removes once that pytest is gone (labels `owner=sqlforge-tests`
+and `sqlforge-tests.pid`). `--dsn` takes a database of its own,
 named `sqlforge_tests` (its schemas are dropped and recreated). `--seed`, `--datasets` and
 `--fuzz` set the random data and the generated queries.
 
