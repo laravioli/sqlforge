@@ -42,6 +42,8 @@ class View:
 
 
 def sources(register: PGTypeRegister) -> Generator[Table | View]:
+    # rewritten tree: the tree names a relation by OID (rte.relid); its
+    # columns and their NOT NULL come from introspection, made into Table and View here
     for t in (_ for _ in register.values() if isinstance(_, CompositeType)):
         columns = {c.name: c for c in t.attributes}
         match t:
@@ -64,6 +66,9 @@ class Catalog:
         self._abstract_types: dict[Oid, AbstractType] = {}
 
     def abstract_type(self, key: Oid) -> AbstractType:
+        # rewritten tree: the tree gives a type's OID (vartype,
+        # consttype, funcresulttype...); this gives its shape: scalar, array, composite
+        # and its fields
         s = self._abstract_types.get(key)
         if s is None:
             t = self._unwrap_domain(key)

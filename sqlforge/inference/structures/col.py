@@ -2,15 +2,77 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import Literal, overload
+from typing import Literal, Self, final, overload
 
 from sqlforge.inference.context import Context, Formula, Kind
 
-from .types import AbstractType, Array, Composite, common_type
+from .types import AbstractType, Array, Composite
 
 
 @dataclass(frozen=True, slots=True)
-class SCol:
+class _Col:
+    null: Formula
+    type: AbstractType
+
+    def map(self, f: Callable[[Formula], Formula]) -> Self: ...
+    def formulas(self) -> Iterator[Formula]: ...
+    def pad(self, real: Formula) -> Self: ...
+
+    @staticmethod
+    @overload
+    def fresh(
+        null: Formula,
+        type: Array | Literal["scalar", "untyped", "unknown"],
+        ctx: Context,
+    ) -> SCol: ...
+    @staticmethod
+    @overload
+    def fresh(null: Formula, type: Composite, ctx: Context) -> CCol: ...
+    @staticmethod
+    def fresh(
+        null: Formula,
+        type: AbstractType,
+        ctx: Context,
+    ) -> Col:
+        # rewritten tree: a column of a type with fresh variables: a nullable
+        # table column, an unknown composite's fields
+        match type:
+            case Composite():
+                return CCol(
+                    null,
+                    type,
+                    null == ctx.true,
+                    tuple(
+                        _Col.fresh(ctx.fresh(Kind.MAYBE), ft, ctx)
+                        for _, ft in type.fields
+                    ),
+                )
+            case _:
+                return SCol(null, type)
+
+    def as_type(self, type: AbstractType, ctx: Context) -> Self | Col:
+        # rewritten tree: a column read as a type, a composite's fields kept
+        # only when the types agree
+        # it should become identity fn and be deleted with rewrite tree
+        return self if self.type == type else _Col.fresh(self.null, type, ctx)
+
+    def ite(self, cond: Formula, r: Col) -> Col:
+        """“l where cond holds, else r"""
+        null = (cond & self.null) | (~cond & r.null)
+        match self, r:
+            case CCol(), CCol():
+                fields = tuple(
+                    a.ite(cond, b) for a, b in zip(self.fields, r.fields, strict=True)
+                )
+                return CCol(null, self.type, self.stored and r.stored, fields)
+            case SCol(), SCol():
+                return SCol(null, self.type, self.inner_set and r.inner_set)
+        raise AssertionError()
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class SCol(_Col):
     """scalar column"""
 
     null: Formula
@@ -27,8 +89,9 @@ class SCol:
         return SCol(real.implies(self.null), self.type, self.inner_set)
 
 
+@final
 @dataclass(frozen=True, slots=True)
-class CCol:
+class CCol(_Col):
     """composite column"""
 
     null: Formula
@@ -52,52 +115,3 @@ class CCol:
 
 
 type Col = SCol | CCol
-
-
-@overload
-def fresh_col(null: Formula, type: Composite, ctx: Context) -> CCol: ...
-@overload
-def fresh_col(
-    null: Formula, type: Array | Literal["scalar", "untyped", "unknown"], ctx: Context
-) -> SCol: ...
-def fresh_col(
-    null: Formula,
-    type: AbstractType,
-    ctx: Context,
-) -> Col:
-    match type:
-        case Composite():
-            return CCol(
-                null,
-                type,
-                null == ctx.true,
-                tuple(
-                    fresh_col(ctx.fresh(Kind.MAYBE), ft, ctx) for _, ft in type.fields
-                ),
-            )
-        case _:
-            return SCol(null, type)
-
-
-def ite(cond: Formula, l: Col, r: Col) -> Col:
-    """“l where cond holds, else r"""
-    null = (cond & l.null) | (~cond & r.null)
-    match l, r:
-        case CCol(), CCol():
-            fields = tuple(
-                ite(cond, a, b) for a, b in zip(l.fields, r.fields, strict=True)
-            )
-            return CCol(null, l.type, l.stored and r.stored, fields)
-        case SCol(), SCol():
-            return SCol(null, l.type, l.inner_set and r.inner_set)
-    raise AssertionError()
-
-
-def as_common_type(l: Col, r: Col, ctx: Context) -> tuple[Col, Col]:
-    """two columns a set operation matches, as values of their common type"""
-    t = common_type((l.type, r.type))
-    return as_type(l, t, ctx), as_type(r, t, ctx)
-
-
-def as_type(col: Col, type: AbstractType, ctx: Context) -> Col:
-    return col if col.type == type else fresh_col(col.null, type, ctx)

@@ -7,7 +7,7 @@ from functools import cached_property
 from sqlforge.inference.context import Context, Formula, Kind
 from sqlforge.introspection.structures import Oid
 
-from .col import CCol, Col, as_common_type, ite
+from .col import CCol, Col
 from .result import ColumnResult, Nullability
 from .types import Composite
 
@@ -85,11 +85,13 @@ class Relation:
         )
 
     def union(self, right: Relation) -> Relation:
+        # rewritten tree: UNION (SetOperationStmt.op): a row of one side
+        # or the other
         ctx = self.ctx
         side = ctx.fresh(Kind.UNION)
         with ctx.reordering_off():
             columns = tuple(
-                ite(side, *as_common_type(l, r, ctx))
+                l.ite(side, r.as_type(l.type, ctx))
                 for l, r in zip(self.columns, right.columns, strict=True)
             )
         return Relation(
@@ -99,11 +101,13 @@ class Relation:
         )
 
     def inter(self, right: Relation) -> Relation:
+        # rewritten tree: INTERSECT (SetOperationStmt.op): a row of both
+        # sides
         ctx = self.ctx
         return Relation(
             ctx=ctx,
             columns=tuple(
-                as_common_type(l, r, ctx)[0]
+                l.as_type(r.type, ctx)
                 for l, r in zip(self.columns, right.columns, strict=True)
             ),
             invariant=self.invariant
@@ -112,10 +116,13 @@ class Relation:
         )
 
     def except_(self, right: Relation) -> Relation:
+        # rewritten tree: EXCEPT (SetOperationStmt.op): a row of the left
+        # side
+        ctx = self.ctx
         return replace(
             self,
             columns=tuple(
-                as_common_type(l, r, self.ctx)[0]
+                l.as_type(r.type, ctx)
                 for l, r in zip(self.columns, right.columns, strict=True)
             ),
         )
@@ -246,10 +253,6 @@ class ViewStore:
 class StoredView:
     columns: tuple[Col, ...]
     invariant: Formula
-
-    @property
-    def nulls(self):
-        return tuple(c.null for c in self.columns)
 
     @property
     def formulas(self) -> tuple[Formula, ...]:

@@ -71,6 +71,8 @@ NULL_FROM_INFINITY = frozenset(("time", "timetz"))
 
 def is_cast_row(e: ast.Node) -> bool:
     """ROW(...)::t, through any number of casts"""
+    # goes with the rewritten tree: as written; whether a row has a type is a lookup
+    # there, RowExpr.row_typeid (not record), under a RelabelType or a CoerceToDomain
     match e:
         case ast.TypeCast(arg=ast.RowExpr()):
             return True
@@ -98,6 +100,8 @@ _POSITIONS = frozenset(
 
 def walk(node: ast.Node, skip: type | tuple[type, ...] = ()) -> Iterator[ast.Node]:
     """node and every node under it; nothing under a node of type skip (but node itself)"""
+    # goes with the rewritten tree: it walks pglast's nodes; the tree's reader walks its
+    # own (parser/tree.py's walk on query_tree_ext)
     stack: list = [node]
     while stack:
         n = stack.pop()
@@ -112,6 +116,9 @@ def walk(node: ast.Node, skip: type | tuple[type, ...] = ()) -> Iterator[ast.Nod
 def key(e: object) -> Hashable:
     """a hashable twin of e, the same for every writing of one expression (pglast's == is
     already structural and ignores positions, but its nodes are unhashable: no dict or set)"""
+    # rewritten tree: on the tree's nodes: the notebook's structural
+    # keys, the fields that are only positions (location, varnosyn, varnullingrels...)
+    # left out
     match e:
         case ast.Node():
             return (

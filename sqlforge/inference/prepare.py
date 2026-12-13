@@ -12,6 +12,7 @@ from .exception import ByPassed
 
 
 def contain_dml(node: ast.Node) -> bool:
+    # rewritten tree: we will handle this in a second time
     return isinstance(
         node, (ast.InsertStmt, ast.UpdateStmt, ast.DeleteStmt, ast.MergeStmt)
     )

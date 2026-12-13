@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -15,17 +14,12 @@ class Composite:
     oid: Oid | None = None
 
     def __len__(self):
+        # rewritten tree: unused today; a RowExpr of a type with a
+        # dropped column holds more arguments than the type has fields (query_tree_ext
+        # compares the two)
         return len(self.fields)
 
 
 @dataclass(frozen=True, slots=True)
 class Array:
     elem: AbstractType
-
-
-def common_type(types: Iterable[AbstractType]) -> AbstractType:
-    ts = set(types)
-    known = ts - {"untyped", "unknown"}
-    if len(known) == 1:
-        return known.pop()
-    return "scalar" if ts <= {"untyped"} else "unknown"

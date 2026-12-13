@@ -23,10 +23,8 @@ from sqlforge.inference.structures.eval import (
     Scalar,
     Tuple,
     Unknown,
+    Val,
     Value,
-    load,
-    pick,
-    to_value,
 )
 
 from .env import Env
@@ -55,14 +53,14 @@ class Evaluator:
 
         match e:
             case ast.Var(varno=int() as n, varattno=0, varlevelsup=int() as up):
-                return load(self.env.item(n, up), e)
+                return Val.load(self.env.item(n, up), e)
 
             case ast.Var(
                 varno=int() as n, varattno=int() as attno, varlevelsup=int() as up
             ):
                 if attno < 0:  # system
-                    return Scalar(load(self.env.item(n, up), e).null, "scalar", e)
-                return load(self.env.item(n, up), e).field(attno - 1, e)
+                    return Scalar(Val.load(self.env.item(n, up), e).null, "scalar", e)
+                return Val.load(self.env.item(n, up), e).field(attno - 1, e)
 
             # rewritten tree: a * comes expanded, one column per field
 
@@ -118,7 +116,7 @@ class Evaluator:
                 cols = sub.relation.columns
                 if len(cols) == 1 and isinstance(c := cols[0], CCol):
                     return CompositeV(sub.scalar_null, c.type, e, c.stored, c.fields)
-                return to_value(
+                return Val.fresh(
                     cols[0].type if len(cols) == 1 else "unknown",
                     sub.scalar_null,
                     e,
@@ -130,12 +128,12 @@ class Evaluator:
                 null = ctx.all(v.null for v in options)
                 # rewritten tree: the type is the node's (coalescetype, minmaxtype)
                 # COALESCE: the first argument that isn't NULL
-                if isinstance(e, ast.CoalesceExpr):
-                    return pick(
-                        "unknown", null, [(~v.null, v) for v in options], e, ctx
-                    )
+                # if isinstance(e, ast.CoalesceExpr):
+                #     return pick(
+                #         "unknown", null, [(~v.null, v) for v in options], e, ctx
+                #     )
                 # GREATEST, LEAST: which argument wins depends on the values
-                return to_value("unknown", null, e, ctx)
+                return Unknown(null, e)
 
             case ast.A_Expr(
                 kind=A_Expr_Kind.AEXPR_NULLIF,
@@ -147,14 +145,13 @@ class Evaluator:
                 if isinstance(l, CompositeV):  # l itself, or NULL
                     return CompositeV(null, l.type, e, l.stored, l.fields)
                 # rewritten tree: a NullIfExpr, its type (opresulttype)
-                return to_value("unknown", null, e, ctx)
-
+                return Unknown(null, e)
             case ast.CaseExpr():
                 arms = [(taken, self.eval(x)) for taken, x in self._case(e)]
                 null = ctx.any(taken & v.null for taken, v in arms)
                 # rewritten tree: the type is the node's (casetype)
-                return pick("unknown", null, arms, e, ctx)
-
+                # return pick("unknown", null, arms, e, ctx)
+                return Unknown(null, e)
             # rewritten tree: an expression whose type is boolean (its node's result type)
             # is a predicate: Scalar(self.pred(e).as_null, "scalar", e)
 
@@ -190,6 +187,9 @@ class Evaluator:
                 return Unknown(ctx.fresh(Kind.MAYBE), e)
 
     def pred(self, e: ast.Node) -> Pred:
+        # rewritten tree: a predicate's three-valued truth (WHERE, ON,
+        # CASE WHEN). Its cases change to the tree's nodes (OpExpr, ScalarArrayOpExpr,
+        # BoolExpr...)
         ctx = self.ctx
         match e:
             case ast.BoolExpr(boolop=BoolExprType.AND_EXPR, args=args):
@@ -274,6 +274,8 @@ class Evaluator:
         """
         record operator record (9.25.6)
         """
+        # rewritten tree: a comparison's truth, NULL when an operand is;
+        # the tree gives the operator (opno), not its truth
         if op in ("=", "<>"):
             eq = self._are_values_equal(l, r)
             holds = eq if op == "=" else ~eq
@@ -284,6 +286,8 @@ class Evaluator:
 
     def _are_values_equal(self, l: Value, r: Value) -> Formula:
         """equality of two non-NULL values; NULL fields compare equal"""
+        # rewritten tree: two values equal, rows field by field (IS NOT
+        # DISTINCT FROM, NULLIF, CASE x WHEN v)
         match l, r:
             case Tuple(args=lk), Tuple(args=rk):
                 return self.ctx.all(
@@ -301,6 +305,8 @@ class Evaluator:
                 return self.notebook.compare("=", l.key, r.key)
 
     def _not_distinct(self, left: ast.Node, right: ast.Node) -> Formula:
+        # rewritten tree: IS [NOT] DISTINCT FROM, the tree's DistinctExpr
+        # (under a NOT)
         l, r = self.eval(left), self.eval(right)
         return (l.null & r.null) | (~l.null & ~r.null & self._are_values_equal(l, r))
 
@@ -314,6 +320,8 @@ class Evaluator:
         """
         row_constructor operator row_constructor (9.25.5)
         """
+        # rewritten tree: ROW(a, b) < ROW(c, d), the tree's
+        # RowCompareExpr: the first unequal pair decides
         ctx = self.ctx
         pairs = list(
             zip(
@@ -361,6 +369,9 @@ class Evaluator:
         - any other array (column, parameter, function, ARRAY(SELECT ...)) is summarized too,
           and a NULL array gives NULL.
         """
+        # rewritten tree: x op ANY|ALL, the tree's ScalarArrayOpExpr
+        # (useOr) and SubLink (testexpr): an ARRAY[...] expanded, anything else
+        # summarized
         ctx = self.ctx
         match inner:
             case ast.A_ArrayExpr(elements=items) if not any(
@@ -407,6 +418,8 @@ class Evaluator:
         can_null: bool,
     ) -> Pred:
 
+        # rewritten tree: ANY|ALL over elements not seen (a subquery's
+        # rows, an array value): logic only
         ctx = self.ctx
         all_set = ctx.all(~n for n in lnulls)
         any_set = ctx.any(~n for n in lnulls)
@@ -429,6 +442,8 @@ class Evaluator:
         return Pred(true, false)
 
     def _is(self, e: ast.NullTest | ast.BooleanTest) -> Pred:
+        #   rewritten tree: IS [NOT] NULL, TRUE, FALSE, UNKNOWN: the tree's
+        # NullTest and BooleanTest
         match e:
             case ast.BooleanTest(
                 arg=ast.Node() as left, booltesttype=BoolTestType() as test
@@ -457,6 +472,8 @@ class Evaluator:
         fields are, IS NOT NULL when it isn't and none of its fields is: ROW(1, NULL) is
         neither
         """
+        # rewritten tree: a row IS NULL when all its fields are, IS NOT
+        # NULL when none is (the tree's NullTest.argisrow says when)
         match value:
             case CompositeV(null=null, nulls=nulls) | Tuple(null=null, nulls=nulls):
                 if negate:
@@ -474,6 +491,8 @@ class Evaluator:
 
     def _branches(self, paths: Sequence[tuple[Formula, Pred]]) -> Pred:
         """the Pred of the branch that is taken; no branch taken is NULL"""
+        # rewritten tree: the truth of the branch taken (CASE, COALESCE
+        # in a predicate)
         return Pred(
             self.ctx.any(taken & p.t for taken, p in paths),
             self.ctx.any(taken & p.f for taken, p in paths),
@@ -484,6 +503,9 @@ class Evaluator:
         each arm with the condition to take it. In CASE x WHEN v, x is evaluated once and
         compared to each v with = (Postgres compares rows there as composite values).
         """
+        # rewritten tree: each CASE arm with the condition to take it
+        # (CASE x WHEN v compares x = v); the tree's CaseExpr has this shape, its
+        # defresult always set
         xv = None if expr.arg is None else self.eval(expr.arg)
         paths, none_taken = [], self.ctx.true
         for i in expr.args or ():  # CaseWhen
@@ -501,6 +523,8 @@ class Evaluator:
 
     def _coalesce(self, items: Sequence[ast.Node]) -> Pred:
         """the first argument that isn't NULL decides"""
+        # rewritten tree: COALESCE in a predicate: the first argument
+        # that isn't NULL decides
         paths, null_so_far = [], self.ctx.true
         for item in items:
             p = self.pred(item)
@@ -509,9 +533,14 @@ class Evaluator:
         return self._branches(paths)
 
     def _func(self, e: ast.FuncCall):
+        # rewritten tree: a call is maybe NULL until the function work
+        # (the tree names its routine: funcid)
         return self.ctx.fresh(Kind.MAYBE)
 
     def _subquery(self, expr: ast.SelectStmt):
+        # rewritten tree: a SubLink's query (a Query in the tree)
+        # analysed one level down; it may be empty, its invariant added for when it
+        # isn't
         sub = self.env.analyzer.subquery(expr, self.env)
         self.env.analyzer.side.append((~sub.empty).implies(sub.relation.invariant))
         return sub

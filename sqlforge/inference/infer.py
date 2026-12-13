@@ -12,7 +12,7 @@ from .catalog import Catalog, Table, View
 from .context import Context, Formula, Kind
 from .evaluation import Env, Evaluator, Notebook
 from .exception import Unsupported
-from .structures.col import CCol, fresh_col
+from .structures.col import CCol
 from .structures.relation import Relation, Row, Subquery, Template
 from .structures.types import Composite
 
@@ -30,6 +30,8 @@ class ScopedAnalyzer:
         self.catalog = self.analyzer.catalog
 
     def analyse(self):
+        # rewritten tree: a set operation's two sides
+        # (query.setOperations, each side an rtable subquery) or one SELECT
         match self.stmt:
             # rewritten tree: query.setOperations, each side a subquery of query.rtable
             case ast.SelectStmt(larg=ast.SelectStmt() as l, rarg=ast.SelectStmt() as r):
@@ -103,12 +105,17 @@ class ScopedAnalyzer:
         # rewritten tree: query.groupClause, groupingSets, hasAggs and havingQual say
         # whether the rows are grouped, and whether the query is a plain aggregate (one row
         # even without an input row). Until then: no GROUP BY, and any query may be one
+        # stays with the rewritten tree: grouping, and a plain aggregate's row without
+        # input (query.groupClause, hasAggs; on 18 the grouped columns are an RTE_GROUP
+        # item)
         if self.stmt.groupClause:
             raise Unsupported("GROUP BY: no rewritten tree yet")
         no_input_row = self.ctx.fresh(Kind.EMPTY)
         return Row(row.items, (~no_input_row).implies(row.invariant))
 
     def _project(self, row: Row) -> Relation:
+        # rewritten tree: the select list's values (query.targetList,
+        # without resjunk)
         ev = Evaluator(Env(self, row, self.outer))
         # rewritten tree: query.targetList, without its resjunk entries
         columns = tuple(
@@ -123,10 +130,14 @@ class ScopedAnalyzer:
         )
 
     def subquery(self, expr: ast.SelectStmt, env: Env) -> Subquery:
+        # rewritten tree: a SubLink's query analysed one level down; it
+        # may be empty
         return Subquery(self.child(expr, env), self.ctx.fresh(Kind.EMPTY))
 
     def source(self, rtindex: int, env: Env) -> Row:
         """FROM item rtindex, read where env stands"""
+        # rewritten tree: FROM item rtindex read by its rtable entry: a
+        # relation, a subquery, a WITH query, a join's columns, VALUES, the grouping
         # rewritten tree: query.rtable[rtindex - 1] is the item; by its rtekind:
         # - RTE_RELATION, a table or view (relid): self.analyzer.scan of the catalog's
         #   relation; a view's query comes inline, analysed once (Analyzer._view_relation)
@@ -176,7 +187,7 @@ class Analyzer:
         return Relation(
             ctx=self.ctx,
             columns=tuple(
-                fresh_col(
+                CCol.fresh(
                     self.ctx.fresh(Kind.BASE)
                     if source.maybe_null(col.name)
                     else self.ctx.false,
@@ -207,7 +218,7 @@ class Analyzer:
         relation = Relation(
             ctx=self.ctx,
             columns=tuple(
-                fresh_col(
+                CCol.fresh(
                     self.ctx.fresh(Kind.MAYBE),
                     self.catalog.abstract_type(col.attr_type),
                     self.ctx,

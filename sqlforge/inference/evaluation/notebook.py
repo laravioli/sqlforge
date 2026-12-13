@@ -100,6 +100,7 @@ class Notebook:
         """
         2-valued boolean fact
         """
+
         if not all(self._reusable(o) for o in operands):
             return self.ctx.fresh(Kind.TRUTH)
         return self._var((tag, *operands), Kind.TRUTH)
@@ -108,12 +109,16 @@ class Notebook:
         """
         null fact
         """
+
         if not self._reusable(expr):
             return self.ctx.fresh(Kind.MAYBE)
         return self._var((tag, expr), Kind.MAYBE)
 
     def _reusable(self, expr: ast.Node):
         """whitelist that allow storing a fact"""
+        # rewritten tree: only an expression with the same value at each
+        # evaluation shares facts: no subquery, no volatile call (provolatile, by
+        # funcid)
         found = self._reusables.get(id(expr))
         if found is None:
             # rewritten tree: a call's routine (FuncExpr.funcid) says whether it may give

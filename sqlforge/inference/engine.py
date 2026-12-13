@@ -11,7 +11,7 @@ from .catalog import Catalog
 from .context import Context
 from .exception import ByPassed, Unsupported
 from .infer import Analyzer
-from .prepare import prepare_sql
+from .prepare import prepare
 from .structures.result import MAYBE_NULL, Analysis, AnalyzedSQL, ColumnResult
 
 logger = logging.getLogger(__name__)
@@ -40,7 +40,7 @@ class Engine:
         error, internal = None, False
         size = len(statement.results)
         try:
-            stmt = prepare_sql(statement.source)
+            stmt = prepare(statement.source)
             bypassed = False
 
             columns = Analyzer(Context(), self.catalog).run(stmt).result()

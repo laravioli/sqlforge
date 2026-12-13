@@ -9,12 +9,12 @@ from pglast import ast
 
 from sqlforge.inference.context import Context, Formula, Kind
 
-from .col import CCol, Col, SCol, as_type, fresh_col, ite
+from .col import CCol, Col, SCol
 from .types import AbstractType, Array, Composite
 
 
 @dataclass(frozen=True)
-class _V:
+class Val:
     null: Formula
     type: AbstractType
     key: ast.Node
@@ -23,6 +23,8 @@ class _V:
         raise NotImplementedError()
 
     def cast(self, type: AbstractType, key: ast.Node, ctx: Context) -> Value:
+        # rewritten tree: a value read as a type; the tree gives the
+        # type's OID, the catalog its shape
         match type:
             case "scalar" | "untyped" | Array():
                 return Scalar(self.null, type, key)
@@ -32,19 +34,48 @@ class _V:
                     case CompositeV() if self.type == type:
                         return self
                     case Tuple():
-                        return CompositeV.from_row(self, type, key, ctx)
+                        return self.as_composite(type, key, ctx)
                     case _:
                         return CompositeV.fresh(type, self.null, key, ctx)
 
             case "unknown":
                 return Unknown(self.null, key)
 
+    @staticmethod
+    def fresh(
+        type: AbstractType, null: Formula, key: ast.Node, ctx: Context
+    ) -> Scalar | CompositeV | Unknown:
+        match type:
+            case "scalar" | "untyped" | Array():
+                return Scalar(null, type, key)
+            case Composite():
+                col = CCol.fresh(null, type, ctx)
+                return CompositeV(null, type, key, col.stored, col.fields)
+            case "unknown":
+                return Unknown(null, key)
+
+    @staticmethod
+    @overload
+    def load(col: CCol, key: ast.Node) -> CompositeV: ...
+    @staticmethod
+    @overload
+    def load(col: Col, key: ast.Node) -> Value: ...
+    @staticmethod
+    def load(col: Col, key: ast.Node) -> Value:
+        match col:
+            case CCol():
+                return CompositeV(col.null, col.type, key, col.stored, col.fields)
+            case SCol(type="unknown"):
+                return Unknown(col.null, key)
+            case SCol():
+                return Scalar(col.null, col.type, key)  # type: ignore[arg-type]
+
 
 type Value = Scalar | CompositeV | Tuple | Unknown
 
 
 @dataclass(frozen=True)
-class Scalar(_V):
+class Scalar(Val):
     type: Array | Literal["scalar", "untyped"]
     inner_set: bool = False
 
@@ -53,7 +84,7 @@ class Scalar(_V):
 
 
 @dataclass(frozen=True)
-class CompositeV(_V):
+class CompositeV(Val):
     type: Composite
     stored: bool
     fields: tuple[Col, ...]
@@ -77,32 +108,29 @@ class CompositeV(_V):
     def to_col(self) -> CCol:
         return CCol(self.null, self.type, self.stored, self.fields)
 
-    @staticmethod
-    def from_row(
-        row: Tuple,
+    @classmethod
+    def pick(
+        cls,
         type: Composite,
+        null: Formula,
+        arms: Sequence[tuple[Formula, Value]],
         key: ast.Node,
         ctx: Context,
-    ):
-        cols: list[Col] = []
-        for v, (_, ft) in zip(row.values, type.fields):
-            match ft:
-                case Composite():
-                    cols.append(v.cast(ft, v.key, ctx).to_col())
-                case _:
-                    cols.append(SCol(v.null, ft))
-        return CompositeV(ctx.false, type, key, False, tuple(cols))
-
-    @staticmethod
-    def fresh(
-        type: Composite, null: Formula, key: ast.Node, ctx: Context
-    ) -> CompositeV:
-        col = fresh_col(null, type, ctx)
-        return CompositeV(null, type, key, col.stored, col.fields)
+    ) -> Value:
+        """the value of the first arm whose condition holds (the last arm when none does):
+        a composite keeps its fields, arm by arm, as UNION merges its sides"""
+        # rewritten tree: the value of the arm taken (CASE, COALESCE), a
+        # composite field by field
+        (_, last), *rest = reversed(arms)
+        col = last.to_col().as_type(type, ctx)
+        for cond, v in rest:
+            col = v.to_col().as_type(type, ctx).ite(cond, col)
+        assert isinstance(col, CCol)
+        return cls(null, type, key, col.stored, col.fields)
 
 
 @dataclass(frozen=True)
-class Tuple(_V):
+class Tuple(Val):
     """a ROW(...)"""
 
     type: Literal["unknown"] = field(default="unknown", init=False)
@@ -121,60 +149,32 @@ class Tuple(_V):
         """an uncast ROW(...) is a record: no field can be selected later, so none is kept"""
         return SCol(self.null, "unknown")
 
+    def as_composite(
+        self,
+        type: Composite,
+        key: ast.Node,
+        ctx: Context,
+    ):
+        # rewritten tree: ROW(...) of a named type (RowExpr.row_typeid)
+        # keeps each field's value
+        cols: list[Col] = []
+        for v, (_, ft) in zip(self.values, type.fields):
+            match ft:
+                case Composite():
+                    cols.append(v.cast(ft, v.key, ctx).to_col())
+                case _:
+                    cols.append(SCol(v.null, ft))
+        return CompositeV(ctx.false, type, key, False, tuple(cols))
+
 
 @dataclass(frozen=True)
-class Unknown(_V):
+class Unknown(Val):
     """a composite whose fields are unknown: column, function, Dot, CASE... or an unknown value"""
 
     type: Literal["unknown"] = field(default="unknown", init=False)
 
     def to_col(self) -> Col:
         return SCol(self.null, "unknown")
-
-
-@overload
-def load(col: CCol, key: ast.Node) -> CompositeV: ...
-@overload
-def load(col: Col, key: ast.Node) -> Value: ...
-def load(col: Col, key: ast.Node) -> Value:
-    match col:
-        case CCol():
-            return CompositeV(col.null, col.type, key, col.stored, col.fields)
-        case SCol(type="unknown"):
-            return Unknown(col.null, key)
-        case SCol():
-            return Scalar(col.null, col.type, key)  # type: ignore[arg-type]
-
-
-def to_value(
-    type: AbstractType, null: Formula, key: ast.Node, ctx: Context
-) -> Scalar | CompositeV | Unknown:
-    match type:
-        case "scalar" | "untyped" | Array():
-            return Scalar(null, type, key)
-        case Composite():
-            return CompositeV.fresh(type, null, key, ctx)
-        case "unknown":
-            return Unknown(null, key)
-
-
-def pick(
-    type: AbstractType,
-    null: Formula,
-    arms: Sequence[tuple[Formula, Value]],
-    key: ast.Node,
-    ctx: Context,
-) -> Value:
-    """the value of the first arm whose condition holds (the last arm when none does):
-    a composite keeps its fields, arm by arm, as UNION merges its sides"""
-    if not isinstance(type, Composite):
-        return to_value(type, null, key, ctx)
-    (_, last), *rest = reversed(arms)
-    col = as_type(last.to_col(), type, ctx)
-    for cond, v in rest:
-        col = ite(cond, as_type(v.to_col(), type, ctx), col)
-    assert isinstance(col, CCol)
-    return CompositeV(null, type, key, col.stored, col.fields)
 
 
 class Pred(NamedTuple):
