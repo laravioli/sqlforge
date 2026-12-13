@@ -12,7 +12,3 @@ class ByPassed(Unsupported):
 
 class UnknownColumn(Unsupported):
     pass
-
-
-class StarNotExpanded(Unsupported):
-    pass

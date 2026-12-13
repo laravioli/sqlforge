@@ -1,0 +1,210 @@
+"""Options, the Suite, the throwaway database, the comparison with the last run."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import time
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from support.corpus import Query
+from support.suite import Suite
+
+IMAGE = "postgres:18"
+LABEL = "owner=sqlforge-tests"
+PORT = 55432
+CONTAINER_DSN = f"postgresql://postgres@127.0.0.1:{PORT}/sqlforge_tests"
+
+LAST_RUNS = Path(__file__).resolve().parents[1] / ".pytest_cache" / "sqlforge_last_runs"
+_server: dict[str, int] = {}
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    g = parser.getgroup("sqlforge")
+    g.addoption(
+        "--dsn",
+        default=os.environ.get("SQLFORGE_TEST_DSN"),
+        help="a database of its own, named sqlforge_tests: the tests drop and recreate its "
+        "schemas (default: $SQLFORGE_TEST_DSN, else a throwaway container, see --image)",
+    )
+    g.addoption(
+        "--image",
+        default=IMAGE,
+        help=f"the throwaway container's image (default {IMAGE}; postgres:16 is "
+        "sqlforge's minimum)",
+    )
+    g.addoption(
+        "--datasets",
+        type=int,
+        default=6,
+        help="random data sets every query runs on (default 6)",
+    )
+    g.addoption(
+        "--seed",
+        type=int,
+        default=0,
+        help="seed of the data sets and of the generated queries",
+    )
+    g.addoption(
+        "--fuzz",
+        type=int,
+        default=25,
+        help="random queries per generator (default 25)",
+    )
+
+
+FUNCTION_MODULES = {"test_functions.py"}
+FUNCTION_GENERATORS = {
+    "functions",
+    "function_calls",
+    "function_calls_udf",
+    "function_calls_shadow",
+    "function_calls_shadow_first",
+}
+_function_ids: set[str] = set()
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line(
+        "markers", "functions: needs knowledge of functions (README.md)"
+    )
+
+
+def _in_functions_group(item: pytest.Item) -> bool:
+    callspec = getattr(item, "callspec", None)
+    params = callspec.params if callspec is not None else {}
+    if item.path.name in FUNCTION_MODULES:
+        return True
+    if item.path.name == "test_generators.py":
+        return params.get("name") in FUNCTION_GENERATORS
+    query = params.get("query")
+    return isinstance(query, Query) and query.functions
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    for item in items:
+        if _in_functions_group(item):
+            item.add_marker(pytest.mark.functions)
+            _function_ids.add(item.nodeid)
+
+
+@pytest.fixture(scope="session")
+def suite(request: pytest.FixtureRequest) -> Iterator[Suite]:
+    dsn = request.config.getoption("dsn") or _container(request)
+    # argparse's namespace: getoption types every option as maybe None
+    options = request.config.option
+    s = Suite(dsn, options.datasets, options.seed)
+    _server["major"] = max(
+        (int(f[2:]) for f in s.features if f.startswith("pg")), default=16
+    )
+    yield s
+    s.db.close()
+
+
+@pytest.fixture(scope="session")
+def fuzz_count(request: pytest.FixtureRequest) -> int:
+    return request.config.option.fuzz
+
+
+def _docker(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["docker", *args], check=check, capture_output=True, text=True
+    )
+
+
+def container_name(image: str) -> str:
+    """sqlforge-tests-pg18 for postgres:18"""
+    tag = image.rsplit(":", 1)[1] if ":" in image else "latest"
+    return "sqlforge-tests-pg" + re.sub(r"[^A-Za-z0-9_.-]", "-", tag)
+
+
+def _container(request: pytest.FixtureRequest) -> str:
+    image: str = request.config.option.image
+    name = container_name(image)
+    # a crashed run's container would hold the port
+    leftovers = _docker("ps", "-aq", "--filter", f"label={LABEL}", check=False)
+    for old in leftovers.stdout.split():
+        _docker("rm", "-f", old, check=False)
+    _docker(
+        "run", "-d", "--name", name, "--label", LABEL,
+        "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-e", "POSTGRES_DB=sqlforge_tests",
+        "-p", f"127.0.0.1:{PORT}:5432", "--tmpfs", "/var/lib/postgresql",
+        "--memory", "1g", image,
+    )  # fmt: skip
+    request.addfinalizer(lambda: _docker("rm", "-f", name, check=False))
+    deadline = time.monotonic() + 60
+    # over TCP: the image's first-start server only listens on a socket
+    ready = ("exec", name, "pg_isready", "-h", "127.0.0.1", "-U", "postgres")
+    while _docker(*ready, check=False).returncode:
+        if time.monotonic() > deadline:
+            pytest.fail(f"{name} not ready after 60 s")
+        time.sleep(0.5)
+    return CONTAINER_DSN
+
+
+_outcomes: dict[str, str] = {}
+
+
+def pytest_runtest_logreport(report: pytest.TestReport) -> None:
+    if report.when == "call" or report.outcome != "passed":
+        xfailed = hasattr(report, "wasxfail") and report.skipped
+        _outcomes[report.nodeid] = "xfailed" if xfailed else report.outcome
+
+
+def _branch() -> str:
+    import sqlforge
+
+    where = Path(sqlforge.__file__).parent
+    out = subprocess.run(
+        ["git", "branch", "--show-current"],
+        cwd=where,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return out.stdout.strip() or "detached"
+
+
+def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
+    if not _outcomes:
+        return
+    branch = _branch()
+    major = _server.get("major", 18)
+    if major != 18:
+        branch = f"{branch}@pg{major}"
+    LAST_RUNS.mkdir(parents=True, exist_ok=True)
+    file = LAST_RUNS / f"{branch.replace('/', '__')}.json"
+    last = json.loads(file.read_text()) if file.exists() else {}
+    common = _outcomes.keys() & last.keys()
+    broke = sorted(
+        k for k in common if _outcomes[k] == "failed" and last[k] != "failed"
+    )
+    fixed = sorted(
+        k for k in common if last[k] == "failed" and _outcomes[k] != "failed"
+    )
+    file.write_text(json.dumps(last | _outcomes, indent=0, sort_keys=True))
+
+    w = terminalreporter
+    w.section("failures by group")
+    for group in ("core", "functions"):
+        ids = [k for k in _outcomes if (k in _function_ids) == (group == "functions")]
+        failed = sum(_outcomes[k] == "failed" for k in ids)
+        w.line(f"{group}: {failed} failed, out of {len(ids)} tests run")
+    w.section(f"compared with the last run on {branch}")
+    if not last:
+        w.line(f"first run on {branch}: saved as the baseline")
+        return
+    w.line(
+        f"{len(broke)} newly failing, {len(fixed)} newly passing, out of {len(common)} "
+        "tests run both times (the fuzz generators may draw other queries from run to run)"
+    )
+    for title, ids in (("newly failing", broke), ("newly passing", fixed)):
+        for nodeid in ids[:30]:
+            group = " [functions]" if nodeid in _function_ids else ""
+            w.line(f"  {title}{group}: {nodeid}")
+        if len(ids) > 30:
+            w.line(f"  ... and {len(ids) - 30} more {title}")

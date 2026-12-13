@@ -1,12 +1,9 @@
 from __future__ import annotations
 
 import logging
-from functools import cached_property
 from typing import cast
 
 from pglast import ast
-from pglast.enums import SetOperation
-from pglast.parser import ParseError
 
 from sqlforge.introspection.structures import Oid
 
@@ -14,21 +11,18 @@ from . import transfer as t
 from .catalog import Catalog, Table, View
 from .context import Context, Formula, Kind
 from .evaluation import Env, Evaluator, Notebook
-from .evaluation.syntax import is_plain_aggregate
 from .exception import Unsupported
-from .prepare import prepare_view
-from .structures.col import CCol, fresh_col
+from .structures.col import CCol
 from .structures.relation import Relation, Row, Subquery, Template
-from .structures.scope import Cte, DerivedTable, Scope, UsingJoin
 from .structures.types import Composite
 
 logger = logging.getLogger(__name__)
 
 
 class ScopedAnalyzer:
-    def __init__(self, analyzer: Analyzer, scope: Scope, outer: Env | None):
+    def __init__(self, analyzer: Analyzer, stmt: ast.SelectStmt, outer: Env | None):
         self.analyzer = analyzer
-        self.scope = scope
+        self.stmt = stmt
         self.outer = outer
         self.ctx = analyzer.ctx
         self.side: list[Formula] = []
@@ -36,37 +30,35 @@ class ScopedAnalyzer:
         self.catalog = self.analyzer.catalog
 
     def analyse(self):
-        node = self.scope.stmt
-        if node.op is SetOperation.SETOP_NONE:
-            return self.select()
+        # rewritten tree: a set operation's two sides
+        # (query.setOperations, each side an rtable subquery) or one SELECT
+        match self.stmt:
+            # rewritten tree: query.setOperations, each side a subquery of query.rtable
+            case ast.SelectStmt(larg=ast.SelectStmt() as l, rarg=ast.SelectStmt() as r):
+                left, right = self.child(l, self.outer), self.child(r, self.outer)
+                return t.setop(self.stmt, left, right)
+            case _:
+                return self.select()
 
-        left, right = (
-            self.child(s, self.outer) for s in self.scope.set_operation_scopes
-        )
-        return t.setop(node, left, right)
-
-    def child(self, scope: Scope, outer: Env | None):
+    def child(self, stmt: ast.SelectStmt, outer: Env | None):
         """
-        Analyse a child scope
+        Analyse a child query
                 Params:
-                    scope: child to analyse, parent is paused and wait for the analysis
+                    stmt: child to analyse, parent is paused and wait for the analysis
                     outer: the env you want the child to look for external column
         """
-        return type(self)(self.analyzer, scope, outer).analyse()
+        return type(self)(self.analyzer, stmt, outer).analyse()
 
     def select(self) -> Relation:
         row = self._from()
         row = self._where(row)
         row = self._group_by(row)
-        row = self._having(row)
-        row = self._window(row)
-
         return self._project(row)
 
     def _from(self):
         env = Env(self, Row.unit(self.ctx), self.outer)
         row = Row.unit(self.ctx)
-        for item in self.scope.stmt.fromClause or ():
+        for item in self.stmt.fromClause or ():
             row = row.cross(self._join(item, env.extend(row)))
         return row
 
@@ -88,38 +80,47 @@ class ScopedAnalyzer:
                     t_on = self.ctx.true
                 row = t.join(self.ctx, expr, left, right, t_on)
 
-                if expr.rtindex:  # using or natural
+                # rewritten tree: a join with USING or NATURAL, or under an alias, is an
+                # item of its own (JoinExpr.rtindex): its merged columns
+                if expr.rtindex:
                     return row.cross(self.source(expr.rtindex, env.bind(row)))
                 return row
 
             case ast.RangeTblRef(rtindex=int() as n):
                 return self.source(n, env)
 
-            case _:  # the resolver refused the others
-                raise AssertionError(f"FROM {type(expr).__name__}")
+            # rewritten tree: every FROM item is a RangeTblRef to its query.rtable entry
+            # (a TABLESAMPLE is the entry's tablesample)
+            case _:
+                raise Unsupported(f"FROM {type(expr).__name__}: no rewritten tree yet")
 
     def _where(self, row: Row):
-        where = self.scope.stmt.whereClause
+        where = self.stmt.whereClause
         if where is None:
             return row
         t_where, _ = Evaluator(Env(self, row, self.outer)).pred(where)
         return row.filter(t_where)
 
     def _group_by(self, row: Row):
-        if is_plain_aggregate(self.scope.stmt):
-            no_input_row = self.ctx.fresh(Kind.EMPTY)
-            return Row(row.items, (~no_input_row).implies(row.invariant))
-        return row
-
-    def _having(self, row: Row):
-        return row
-
-    def _window(self, row: Row):
-        return row
+        # rewritten tree: query.groupClause, groupingSets, hasAggs and havingQual say
+        # whether the rows are grouped, and whether the query is a plain aggregate (one row
+        # even without an input row). Until then: no GROUP BY, and any query may be one
+        # stays with the rewritten tree: grouping, and a plain aggregate's row without
+        # input (query.groupClause, hasAggs; on 18 the grouped columns are an RTE_GROUP
+        # item)
+        if self.stmt.groupClause:
+            raise Unsupported("GROUP BY: no rewritten tree yet")
+        no_input_row = self.ctx.fresh(Kind.EMPTY)
+        return Row(row.items, (~no_input_row).implies(row.invariant))
 
     def _project(self, row: Row) -> Relation:
+        # rewritten tree: the select list's values (query.targetList,
+        # without resjunk)
         ev = Evaluator(Env(self, row, self.outer))
-        columns = tuple(ev.eval(o).to_col() for o in self.scope.outputs)
+        # rewritten tree: query.targetList, without its resjunk entries
+        columns = tuple(
+            ev.eval(target.val).to_col() for target in self.stmt.targetList or ()
+        )
         invariant = row.invariant & self.ctx.all(self.side)
 
         return Relation(
@@ -128,39 +129,24 @@ class ScopedAnalyzer:
             invariant=invariant,
         )
 
-    @cached_property
-    def _subqueries(self) -> dict[int, Scope]:
-
-        return {id(s.stmt): s for s in self.scope.subquery_scopes}
-
     def subquery(self, expr: ast.SelectStmt, env: Env) -> Subquery:
-        return Subquery(
-            self.child(self._subqueries[id(expr)], env), self.ctx.fresh(Kind.EMPTY)
-        )
+        # rewritten tree: a SubLink's query analysed one level down; it
+        # may be empty
+        return Subquery(self.child(expr, env), self.ctx.fresh(Kind.EMPTY))
 
     def source(self, rtindex: int, env: Env) -> Row:
-        """
-        the row of FROM item rtindex (1 for the first); env: what a LATERAL item sees (the
-        items on its left), or a join's joined row
-        """
-        item = self.scope.from_items[rtindex - 1]
-        match item.source:
-            case Table() | View() as source:
-                return self.analyzer.scan(source, rtindex)
-
-            case Cte(scope=cte):
-                return self.analyzer.cte(cte, rtindex, item.colnames)
-
-            case DerivedTable(scope=sub, lateral=lateral):
-                relation = self.child(sub, env if lateral else self.outer)
-                return relation.row(rtindex, item.colnames)
-
-            # a USING join's merged columns, each what it reads on the joined row
-            case UsingJoin(aliases=aliases):
-                ev = Evaluator(env)
-                columns = tuple(ev.eval(a).to_col() for a in aliases)
-                relation = Relation(self.ctx, columns, self.ctx.true)
-                return relation.row(rtindex, item.colnames)
+        """FROM item rtindex, read where env stands"""
+        # rewritten tree: FROM item rtindex read by its rtable entry: a
+        # relation, a subquery, a WITH query, a join's columns, VALUES, the grouping
+        # rewritten tree: query.rtable[rtindex - 1] is the item; by its rtekind:
+        # - RTE_RELATION, a table or view (relid): self.analyzer.scan of the catalog's
+        #   relation; a view's query comes inline, analysed once (Analyzer._view_relation)
+        # - RTE_SUBQUERY: self.child(rte.subquery, env if rte.lateral else self.outer)
+        #   .row(rtindex, rte.eref.colnames)
+        # - RTE_CTE, a WITH query (ctename, ctelevelsup): analysed once, its relation kept
+        #   (Template, compressed) and a fresh copy at each reading
+        # - RTE_JOIN, a join's columns (joinaliasvars): each evaluated on the joined row
+        raise Unsupported(f"FROM item {rtindex}: no rewritten tree yet")
 
 
 class Analyzer:
@@ -171,11 +157,10 @@ class Analyzer:
     ):
         self.ctx = ctx
         self.catalog = catalog
-        self._cte_cache: dict[Scope, Template] = {}
         self._view_cache: dict[Oid, Template] = {}
 
-    def run(self, scope: Scope):
-        return ScopedAnalyzer(self, scope, None).analyse()
+    def run(self, stmt: ast.SelectStmt):
+        return ScopedAnalyzer(self, stmt, None).analyse()
 
     def scan(self, source: Table | View, rtindex: int) -> Row:
         """FROM item rtindex, a table or view"""
@@ -202,7 +187,7 @@ class Analyzer:
         return Relation(
             ctx=self.ctx,
             columns=tuple(
-                fresh_col(
+                CCol.fresh(
                     self.ctx.fresh(Kind.BASE)
                     if source.maybe_null(col.name)
                     else self.ctx.false,
@@ -227,42 +212,21 @@ class Analyzer:
                 )
             ).materialize()
 
-        try:
-            relation = self.run(prepare_view(view, self.catalog))
-        except Exception as e:
-            if not isinstance(e, (ParseError, Unsupported)):
-                logger.warning(
-                    "inference failed on view %s.%s", *(view.ns, view.name), exc_info=e
+        # rewritten tree: the view's query comes inline, as the FROM item's subquery
+        # (rte.relid names the view): analyse it here, once per run. Until then, and when
+        # it can't be analysed, each of its columns may be NULL
+        relation = Relation(
+            ctx=self.ctx,
+            columns=tuple(
+                CCol.fresh(
+                    self.ctx.fresh(Kind.MAYBE),
+                    self.catalog.abstract_type(col.attr_type),
+                    self.ctx,
                 )
-
-            relation = Relation(
-                ctx=self.ctx,
-                columns=tuple(
-                    fresh_col(
-                        self.ctx.fresh(Kind.MAYBE),
-                        self.catalog.abstract_type(col.attr_type),
-                        self.ctx,
-                    )
-                    for col in view.columns.values()
-                ),
-                invariant=self.ctx.true,
-            )
+                for col in view.columns.values()
+            ),
+            invariant=self.ctx.true,
+        )
 
         self.catalog.views.export(self.ctx, key, relation)
         return relation
-
-    def cte(self, cte_scope: Scope, rtindex: int, names: tuple[str, ...]) -> Row:
-        """
-        FROM item rtindex, a WITH query; names: the reading's column names (WITH c(x),
-        FROM c AS d(y) rename), its whole row's field names
-        """
-        template = self._cte_cache.get(cte_scope)
-
-        if template is None:
-            relation = self.run(cte_scope)
-            template = self._cte_cache[cte_scope] = Template(
-                relation if cte_scope.is_correlated_subquery else relation.compress()
-            )
-            return relation.row(rtindex, names)
-
-        return template.materialize().row(rtindex, names)

@@ -7,23 +7,19 @@ from pglast.parser import ParseError
 
 from sqlforge.introspection.structures import PGTypeRegister, PreparedSQL, ViewType
 
-from .catalog import DEFAULT_SEARCH_PATH, Catalog
+from .catalog import Catalog
 from .context import Context
 from .exception import ByPassed, Unsupported
 from .infer import Analyzer
-from .prepare import prepare_sql
+from .prepare import prepare
 from .structures.result import MAYBE_NULL, Analysis, AnalyzedSQL, ColumnResult
 
 logger = logging.getLogger(__name__)
 
 
 class Engine:
-    def __init__(
-        self,
-        pg_types: PGTypeRegister,
-        search_path: tuple[str, ...] = DEFAULT_SEARCH_PATH,
-    ):
-        self.catalog = Catalog(pg_types, search_path)
+    def __init__(self, pg_types: PGTypeRegister):
+        self.catalog = Catalog(pg_types)
 
     def analyze(self, statements: list[PreparedSQL]) -> list[AnalyzedSQL]:
 
@@ -44,10 +40,10 @@ class Engine:
         error, internal = None, False
         size = len(statement.results)
         try:
-            scope = prepare_sql(statement.source, self.catalog)
+            stmt = prepare(statement.source)
             bypassed = False
 
-            columns = Analyzer(Context(), self.catalog).run(scope).result()
+            columns = Analyzer(Context(), self.catalog).run(stmt).result()
             if size != len(columns):
                 raise Unsupported(f"{len(columns)} columns inferred, {size} expected")
 

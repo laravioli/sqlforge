@@ -7,13 +7,12 @@ from pglast.enums import GroupingSetKind
 
 from sqlforge.structures import TransformedSQL
 
-from .catalog import Catalog, View
 from .evaluation.syntax import walk
 from .exception import ByPassed
-from .scope import Scope, build_scope
 
 
 def contain_dml(node: ast.Node) -> bool:
+    # rewritten tree: we will handle this in a second time
     return isinstance(
         node, (ast.InsertStmt, ast.UpdateStmt, ast.DeleteStmt, ast.MergeStmt)
     )
@@ -43,18 +42,10 @@ def bypass(stmt: ast.Node) -> bool:
     return any(fn(node) for node in walk(stmt) for fn in BYPASS)
 
 
-def _prepare(text: str, catalog: Catalog) -> Scope:
+def prepare(sql: TransformedSQL):
     """the one statement of text, as PostgreSQL's parser reads it, bound"""
-    match parse_sql(text)[0].stmt:
+    match parse_sql(sql.text)[0].stmt:
         case ast.SelectStmt() as stmt if not bypass(stmt):
-            return build_scope(stmt, catalog)
+            return stmt
         case _:  # not a query, or a node a BYPASS rule holds for
             raise ByPassed("The analyzer does not support this statement yet")
-
-
-def prepare_sql(sql: TransformedSQL, catalog: Catalog) -> Scope:
-    return _prepare(sql.text, catalog)  # the text PostgreSQL prepared
-
-
-def prepare_view(view: View, catalog: Catalog) -> Scope:
-    return _prepare(view.query, catalog)  # pg_get_viewdef's text

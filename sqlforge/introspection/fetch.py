@@ -86,9 +86,6 @@ class Fetcher:
         if not stmts:
             return []
 
-        if self._conn.get_server_version() < (16,):
-            return [[attr.type.oid for attr in stmt.get_attributes()] for stmt in stmts]
-
         rows = await self._conn.fetch(
             PREPARED_RESULT_TYPES, [stmt.get_name() for stmt in stmts]
         )
@@ -132,7 +129,6 @@ def _convert_type_records(
                         rec,
                         kind=kind,
                         comp_kind=comp_kind,
-                        query=rec["query"],
                         attributes=attributes,
                     )
                 else:
