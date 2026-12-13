@@ -1,0 +1,241 @@
+# Tests
+
+Sqlforge's pipeline, tested end to end and part by part:
+
+```
+.sql files 
+-> loader (metadata) 
+-> rewrite (:name -> $n) 
+-> prepare (PostgreSQL)
+-> engine (NULL inference) 
+-> codegen
+```
+
+Every query lives in a `.sql` file, written as a user writes one for sqlforge. Two kinds of
+tests run them:
+
+- **general tests** run every query of every file: each one must load, be rewritten, be
+  prepared, and the engine's claims on it must be precise (its `-- expect:`) and sound (never
+  contradicted by PostgreSQL's rows on random data);
+- **specific tests** check one part of the pipeline on their own file: `test_<x>.py` reads
+  `fixtures/specific/<x>.sql`. Their queries run the general tests too.
+
+The **fuzzer** generates its queries at run time: the only SQL written in Python.
+
+## Layout
+
+```
+tests/conftest.py
+
+  options, the throwaway database, the comparison with the last run
+
+support/
+
+  the harness:
+- corpus.py (reads the .sql files with sqlforge's loader),
+- pipeline.py (the Fetcher and the Engine), 
+- oracle.py and data.py (PostgreSQL's rows on random data), 
+- claims.py, suite.py, db.py;
+- catalog.sql (the harness's own catalog reads)
+
+fixtures/
+    <topic>/       
+    general queries, by what they exercise: binder, casthint, cmp,    composite, expressions, functions, grammar, public, pz, realistic, review, search_path, session, shadow, store, truth
+
+    app/        
+    human-like queries on the user's own schema (db/backend.sql)
+
+    specific/
+    one file per specific test
+
+    db/               
+    the test database (not queries): schema.sql first, then its optional parts (schema_pg18, schema_fdw), then each file's own schema
+
+  test_loader.py                     general: every file loads
+  test_structures.py                 general: every query's rewrite
+  test_introspection_fetch.py        general: every query prepares
+  test_inference_engine.py           general: the claims agree with the expectations
+  test_inference_soundness.py        general: the claims hold on the data
+  test_expect.py                     general: every expectation against the data
+  test_params.py                     specific: the :name rules
+  test_introspection_stmt.py         specific: introspection's catalog statements
+  test_introspection_catalog.py      specific: the catalog's NULL sources
+  test_inference_names.py            specific: name resolution on its own data
+  test_inference_four_part_names.py  specific: db.schema.table.column
+  test_inference_context.py          specific: Context.substitute (no SQL)
+  test_forge.py                      specific: the pipeline as the command runs it
+  fuzzer/                the generators and their tests; catalog.sql, their catalog reads
+```
+
+All test files sit in `tests/`, prefixed by the part of sqlforge they test
+(`test_introspection_*`, `test_inference_*`); only the fuzzer has a folder of its own. The
+SQL of a specific test is named after it: `test_introspection_catalog.py` reads
+`fixtures/specific/introspection_catalog.sql`, and the objects it needs in the test database
+are `fixtures/db/introspection_catalog.sql`.
+
+## A query
+
+```sql
+-- name: users_left_profiles :many
+-- expect: NN ⊤
+SELECT u.id, p.display_name FROM users u LEFT JOIN profiles p ON p.user_id = u.id;
+```
+
+A file may start with `-- search_path: a, b`, the search path of its connection. The
+comments under a query's name line are its directives:
+
+| directive | meaning |
+|---|---|
+| `-- expect: NN ⊤` | the answer of a perfect engine, per column: NN never NULL, NUL always NULL, ⊤ maybe NULL, ⊥ no row; `@schema.table` a row of that table, `[...]` an array's elements |
+| `-- engine: bypass` | the pipeline doesn't analyse it yet (DML) |
+| `-- refused: rewrite` / `prepare` | wrong on purpose: the stage that must refuse it; it runs the general tests up to there |
+| `-- requires: pg18` | skipped unless the server has it (pg17, pg18, fdw) |
+| `-- params: 1, 'a'` | the values of :p1, :p2... in the data runs (default: drawn by type) |
+| `-- note:` | free text |
+
+A query without `-- expect:` is skipped by the precision test: its expectation is still to
+write.
+
+A file is read by sqlforge's loader, and each query rewritten by sqlforge's driver rewrite
+(`:name` becomes `$1`, `$2`... numbered by first use): what PostgreSQL prepares is exactly
+what sqlforge would send. `-- params:` gives the values of `:p1`, `:p2`... in that order,
+whatever numbers the rewrite gives them.
+
+Some topic folders hold queries written in a special form:
+
+- `truth/`: each constant condition P is three queries, `SELECT 1 AS c WHERE P`,
+  `... WHERE NOT (P)` and `... WHERE (P) IS NULL`. The query of PostgreSQL's value of P
+  returns its one row (expect NN), the two others none (expect ⊥). A volatile condition has
+  no expectation; an expression that is no boolean is one value query, `SELECT P AS c`.
+- `specific/params.sql`: `-- rewrite:` is the text the driver must write (`\n` a line break),
+  `-- error:` the driver's error on a query it refuses. Its tables are `VALUES` lists, so that
+  each rule also runs the general tests.
+
+## How the general tests check a query
+
+1. **loader** (`test_loader.py`): every file of `fixtures/` but `db/` loads.
+2. **rewrite** (`test_structures.py`): the rewritten text, each `$n` written back as its
+   `:name`, is the query as written. A `-- refused: rewrite` query must be refused.
+3. **prepare** (`test_introspection_fetch.py`): PostgreSQL prepares the rewritten query on its
+   file's search path, as introspection's Fetcher does. A `-- refused: prepare` query must be
+   refused.
+4. **precision** (`test_inference_engine.py`): the Engine reads the prepared statement; its
+   claims must agree with `-- expect:` on what the expectation writes (`NN` checks the
+   nullability, `NN@fz.acct` also the table, `NN[NN]` also the elements).
+5. **soundness** (`test_inference_soundness.py`): whatever the expectation, no claim may be
+   contradicted by PostgreSQL's rows on the random data sets: NN with a NULL returned, NUL
+   with a value, ⊥ with a row, `@table` with a value that is no row of the table (one of its
+   NOT NULL columns NULL), and the same on array elements.
+6. **expectations** (`test_expect.py`): the same check on each `-- expect:` itself, whatever
+   the engine answers: an expectation the data contradicts is wrong.
+
+PostgreSQL is the judge in 5 and 6 (`support/oracle.py`). Each query runs on every data set
+inside one probe query that reads each output column once (NULL seen, a value seen, a value
+that is no row of the claimed table, and the same on an array's elements). Its `$n` are bound
+to literals of their types, NULL one time in four, the same literal at every occurrence of a
+parameter. A query that fails on a data set (a cast, a division) teaches nothing there.
+
+## The test database
+
+`support/suite.py` loads `fixtures/db/` once per session, statement by statement:
+`schema.sql` first (it drops and recreates the shared schemas), then `schema_pg18.sql` and
+`schema_fdw.sql`, then the other files, each creating its own schema. A file whose first line
+is `-- requires: x`, and a statement under such a line, is skipped unless the server has `x`
+(`pg17`, `pg18`, `fdw`); a statement under `-- may_fail:` may fail (the catalog's histories
+try every way to store a NULL).
+
+- `schema.sql`: tests_claude's schemas, one per purpose (its header lists them);
+- `backend.sql`: the user's own schema (`public` and `foo`), on which `app/` is written;
+- `introspection_catalog.sql`: schema `cm`, the catalog's NULL sources, built as a real
+  database gets them (constraints added, dropped, NOT VALID, NO INHERIT, inheritance,
+  partitions, identity, domains, typed tables, views, foreign tables);
+- `introspection_stmt.sql`: schema `intro`, the edge cases of the catalog statements (domains
+  over domains, arrays, composites and ranges, a range type and its multirange, enums, views,
+  a sequence, a dropped column);
+- `inference_names.sql`: schema `zz_names`, tables whose names collide with their columns;
+- `parser_tables.sql`: the tables of `grammar/node_kinds.sql`.
+
+The random data sets (`support/data.py`, `--datasets`, `--seed`) fill the base tables of the
+schemas `support/suite.py` lists (not `cm`: its rows are what its queries read). Each table
+gets 0 to 6 rows drawn from small pools of edge values: NULL wherever a column allows it,
+empty strings and arrays, arrays holding NULL, composites with every field NULL, JSON null,
+empty ranges, infinity, -infinity and NaN. Foreign keys point at rows that exist; a row
+PostgreSQL rejects is drawn again, then dropped. Each table draws from a generator of its
+own, so adding a table leaves the other tables' data as it was. The harness's own catalog
+reads are `support/catalog.sql`.
+
+## The specific tests
+
+- `test_params.py`: the `:name` rule of the driver (a colon starts a parameter when a name
+  follows it and it is not glued to the end of a value or to a subscript's `[`; strings,
+  comments and quoted names hold none; `::` and `:=` are tokens of their own), the names it
+  refuses (`$1`, the generated function's own parameters, Python keywords), and the
+  parameters written against the rule, which PostgreSQL must refuse.
+- `test_introspection_stmt.py`: each catalog statement of `introspection/stmt.py` on schema
+  `intro`: a domain over a domain is read down to its first non-domain base, an array of a
+  domain brings its element, ranges carry their subtype, a dropped column is gone, an enum
+  without values has no row, `pg_prepared_statements` keeps a result's declared (domain)
+  types where the protocol sends their bases, and on PostgreSQL 18 a NOT NULL that is NOT
+  VALID or NO INHERIT leaves the column nullable.
+- `test_introspection_catalog.py`: on each column of `cm`, the engine claims NN exactly when
+  no row can hold a NULL there (its expectation). A foreign table's NOT NULL is assumed, as
+  the planner does. Known gaps are strict xfails: a pass removes the entry.
+- `test_inference_names.py`: one query per rule of PostgreSQL's name resolution (its note says
+  what PostgreSQL reads), checked on `zz_names`' own data sets, where every value column holds
+  values no other column holds (`a.x` is 100 + id, `b.y` 200 + id...): a column read from the
+  wrong table, column or level shows as a claim the data contradict.
+- `test_inference_four_part_names.py`: `catalog.schema.table.column` and `.*`, which
+  PostgreSQL accepts for the current database only (hence the database name
+  `sqlforge_tests`): each claim exactly as written, and sound on the data.
+- `test_inference_context.py`: `Context.substitute` gives what `bdd.let` gives, on every
+  Boolean function of 3 variables, on both dd backends.
+- `test_forge.py`: `Blacksmith.forge` on `specific/forge.sql`, connected with two search paths:
+  `public.users` and `app.users` have opposite nullabilities, so the generated row type shows
+  which table the engine read.
+
+## The fuzzer
+
+`fuzzer/` holds seeded generators; `--fuzz` queries each (default 25), the same queries for
+the same `--seed`. sqlforge rewrites them, PostgreSQL drops those it rejects (a generator out
+of step with the database fails when it loses more than 9 in 10), and the engine's claims on
+the others are checked on the data sets, as the soundness test does.
+
+- `test_generators.py` runs: `general` and `general_casts` (the evaluator's differential
+  fuzzer over pz), `notebook` (a pool of expressions reused across a scope), `functions` and
+  `function_calls*` (calls of built-in and user functions, shadowing names), `predicates`,
+  `casts`, `stored` and `composites` (stored rows and composites of fz), `rv_rows`, `rv_types`
+  and `row_merges` (rows, casts and type resolution), `shop_scopes` and `shop_users` (rows
+  travelling through scopes), `rules` (the simplification rules' patterns over cmp), `trees*`
+  (composite trees, arrays over FROM items, aggregates and windows), and `dml*` (DML must come
+  back bypassed).
+- `test_functions.py`: the built-in functions the corpus calls, on random edge values
+  (`values.py`): the engine's claim must allow PostgreSQL's result.
+- `test_truth.py`: generated constant conditions (IN / ANY / ALL tables, coerced row fields,
+  random conditions): the engine must allow PostgreSQL's outcome.
+- `test_names.py`: the names generator's queries on `zz_names`' own data sets.
+
+## The functions group
+
+The engine knows no function yet (every call maybe NULL). A test is in the `functions` group
+when its query calls a function, runs with user operators on its search path (`ext_ops`,
+`ext_shadow`), or casts to a type with a user cast function (`ext.pair`), and so are the
+fuzzer's function tests. The summary at the end of a run counts the failures of each group.
+
+## Running
+
+From the project folder:
+
+```sh
+uv run pytest tests -p no:cacheprovider -q --tb=no -rN
+```
+
+Without `--dsn`, the suite starts a throwaway PostgreSQL container (`sqlforge-tests-pg18`,
+127.0.0.1:55432, database `sqlforge_tests`, data in RAM) and removes it at the end;
+`--image postgres:16` runs it on sqlforge's minimum. `--dsn` takes a database of its own,
+named `sqlforge_tests` (its schemas are dropped and recreated). `--seed`, `--datasets` and
+`--fuzz` set the random data and the generated queries.
+
+Many tests fail on purpose (the engine's open gaps). The end of a run lists what changed since
+the last run of the same branch on the same server version (`.pytest_cache/`): report those
+changes, not the raw count. The `functions` marker sets apart the tests that need knowledge of
+functions (`-m "not functions"` for the core only).

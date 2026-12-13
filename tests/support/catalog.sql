@@ -1,0 +1,55 @@
+-- the harness's own catalog reads (support/suite.py, data.py, oracle.py), read like every
+-- other .sql file of the tests: by sqlforge's loader
+
+-- name: server_version :fetchval
+SELECT current_setting('server_version_num')::int;
+
+-- name: type_name :fetchval
+-- note: a type as format_type writes it (a parameter's, for its random values)
+SELECT format_type(:oid, NULL);
+
+-- name: has_file_fdw :fetchval
+-- note: schema_fdw.sql needs the extension and a superuser
+SELECT EXISTS (SELECT FROM pg_available_extensions WHERE name = 'file_fdw')
+   AND (SELECT r.rolsuper FROM pg_roles r WHERE r.rolname = current_user);
+
+-- name: tables :many
+-- note: the base tables of some schemas and their columns, with each column's foreign key
+SELECT n.nspname, c.relname, a.attname, a.atttypid, a.attnotnull, a.attidentity = 'a' AS always,
+       (SELECT array[rn.nspname, rc.relname, ra.attname]
+        FROM pg_constraint k JOIN pg_class rc ON rc.oid = k.confrelid
+        JOIN pg_namespace rn ON rn.oid = rc.relnamespace
+        JOIN pg_attribute ra ON ra.attrelid = k.confrelid AND ra.attnum = k.confkey[1]
+        WHERE k.conrelid = c.oid AND k.contype = 'f' AND k.conkey = array[a.attnum]) AS ref
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition AND n.nspname = ANY(:schemas)
+  AND a.attgenerated = ''
+ORDER BY n.nspname, c.relname, a.attnum;
+
+-- name: types :many
+-- note: what the random data needs of each type: its kind, its base or element type, its
+-- fields, its labels. A domain over an array is a domain (its category is its base's, A)
+SELECT t.oid, format_type(t.oid, NULL),
+       CASE WHEN t.typtype = 'd' THEN 'd'
+            WHEN t.typcategory = 'A' THEN 'A' ELSE t.typtype::text END,
+       CASE WHEN t.typtype = 'd' THEN t.typbasetype
+            WHEN t.typcategory = 'A' THEN t.typelem ELSE t.typbasetype END,
+       (SELECT array_agg(a.attname || ':' || a.atttypid ORDER BY a.attnum) FROM pg_attribute a
+        WHERE a.attrelid = t.typrelid AND a.attnum > 0 AND NOT a.attisdropped),
+       (SELECT array_agg(e.enumlabel ORDER BY e.enumsortorder) FROM pg_enum e
+        WHERE e.enumtypid = t.oid)
+FROM pg_type t WHERE t.oid = ANY(:oids);
+
+-- name: not_null_columns :many
+-- note: each table's NOT NULL columns (attnotnull)
+SELECT n.nspname || '.' || c.relname,
+       array_agg(a.attname ORDER BY a.attnum) FILTER (WHERE a.attnotnull)
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+GROUP BY 1;
+
+-- name: reset_search_path :exec
+-- note: back to the connection's search path, after a SET for one file's queries
+RESET search_path;

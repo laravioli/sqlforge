@@ -39,6 +39,8 @@ line-length = 88
 [tool.pyright]
 pythonVersion = "3.13"
 typeCheckingMode = "standard"
+# the tests import their harness (support, fuzzer) from tests/, as pytest does
+executionEnvironments = [{ root = "tests" }]
 
 [tool.pytest]
 testpaths = ['tests']
