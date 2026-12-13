@@ -591,7 +591,7 @@ SELECT u FROM fz.acct u WHERE u.email IS NOT NULL AND u.id IN (SELECT o.acct_id 
 
 -- name: q112 :many
 -- expect: NN@fz.acct
--- params: None
+-- params: NULL
 -- note: Acct
 SELECT u FROM fz.acct u WHERE (:p1::text IS NULL OR u.email = :p1);
 
