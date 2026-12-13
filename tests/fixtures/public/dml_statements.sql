@@ -962,6 +962,8 @@ WITH x AS (
 SELECT * FROM x;
 
 -- name: q08_select_cte_star_duplicate_names :many
+-- expect: NN NN ⊤ ⊤ NN ⊤ NN NN NN ⊤ ⊤ NN ⊤[⊤] ⊤ NN ⊤[⊤] NN ⊤ ⊤ ⊤ ⊤ ⊤ ⊤ ⊤ ⊤ ⊤ ⊤ ⊤ ⊤ ⊤
+-- note: comments, posts, then users (LEFT JOIN)
 -- note: RETURNING * reads more columns here than in the DML suite's tables; its expect (NN NN ⊤ ⊤ NN ⊤ NN NN NN ⊤ ⊤ NN ⊤ ⊤ ⊤ ⊤ ⊤ ⊤ ⊤ ⊤ ⊤ ⊤ ⊤) is not kept
 WITH x AS (
     SELECT * FROM comments c JOIN posts p ON p.id = c.post_id

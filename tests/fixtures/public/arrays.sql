@@ -423,16 +423,24 @@ SELECT t.ids FROM teams t WHERE t.ids[1] IS NOT NULL;
 SELECT (t.members[1]).email FROM teams t WHERE (t.members[1]).id IS NOT NULL AND (t.members[2]).email IS NOT NULL;
 
 -- name: arrp_000 :many
+-- expect: NN[⊥] NN[⊥] NUL[⊥]
 SELECT '{}'::users[], ARRAY[]::int[], NULL::int[];
 
 -- name: arrp_001 :many
+-- expect: NN[⊤@public.users] NN[NN] NN[NN@public.users]
+-- note: unnest reads a two-dimensional array element by element
 SELECT ARRAY[u, NULL], ARRAY[u.id, 1], ARRAY[ARRAY[u]] FROM users u;
 
 -- name: arrp_002 :many
+-- expect: ⊤@public.users ⊤ ⊤[NN@public.users]
+-- note: array_agg is NULL on no user
 SELECT s.a[1], (s.a[1]).name, s.a[1:2] FROM (SELECT array_agg(u) AS a FROM users u) s;
 
 -- name: arrp_003 :many
+-- expect: ⊤[⊤] NN[⊤] ⊤[⊤] ⊤ ⊤ NN[⊤]
+-- note: members holds users values, not rows (PostgreSQL accepts '(1,,,)'); a slice of a non-NULL array is never NULL
 SELECT t.members, t.tags, t.ids, t.members[1], t.tags[1], t.tags[1:2] FROM teams t;
 
 -- name: arrp_004 :many
+-- expect: NN NN[⊤] NN[NN]
 SELECT u.id, array_agg(o.total), array_agg(o.id) FROM users u JOIN orders o ON o.user_id = u.id GROUP BY u.id;

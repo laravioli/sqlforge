@@ -185,14 +185,17 @@ SELECT 1 AS c WHERE NOT (format('%s', NULL) IS NULL);
 SELECT 1 AS c WHERE (format('%s', NULL) IS NULL) IS NULL;
 
 -- name: cases_functions_016_true :many
+-- expect: ⊥
 -- note: no truth table, PostgreSQL gives error: too few arguments for format()
 SELECT 1 AS c WHERE format('%s', VARIADIC NULL::text[]) IS NULL;
 
 -- name: cases_functions_016_false :many
+-- expect: ⊥
 -- note: no truth table, PostgreSQL gives error: too few arguments for format()
 SELECT 1 AS c WHERE NOT (format('%s', VARIADIC NULL::text[]) IS NULL);
 
 -- name: cases_functions_016_null :many
+-- expect: ⊥
 -- note: no truth table, PostgreSQL gives error: too few arguments for format()
 SELECT 1 AS c WHERE (format('%s', VARIADIC NULL::text[]) IS NULL) IS NULL;
 
@@ -1025,14 +1028,17 @@ SELECT 1 AS c WHERE NOT (lower('ABC') = lower('ABC'));
 SELECT 1 AS c WHERE (lower('ABC') = lower('ABC')) IS NULL;
 
 -- name: cases_functions_087_true :many
+-- expect: ⊥
 -- note: no truth table, PostgreSQL gives error: division by zero
 SELECT 1 AS c WHERE (1 % 0) IS NULL;
 
 -- name: cases_functions_087_false :many
+-- expect: ⊥
 -- note: no truth table, PostgreSQL gives error: division by zero
 SELECT 1 AS c WHERE NOT ((1 % 0) IS NULL);
 
 -- name: cases_functions_087_null :many
+-- expect: ⊥
 -- note: no truth table, PostgreSQL gives error: division by zero
 SELECT 1 AS c WHERE ((1 % 0) IS NULL) IS NULL;
 
