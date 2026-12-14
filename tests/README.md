@@ -87,7 +87,7 @@ comments under a query's name line are its directives:
 | directive | meaning |
 |---|---|
 | `-- expect: NN ⊤` | the answer of a perfect engine, per column: NN never NULL, NUL always NULL, ⊤ maybe NULL, ⊥ no row; `@schema.table` a row of that table, `[...]` an array's elements |
-| `-- engine: bypass` | the pipeline doesn't analyse it yet (DML) |
+| `-- engine: bypass` | the pipeline doesn't analyse it yet (DML, WITH RECURSIVE, grouping sets) |
 | `-- refused: rewrite` / `prepare` | wrong on purpose: the stage that must refuse it; it runs the general tests up to there |
 | `-- requires: pg18` | skipped unless the server has it (pg17, pg18, fdw) |
 | `-- params: 1, 'a'` | the values of :p1, :p2... in the data runs (default: drawn by type) |

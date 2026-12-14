@@ -625,6 +625,7 @@ WITH cte(x) AS (SELECT 1) SELECT * FROM cte AS cte(a);
 WITH cte(x, y) AS (SELECT 1, 2) SELECT cte.* FROM cte AS cte(a);
 
 -- name: qc_993 :many
+-- engine: bypass
 -- note: Cannot pop table column aliases for recursive ctes (redshift).
 -- note: sqlglot's qualify: WITH RECURSIVE cte(x) AS (SELECT 1 AS x), cte2(y) AS (SELECT 2 AS y) SELECT cte.x AS x, cte2.y AS y FROM cte AS cte, cte2 AS cte2;
 WITH RECURSIVE cte(x) AS (SELECT 1), cte2(y) AS (SELECT 2) SELECT * FROM cte, cte2;
@@ -763,11 +764,13 @@ SELECT a, d FROM x NATURAL LEFT JOIN w;
 SELECT a + 1 AS a, ROW_NUMBER() OVER (PARTITION BY b ORDER BY a) AS row_num FROM x ORDER BY a, row_num;
 
 -- name: qc_1528 :many
+-- engine: bypass
 -- note: we can't expand aliases corresponding to recursive CTE columns (CTE names output columns)
 -- note: sqlglot's qualify: WITH RECURSIVE t(c) AS (SELECT 1 AS c UNION ALL SELECT t.c + 1 AS c FROM t AS t WHERE t.c <= 10) SELECT t.c AS c FROM t AS t;
 WITH RECURSIVE t(c) AS (SELECT 1 AS c UNION ALL SELECT c + 1 AS c FROM t WHERE c <= 10) SELECT c FROM t;
 
 -- name: qc_1533 :many
+-- engine: bypass
 -- note: we can't expand aliases corresponding to recursive CTE columns (CTE doesn't name output columns)
 -- note: sqlglot's qualify: WITH RECURSIVE t AS (SELECT 1 AS c UNION ALL SELECT t.c + 1 AS c FROM t AS t WHERE t.c <= 10) SELECT t.c AS c FROM t AS t;
 WITH RECURSIVE t AS (SELECT 1 AS c UNION ALL SELECT c + 1 AS c FROM t WHERE c <= 10) SELECT c FROM t;

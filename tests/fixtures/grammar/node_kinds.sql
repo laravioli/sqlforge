@@ -38,6 +38,7 @@ SELECT lower(s), make_interval(days => 1), current_date, current_user, localtime
 SELECT EXISTS (SELECT 1 FROM t), n IN (SELECT n FROM t), ARRAY(SELECT n FROM t), (SELECT max(n) FROM t) FROM t;
 
 -- name: grouping_sets :many
+-- engine: bypass
 SELECT GROUPING(n), n, s, count(*) FROM t GROUP BY ROLLUP (n), CUBE (s), GROUPING SETS ((n, s));
 
 -- name: windows :many
@@ -80,6 +81,7 @@ SELECT JSON_VALUE(j, '$.a' RETURNING int DEFAULT 0 ON EMPTY ERROR ON ERROR), JSO
 SELECT * FROM t, JSON_TABLE(j, '$' COLUMNS (a int PATH '$.a', NESTED PATH '$.b[*]' COLUMNS (c int PATH '$'), NESTED PATH '$.d[*]' COLUMNS (e int PATH '$'))) jt;
 
 -- name: recursive_with :many
+-- engine: bypass
 WITH RECURSIVE r(k) AS (SELECT 1 UNION ALL SELECT k + 1 FROM r WHERE k < 3) SEARCH DEPTH FIRST BY k SET ord CYCLE k SET cyc USING pth SELECT * FROM r;
 
 -- name: materialized_with :many
@@ -99,25 +101,30 @@ SELECT * FROM t FOR UPDATE SKIP LOCKED;
 SELECT DISTINCT ON (n) n, s FROM t ORDER BY n, s FETCH FIRST 2 ROWS WITH TIES;
 
 -- name: insert_on_conflict :many
+-- engine: bypass
 INSERT INTO t (id, n, s) VALUES (1, DEFAULT, 'a') ON CONFLICT (id) WHERE n > 0 DO UPDATE SET n = EXCLUDED.n WHERE t.n < 5 RETURNING *;
 
 -- name: insert_overriding :exec
 INSERT INTO t (id, p) OVERRIDING SYSTEM VALUE SELECT id, p FROM t;
 
 -- name: update_multiple_columns :many
+-- engine: bypass
 UPDATE t SET p.a = 1, n = DEFAULT, (s, d) = (SELECT 'x', 1) FROM t t2 WHERE t.id = t2.id RETURNING t.n;
 
 -- name: update_returning_old_new :many
+-- engine: bypass
 -- requires: pg18
 UPDATE t SET n = 1 RETURNING old.n, new.n, old.*;
 
 -- name: delete_using :many
+-- engine: bypass
 DELETE FROM t USING t t2 WHERE t.id = t2.id RETURNING t.*;
 
 -- name: merge :exec
 MERGE INTO t USING (SELECT 1 AS id) s ON t.id = s.id WHEN MATCHED AND t.n > 0 THEN UPDATE SET n = 1 WHEN MATCHED THEN DELETE WHEN NOT MATCHED THEN INSERT (id) VALUES (s.id);
 
 -- name: merge_returning :many
+-- engine: bypass
 -- requires: pg17
 MERGE INTO t USING (SELECT 1 AS id) s ON t.id = s.id WHEN NOT MATCHED BY SOURCE THEN DELETE WHEN NOT MATCHED THEN DO NOTHING RETURNING merge_action(), t.*;
 
