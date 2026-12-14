@@ -1,0 +1,21 @@
+name: sqlforge
+
+services:
+  db:
+    build: ./pg_extension
+    image: sqlforge-db:18
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: sqlforge
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "sqlforge"]
+      interval: 2s
+      retries: 10
+
+volumes:
+  db-data:

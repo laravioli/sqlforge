@@ -58,6 +58,7 @@ fixtures/
   test_inference_soundness.py        general: the claims hold on the data
   test_expect.py                     general: every expectation against the data
   test_params.py                     specific: the :name rules
+  test_extension_tree.py             specific: the sqlforge_tree extension's trees
   test_introspection_stmt.py         specific: introspection's catalog statements
   test_introspection_catalog.py      specific: the catalog's NULL sources
   test_inference_names.py            specific: name resolution on its own data
@@ -161,6 +162,8 @@ try every way to store a NULL).
   over domains, arrays, composites and ranges, a range type and its multirange, enums, views,
   a sequence, a dropped column);
 - `inference_names.sql`: schema `zz_names`, tables whose names collide with their columns;
+- `extension_tree.sql`: schema `tree_ext`, a table with an identity and a default, a view,
+  and three tables whose INSERT a rule rewrites (DO ALSO, DO INSTEAD, DO INSTEAD NOTHING);
 - `parser_tables.sql`: the tables of `grammar/node_kinds.sql`.
 
 The random data sets (`support/data.py`, `--datasets`, `--seed`) fill the base tables of the
@@ -179,6 +182,15 @@ reads are `support/catalog.sql`.
   comments and quoted names hold none; `::` and `:=` are tokens of their own), the names it
   refuses (`$1`, the generated function's own parameters, Python keywords), and the
   parameters written against the rule, which PostgreSQL must refuse.
+- `test_extension_tree.py`: `sqlforge_tree` (pg_extension/) on `tree_ext`, by the prepared
+  statement's name (`Db.tree` prepares, then reads). A statement gets the
+  query whose result is its own: the statement itself, or a DO INSTEAD rule's query, never a
+  DO ALSO rule's; no tree (NULL) for a statement that is no query (DO INSTEAD NOTHING, a
+  utility statement, an empty text); a name no statement has is an error, never NULL. The
+  tree is the analysis the prepare kept, never made again: a table the prepare found through
+  its search path stays that table once the search path changes. Its oracle is PostgreSQL's
+  own print of what the prepare keeps (`debug_print_rewritten`, on the throwaway database
+  only: it writes the server log): the extension's text must be found there as is.
 - `test_introspection_stmt.py`: each catalog statement of `introspection/stmt.py` on schema
   `intro`: a domain over a domain is read down to its first non-domain base, an array of a
   domain brings its element, ranges carry their subtype, a dropped column is gone, an enum
@@ -239,7 +251,14 @@ uv run pytest tests -p no:cacheprovider -q --tb=no -rN
 
 Without `--dsn`, the suite starts a throwaway PostgreSQL container
 (`sqlforge-tests-pg18-<pid of pytest>`, a free port of 127.0.0.1, database `sqlforge_tests`,
-data in RAM) and removes it at the end; `--image postgres:16` runs it on sqlforge's minimum.
+data in RAM) and removes it at the end. Its image is PostgreSQL 18 with the `sqlforge_tree`
+extension, built once from the project folder:
+
+```sh
+docker build --pull -t sqlforge-postgres:18 pg_extension
+```
+
+`--image` names another one.
 Each run has its own container, so runs side by side don't meet; a run that crashed leaves its
 container, which the next run removes once that pytest is gone (labels `owner=sqlforge-tests`
 and `sqlforge-tests.pid`). `--dsn` takes a database of its own,

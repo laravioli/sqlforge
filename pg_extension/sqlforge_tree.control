@@ -1,0 +1,5 @@
+comment = 'sqlforge: the tree PostgreSQL runs for a statement'
+default_version = '1.0'
+module_pathname = '$libdir/sqlforge_tree'
+schema = pg_catalog
+relocatable = false

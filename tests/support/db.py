@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Coroutine
-from typing import Any
+from typing import Any, Final
 
 import asyncpg
+
+TREE: Final = "SELECT pg_catalog.sqlforge_tree($1)"
 
 
 class Db:
@@ -32,6 +34,11 @@ class Db:
 
     def fetchval(self, sql: str, *args: object) -> Any:
         return self.run(self.conn.fetchval(sql, *args))
+
+    def tree(self, sql: str) -> str | None:
+        """sql's tree from the sqlforge_tree extension: the query its prepare kept"""
+        statement = self.run(self.conn.prepare(sql))
+        return self.fetchval(TREE, statement.get_name())
 
     def close(self) -> None:
         self.run(self.conn.close())

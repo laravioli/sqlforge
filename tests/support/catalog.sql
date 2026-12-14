@@ -53,3 +53,15 @@ GROUP BY 1;
 -- name: reset_search_path :exec
 -- note: back to the connection's search path, after a SET for one file's queries
 RESET search_path;
+
+-- name: print_rewritten :exec
+-- note: each prepare sends the queries it keeps to the client, on one line
+-- (test_extension_tree.py's oracle: the throwaway database only, it writes the server log)
+SELECT set_config('debug_print_rewritten', 'on', false),
+       set_config('debug_pretty_print', 'off', false),
+       set_config('client_min_messages', 'log', false);
+
+-- name: stop_printing :exec
+-- note: print_rewritten's settings back to the session's own
+SELECT set_config(s.name, s.reset_val, false) FROM pg_settings s
+WHERE s.name IN ('debug_print_rewritten', 'debug_pretty_print', 'client_min_messages');
