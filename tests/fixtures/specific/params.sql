@@ -17,212 +17,267 @@
 -- parameters: a name right after the colon, nothing on its left that ends a value
 
 -- name: plain :many
+-- expect: NN
 -- rewrite: SELECT * FROM (VALUES (1)) AS t(id) WHERE id = $1
 SELECT * FROM (VALUES (1)) AS t(id) WHERE id = :id;
 
 -- name: used_twice :many
+-- expect: NN NN NN
 -- rewrite: SELECT * FROM (VALUES (1, 2, 3)) AS t(id, parent, x) WHERE id = $1 OR parent = $1 AND x = $2
 SELECT * FROM (VALUES (1, 2, 3)) AS t(id, parent, x) WHERE id = :id OR parent = :id AND x = :x;
 
 -- name: glued_to_operator :many
+-- expect: NN
 -- rewrite: SELECT * FROM (VALUES (1)) AS t(id) WHERE id=$1
 SELECT * FROM (VALUES (1)) AS t(id) WHERE id=:id;
 
 -- name: after_newline :many
+-- expect: NN
 -- rewrite: SELECT * FROM (VALUES (1)) AS t(id) WHERE id =\n$1
 SELECT * FROM (VALUES (1)) AS t(id) WHERE id =
 :id;
 
 -- name: parenthesis :many
+-- expect: ⊤
 -- rewrite: SELECT ($1)
 SELECT (:x);
 
 -- name: glued_to_comma :many
+-- expect: ⊤
 -- rewrite: SELECT repeat($1,$2)
 SELECT repeat(:a,:b);
 
 -- name: prefix_operator :many
+-- expect: ⊤
 -- note: the cast gives $1 a type: PostgreSQL can't choose a prefix - for an unknown
 -- rewrite: SELECT -$1::int
 SELECT -:x::int;
 
 -- name: operator_after :many
+-- expect: ⊤
 -- rewrite: SELECT $1+1
 SELECT :x+1;
 
 -- name: after_comment :many
+-- expect: ⊤
 -- rewrite: SELECT /* c */$1
 SELECT /* c */:x;
 
 -- name: keyword_then_space :many
+-- expect: NN
 -- rewrite: SELECT * FROM (VALUES (1)) AS t(id) LIMIT $1
 SELECT * FROM (VALUES (1)) AS t(id) LIMIT :n;
 
 -- name: keyword_name :many
+-- expect: NN
 -- rewrite: SELECT * FROM (VALUES (1)) AS t(id) WHERE id = $1
 SELECT * FROM (VALUES (1)) AS t(id) WHERE id = :limit;
 
 -- name: keyword_name_user :many
+-- expect: NN
 -- rewrite: SELECT * FROM (VALUES (1)) AS t(u) WHERE u = $1
 SELECT * FROM (VALUES (1)) AS t(u) WHERE u = :user;
 
 -- name: cast_parameter :many
+-- expect: ⊤
 -- rewrite: SELECT $1::int
 SELECT :x::int;
 
 -- name: named_argument_parameter :many
+-- expect: ⊤
+-- note: make_interval is STRICT: NULL when :days is
 -- rewrite: SELECT make_interval(days := $1)
 SELECT make_interval(days := :x);
 
 -- name: non_ascii :many
+-- expect: NN ⊤
 -- note: characters, not bytes
 -- rewrite: SELECT 'été' AS été, $1
 SELECT 'été' AS été, :x;
 
 -- name: non_ascii_name :many
+-- expect: ⊤
 -- rewrite: SELECT $1
 SELECT :été;
 
 -- name: parameter_then_empty_string :many
+-- expect: ⊤ NN
 -- rewrite: SELECT $1, ''
 SELECT :x, '';
 
 -- name: parameter_then_empty_string_compared :many
+-- expect: NN NN
 -- rewrite: SELECT * FROM (VALUES (1, 'x')) AS t(a, b) WHERE a = $1 AND b <> ''
 SELECT * FROM (VALUES (1, 'x')) AS t(a, b) WHERE a = :a AND b <> '';
 
 -- ARRAY's '[' is not a subscript's
 
 -- name: array :many
+-- expect: NN[⊤]
 -- rewrite: SELECT ARRAY[$1, $2]
 SELECT ARRAY[:x, :y];
 
 -- name: array_lowercase :many
+-- expect: NN[⊤]
 -- rewrite: SELECT array[$1]
 SELECT array[:x];
 
 -- name: array_space :many
+-- expect: NN[⊤]
 -- rewrite: SELECT ARRAY [$1]
 SELECT ARRAY [:x];
 
 -- name: array_nested :many
+-- expect: NN[⊤]
 -- rewrite: SELECT ARRAY[[$1, $2], [$3, $4]]
 SELECT ARRAY[[:a, :b], [:c, :d]];
 
 -- parameters in a subscript: parentheses or a space after '['
 
 -- name: element_parenthesis :many
+-- expect: ⊤
 -- rewrite: SELECT a[($1)] FROM (VALUES (ARRAY[1, 2])) AS t(a)
 SELECT a[(:i)] FROM (VALUES (ARRAY[1, 2])) AS t(a);
 
 -- name: element_space :many
+-- expect: ⊤
 -- rewrite: SELECT a[ $1] FROM (VALUES (ARRAY[1, 2])) AS t(a)
 SELECT a[ :i] FROM (VALUES (ARRAY[1, 2])) AS t(a);
 
 -- name: slice_up_to_parameter :many
+-- expect: ⊤[NN]
+-- note: a NULL bound makes the slice NULL
 -- rewrite: SELECT a[: $1] FROM (VALUES (ARRAY[1, 2])) AS t(a)
 SELECT a[: :hi] FROM (VALUES (ARRAY[1, 2])) AS t(a);
 
 -- name: slice_of_parameters :many
+-- expect: ⊤[NN]
+-- note: a NULL bound makes the slice NULL
 -- rewrite: SELECT a[($1):($2)] FROM (VALUES (ARRAY[1, 2])) AS t(a)
 SELECT a[(:lo):(:hi)] FROM (VALUES (ARRAY[1, 2])) AS t(a);
 
 -- name: slice_cast_parameter :many
+-- expect: ⊤[NN]
+-- note: a NULL bound makes the slice NULL
 -- rewrite: SELECT a[($1)::int:hi] FROM (VALUES (ARRAY[1, 2], 2)) AS t(a, hi)
 SELECT a[(:lo)::int:hi] FROM (VALUES (ARRAY[1, 2], 2)) AS t(a, hi);
 
 -- name: keyword_in_brackets :many
+-- expect: NN
+-- note: a NULL :p1 makes LIKE NULL: the CASE takes its ELSE, 2
 -- rewrite: SELECT (ARRAY[1, 2])[CASE WHEN 'a' LIKE $1 THEN 1 ELSE 2 END]
 SELECT (ARRAY[1, 2])[CASE WHEN 'a' LIKE :p THEN 1 ELSE 2 END];
 
 -- PostgreSQL's colon, glued to the end of a value: slices and JSON pairs stay as written
 
 -- name: slice :many
+-- expect: NN[NN]
 -- rewrite: SELECT a[lo:hi] FROM (VALUES (ARRAY[1, 2], 1, 2)) AS t(a, lo, hi)
 SELECT a[lo:hi] FROM (VALUES (ARRAY[1, 2], 1, 2)) AS t(a, lo, hi);
 
 -- name: slice_of_numbers :many
+-- expect: NN[NN]
 -- rewrite: SELECT a[1:2] FROM (VALUES (ARRAY[1, 2])) AS t(a)
 SELECT a[1:2] FROM (VALUES (ARRAY[1, 2])) AS t(a);
 
 -- name: slice_keyword_column :many
+-- expect: NN[NN]
 -- rewrite: SELECT a[name:hi] FROM (VALUES (ARRAY[1, 2], 1, 2)) AS t(a, name, hi)
 SELECT a[name:hi] FROM (VALUES (ARRAY[1, 2], 1, 2)) AS t(a, name, hi);
 
 -- name: slice_col_name_keyword :many
+-- expect: NN[NN]
 -- rewrite: SELECT a[int:hi] FROM (VALUES (ARRAY[1, 2], 1, 2)) AS t(a, int, hi)
 SELECT a[int:hi] FROM (VALUES (ARRAY[1, 2], 1, 2)) AS t(a, int, hi);
 
 -- name: slice_quoted_name :many
+-- expect: NN[NN]
 -- rewrite: SELECT a["lo":hi] FROM (VALUES (ARRAY[1, 2], 1, 2)) AS t(a, lo, hi)
 SELECT a["lo":hi] FROM (VALUES (ARRAY[1, 2], 1, 2)) AS t(a, lo, hi);
 
 -- name: slice_after_parenthesis :many
+-- expect: NN[NN]
 -- rewrite: SELECT a[(lo):hi] FROM (VALUES (ARRAY[1, 2], 1, 2)) AS t(a, lo, hi)
 SELECT a[(lo):hi] FROM (VALUES (ARRAY[1, 2], 1, 2)) AS t(a, lo, hi);
 
 -- name: slice_space_after :many
+-- expect: NN[NN]
 -- rewrite: SELECT a[lo: hi] FROM (VALUES (ARRAY[1, 2], 1, 2)) AS t(a, lo, hi)
 SELECT a[lo: hi] FROM (VALUES (ARRAY[1, 2], 1, 2)) AS t(a, lo, hi);
 
 -- name: slice_spaces :many
+-- expect: NN[NN]
 -- rewrite: SELECT a[lo : hi] FROM (VALUES (ARRAY[1, 2], 1, 2)) AS t(a, lo, hi)
 SELECT a[lo : hi] FROM (VALUES (ARRAY[1, 2], 1, 2)) AS t(a, lo, hi);
 
 -- name: json_string_key :many
+-- expect: NN
 -- rewrite: SELECT json_object('k':v) FROM (VALUES (1)) AS t(v)
 SELECT json_object('k':v) FROM (VALUES (1)) AS t(v);
 
 -- name: json_spaces :many
+-- expect: NN
 -- rewrite: SELECT json_object('k' : v) FROM (VALUES (1)) AS t(v)
 SELECT json_object('k' : v) FROM (VALUES (1)) AS t(v);
 
 -- name: json_keyword_key :many
+-- expect: NN
 -- rewrite: SELECT json_object(name:v) FROM (VALUES ('k', 1)) AS t(name, v)
 SELECT json_object(name:v) FROM (VALUES ('k', 1)) AS t(name, v);
 
 -- name: json_cast_key :many
+-- expect: NN
 -- rewrite: SELECT json_object('k'::text:v) FROM (VALUES (1)) AS t(v)
 SELECT json_object('k'::text:v) FROM (VALUES (1)) AS t(v);
 
 -- PostgreSQL's colon, glued to the '[' of a subscript: a slice from the start
 
 -- name: slice_from_start :many
+-- expect: NN[NN]
 -- rewrite: SELECT a[:hi] FROM (VALUES (ARRAY[1, 2], 2)) AS t(a, hi)
 SELECT a[:hi] FROM (VALUES (ARRAY[1, 2], 2)) AS t(a, hi);
 
 -- name: slice_from_start_space :many
+-- expect: NN[NN]
 -- rewrite: SELECT a[: hi] FROM (VALUES (ARRAY[1, 2], 2)) AS t(a, hi)
 SELECT a[: hi] FROM (VALUES (ARRAY[1, 2], 2)) AS t(a, hi);
 
 -- name: slice_after_subscript :many
+-- expect: NN[⊥]
+-- note: with a slice, a[1] reads as a[1:1]: two dimensions on a one-dimensional array give an empty array
 -- rewrite: SELECT a[1][:hi] FROM (VALUES (ARRAY[1, 2], 2)) AS t(a, hi)
 SELECT a[1][:hi] FROM (VALUES (ARRAY[1, 2], 2)) AS t(a, hi);
 
 -- name: slice_of_expression :many
+-- expect: NN[NN]
 -- rewrite: SELECT (ARRAY[1, 2])[:hi] FROM (VALUES (2)) AS t(hi)
 SELECT (ARRAY[1, 2])[:hi] FROM (VALUES (2)) AS t(hi);
 
 -- tokens of their own: ::, :=, strings, comments, quoted names
 
 -- name: cast :many
+-- expect: NN
 -- rewrite: SELECT x::int FROM (VALUES ('1')) AS t(x)
 SELECT x::int FROM (VALUES ('1')) AS t(x);
 
 -- name: named_argument :many
+-- expect: NN
 -- rewrite: SELECT make_interval(days := 1)
 SELECT make_interval(days := 1);
 
 -- name: string_and_comment :many
+-- expect: NN
 -- rewrite: SELECT ':x' -- :y\n FROM (VALUES (1)) AS t(x)
 SELECT ':x' -- :y
  FROM (VALUES (1)) AS t(x);
 
 -- name: block_comment :many
+-- expect: NN
 -- rewrite: SELECT /* :x */ 1
 SELECT /* :x */ 1;
 
 -- name: nested_comment :many
+-- expect: NN
 -- note: PostgreSQL nests block comments: :y is still inside the outer one
 -- rewrite: SELECT /* a /* :x */ :y */ 1
 SELECT /* a /* :x */ :y */ 1;
@@ -230,14 +285,17 @@ SELECT /* a /* :x */ :y */ 1;
 -- a comment is a space: before a '[', after a value or ARRAY; glued to the colon
 
 -- name: comment_before_subscript :many
+-- expect: NN[NN]
 -- rewrite: SELECT a /* c */ [:hi] FROM (VALUES (ARRAY[1, 2], 2)) AS t(a, hi)
 SELECT a /* c */ [:hi] FROM (VALUES (ARRAY[1, 2], 2)) AS t(a, hi);
 
 -- name: comment_before_array :many
+-- expect: NN[⊤]
 -- rewrite: SELECT ARRAY /* c */ [$1]
 SELECT ARRAY /* c */ [:x];
 
 -- name: comment_in_subscript :many
+-- expect: ⊤
 -- rewrite: SELECT a[/* c */$1] FROM (VALUES (ARRAY[1, 2])) AS t(a)
 SELECT a[/* c */:i] FROM (VALUES (ARRAY[1, 2])) AS t(a);
 
@@ -247,18 +305,22 @@ SELECT a[/* c */:i] FROM (VALUES (ARRAY[1, 2])) AS t(a);
 SELECT :/* c */x;
 
 -- name: escape_string :many
+-- expect: NN
 -- rewrite: SELECT E'it\'s :x'
 SELECT E'it\'s :x';
 
 -- name: dollar_string :many
+-- expect: NN
 -- rewrite: SELECT $$ :x $$
 SELECT $$ :x $$;
 
 -- name: dollar_string_tag :many
+-- expect: NN
 -- rewrite: SELECT $tag$ :x $tag$
 SELECT $tag$ :x $tag$;
 
 -- name: quoted_name :many
+-- expect: NN
 -- rewrite: SELECT ":x" FROM (VALUES (1)) AS t(":x")
 SELECT ":x" FROM (VALUES (1)) AS t(":x");
 
@@ -267,16 +329,20 @@ SELECT ":x" FROM (VALUES (1)) AS t(":x");
 -- end at the last token (a trailing comment before the ';' included)
 
 -- name: loaded_after_metadata :one
+-- expect: NN
 -- rewrite: SELECT * FROM (VALUES (1)) AS t(id) WHERE id = $1
 SELECT * FROM (VALUES (1)) AS t(id) WHERE id = :id;
 
 
 /* about loaded_after_comments */
 -- name: loaded_after_comments :many
+-- expect: NN ⊤
+-- note: x = :p1 holds: :p1 is 'a'
 -- rewrite: SELECT $1, $2 FROM (VALUES ('a')) AS t(x) WHERE x = $1
 SELECT :a, :b FROM (VALUES ('a')) AS t(x) WHERE x = :a;
 
 -- name: loaded_trailing_comment :one
+-- expect: NN[NN]
 -- rewrite: SELECT x[:hi] FROM (VALUES (ARRAY[1, 2], 1, 2)) AS t(x, y, hi) WHERE y = $1  -- trailing
   SELECT x[:hi] FROM (VALUES (ARRAY[1, 2], 1, 2)) AS t(x, y, hi) WHERE y = :y  -- trailing
 ;

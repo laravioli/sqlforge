@@ -5,4 +5,6 @@
 -- shows which users it read.
 
 -- name: user_contacts :many
+-- expect: NN ⊤
+-- note: the default path finds public.users
 SELECT u.name, u.email FROM users u;

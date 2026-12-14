@@ -113,7 +113,8 @@ def probe(
                 f"bool_or((SELECT bool_or(num_nonnulls(z.e) = 1) {elems}))",
                 f"bool_or((SELECT bool_or({inner}) {elems}))",
             ]
-    return f"SELECT count(*), {', '.join(parts) or 'true'} FROM ({sql}) AS q({cols})"
+    # the newline ends a -- comment the query may end with, which would swallow the )
+    return f"SELECT count(*), {', '.join(parts) or 'true'} FROM ({sql}\n) AS q({cols})"
 
 
 def observe(

@@ -700,26 +700,32 @@ SELECT 1 AS c WHERE NOT (ROW(1, NULL)::pz.pair IS DISTINCT FROM ROW(1, NULL)::pz
 SELECT 1 AS c WHERE (ROW(1, NULL)::pz.pair IS DISTINCT FROM ROW(1, NULL)::pz.pair) IS NULL;
 
 -- name: cases_cast_058_true :many
+-- expect: ⊥
 -- note: no truth table, PostgreSQL gives error: cannot compare dissimilar column types integer and unknown at record column 2
 SELECT 1 AS c WHERE ROW(1, NULL)::pz.pair = ROW(1, NULL);
 
 -- name: cases_cast_058_false :many
+-- expect: ⊥
 -- note: no truth table, PostgreSQL gives error: cannot compare dissimilar column types integer and unknown at record column 2
 SELECT 1 AS c WHERE NOT (ROW(1, NULL)::pz.pair = ROW(1, NULL));
 
 -- name: cases_cast_058_null :many
+-- expect: ⊥
 -- note: no truth table, PostgreSQL gives error: cannot compare dissimilar column types integer and unknown at record column 2
 SELECT 1 AS c WHERE (ROW(1, NULL)::pz.pair = ROW(1, NULL)) IS NULL;
 
 -- name: cases_cast_059_true :many
+-- expect: ⊥
 -- note: no truth table, PostgreSQL gives error: cannot compare dissimilar column types unknown and integer at record column 2
 SELECT 1 AS c WHERE ROW(1, NULL) = ROW(1, NULL)::pz.pair;
 
 -- name: cases_cast_059_false :many
+-- expect: ⊥
 -- note: no truth table, PostgreSQL gives error: cannot compare dissimilar column types unknown and integer at record column 2
 SELECT 1 AS c WHERE NOT (ROW(1, NULL) = ROW(1, NULL)::pz.pair);
 
 -- name: cases_cast_059_null :many
+-- expect: ⊥
 -- note: no truth table, PostgreSQL gives error: cannot compare dissimilar column types unknown and integer at record column 2
 SELECT 1 AS c WHERE (ROW(1, NULL) = ROW(1, NULL)::pz.pair) IS NULL;
 
@@ -808,14 +814,17 @@ SELECT 1 AS c WHERE NOT (ROW(1, NULL)::pz.pair = ANY (ARRAY[ROW(1, NULL)::pz.pai
 SELECT 1 AS c WHERE (ROW(1, NULL)::pz.pair = ANY (ARRAY[ROW(1, NULL)::pz.pair])) IS NULL;
 
 -- name: cases_cast_067_true :many
+-- expect: ⊥
 -- note: no truth table, PostgreSQL gives error: could not identify an equality operator for type unknown
 SELECT 1 AS c WHERE ROW(1, NULL) = ANY (ARRAY[ROW(1, NULL)]);
 
 -- name: cases_cast_067_false :many
+-- expect: ⊥
 -- note: no truth table, PostgreSQL gives error: could not identify an equality operator for type unknown
 SELECT 1 AS c WHERE NOT (ROW(1, NULL) = ANY (ARRAY[ROW(1, NULL)]));
 
 -- name: cases_cast_067_null :many
+-- expect: ⊥
 -- note: no truth table, PostgreSQL gives error: could not identify an equality operator for type unknown
 SELECT 1 AS c WHERE (ROW(1, NULL) = ANY (ARRAY[ROW(1, NULL)])) IS NULL;
 

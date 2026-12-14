@@ -87,7 +87,7 @@ comments under a query's name line are its directives:
 | directive | meaning |
 |---|---|
 | `-- expect: NN ⊤` | the answer of a perfect engine, per column: NN never NULL, NUL always NULL, ⊤ maybe NULL, ⊥ no row; `@schema.table` a row of that table, `[...]` an array's elements |
-| `-- engine: bypass` | the pipeline doesn't analyse it yet (DML) |
+| `-- engine: bypass` | the pipeline doesn't analyse it yet (DML, WITH RECURSIVE, grouping sets) |
 | `-- refused: rewrite` / `prepare` | wrong on purpose: the stage that must refuse it; it runs the general tests up to there |
 | `-- requires: pg18` | skipped unless the server has it (pg17, pg18, fdw) |
 | `-- params: 1, 'a'` | the values of :p1, :p2... in the data runs (default: drawn by type) |
@@ -95,6 +95,14 @@ comments under a query's name line are its directives:
 
 A query without `-- expect:` is skipped by the precision test: its expectation is still to
 write.
+
+The perfect engine reads the query against the schema and nothing else (not the data, not the
+values of the parameters): every constraint as PostgreSQL enforces it (NOT NULL, CHECK,
+foreign keys, domains; a NOT NULL that is NOT VALID or NO INHERIT doesn't hold on every row),
+what each built-in function and operator does, and the definitions of the user's functions. `@schema.table` holds when every NOT NULL column of the
+table is filled: a row read from it, or a row built so (`ROW(1, 'a', NULL, NULL)::fz.acct`). A
+query that raises on every run returns no row: ⊥. A note says why when the answer isn't
+obvious.
 
 A file is read by sqlforge's loader, and each query rewritten by sqlforge's driver rewrite
 (`:name` becomes `$1`, `$2`... numbered by first use): what PostgreSQL prepares is exactly
@@ -229,9 +237,12 @@ From the project folder:
 uv run pytest tests -p no:cacheprovider -q --tb=no -rN
 ```
 
-Without `--dsn`, the suite starts a throwaway PostgreSQL container (`sqlforge-tests-pg18`,
-127.0.0.1:55432, database `sqlforge_tests`, data in RAM) and removes it at the end;
-`--image postgres:16` runs it on sqlforge's minimum. `--dsn` takes a database of its own,
+Without `--dsn`, the suite starts a throwaway PostgreSQL container
+(`sqlforge-tests-pg18-<pid of pytest>`, a free port of 127.0.0.1, database `sqlforge_tests`,
+data in RAM) and removes it at the end; `--image postgres:16` runs it on sqlforge's minimum.
+Each run has its own container, so runs side by side don't meet; a run that crashed leaves its
+container, which the next run removes once that pytest is gone (labels `owner=sqlforge-tests`
+and `sqlforge-tests.pid`). `--dsn` takes a database of its own,
 named `sqlforge_tests` (its schemas are dropped and recreated). `--seed`, `--datasets` and
 `--fuzz` set the random data and the generated queries.
 
