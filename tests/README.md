@@ -57,6 +57,7 @@ fixtures/
   test_introspection_fetch.py        general: every query prepares
   test_inference_engine.py           general: the claims agree with the expectations
   test_inference_soundness.py        general: the claims hold on the data
+  test_tree_nodes.py                 general: every tree reads, each node class as PostgreSQL writes it
   test_expect.py                     general: every expectation against the data
   test_params.py                     specific: the :name rules
   test_extension_tree.py             specific: the sqlforge_tree extension's trees
@@ -139,6 +140,11 @@ Some topic folders hold queries written in a special form:
    NOT NULL columns NULL), and the same on array elements.
 6. **expectations** (`test_expect.py`): the same check on each `-- expect:` itself, whatever
    the engine answers: an expectation the data contradicts is wrong.
+7. **the tree** (`test_tree_nodes.py`): the `sqlforge_tree` extension's tree of every query
+   reads into `sqlforge/tree`'s nodes (msgspec refuses a field a class lacks, and a field
+   without a default that the text lacks). Over all the trees, each node class declares the
+   fields PostgreSQL 18 writes, in its order (a range table entry: its kind's), and every
+   class is met: a class no tree holds is not declared.
 
 PostgreSQL is the judge in 5 and 6 (`support/oracle.py`). Each query runs on every data set
 inside one probe query that reads each output column once (NULL seen, a value seen, a value
@@ -166,7 +172,10 @@ try every way to store a NULL).
 - `inference_names.sql`: schema `zz_names`, tables whose names collide with their columns;
 - `extension_tree.sql`: schema `tree_ext`, a table with an identity and a default, a view,
   and three tables whose INSERT a rule rewrites (DO ALSO, DO INSTEAD, DO INSTEAD NOTHING);
-- `parser_tables.sql`: the tables of `grammar/node_kinds.sql`.
+- `parser_tables.sql`: the tables of `grammar/node_kinds.sql`;
+- `rewritten_nodes.sql`: schema `tree_nodes`, the views of `grammar/rewritten_nodes.sql` (one
+  WITH CHECK OPTION, one with a computed column), whose statements get nodes only the
+  rewriter adds.
 
 The random data sets (`support/data.py`, `--datasets`, `--seed`) fill the base tables of the
 schemas `support/suite.py` lists (not `cm`: its rows are what its queries read). Each table
