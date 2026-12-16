@@ -20,7 +20,9 @@ from .enums import (
 type Oid = int
 
 
-class Node(Struct, forbid_unknown_fields=True, tag=str.upper, tag_field="@"): ...
+class Node(
+    Struct, frozen=True, forbid_unknown_fields=True, tag=str.upper, tag_field="@"
+): ...
 
 
 type Expr = (
@@ -77,7 +79,7 @@ type Expr = (
 # ╚══════════════════════════════════════╝
 
 
-class Alias(Node):
+class Alias(Node, frozen=True):
     """a name a FROM item goes by, and its columns' names: `users AS u (a, b)`; the
     range table's eref holds every item's, aliased or not"""
 
@@ -85,7 +87,7 @@ class Alias(Node):
     colnames: tuple[str, ...] | None
 
 
-class TableFunc(Node):
+class TableFunc(Node, frozen=True):
     """the table function of an XMLTABLE or a JSON_TABLE in FROM: its document, its row
     expression, its columns"""
 
@@ -108,7 +110,7 @@ class TableFunc(Node):
     location: int
 
 
-class Var(Node):
+class Var(Node, frozen=True):
     """
     a column of a FROM item, or the item's whole row. `u.name` in `SELECT u.name FROM users
     u` is varno 1 (u is the range table's item 1) and varattno 2 (name is users' column 2,
@@ -130,7 +132,7 @@ class Var(Node):
     location: int
 
 
-class Const(Node):
+class Const(Node, frozen=True):
     """
     a constant of type consttype: `1`, `'a'::text`, `NULL::int`; a string PostgreSQL left
     untyped ('a' where nothing decides its type) is of type unknown. constvalue is its
@@ -148,7 +150,7 @@ class Const(Node):
     constvalue: bytes | None
 
 
-class Param(Node):
+class Param(Node, frozen=True):
     """a parameter: the statement's $1 (PARAM_EXTERN), or in x op ANY (SELECT ...)'s test
     the subquery's column (PARAM_SUBLINK); its type is analysis's, as the prepare's"""
 
@@ -160,7 +162,7 @@ class Param(Node):
     location: int
 
 
-class Aggref(Node):
+class Aggref(Node, frozen=True):
     """an aggregate's call: `count(*)`, `sum(x) FILTER (WHERE ...)`; agglevelsup is the
     query it aggregates over, counted up as a Var's levels"""
 
@@ -186,7 +188,7 @@ class Aggref(Node):
     location: int
 
 
-class GroupingFunc(Node):
+class GroupingFunc(Node, frozen=True):
     """GROUPING(a, b): which of its arguments the current grouping set leaves out"""
 
     args: tuple[Expr, ...] | None
@@ -196,7 +198,7 @@ class GroupingFunc(Node):
     location: int
 
 
-class WindowFunc(Node):
+class WindowFunc(Node, frozen=True):
     """a window function's call: `row_number() OVER w`, `sum(x) OVER (...)`"""
 
     winfnoid: Oid
@@ -212,7 +214,7 @@ class WindowFunc(Node):
     location: int
 
 
-class MergeSupportFunc(Node):
+class MergeSupportFunc(Node, frozen=True):
     """merge_action() in a MERGE's RETURNING"""
 
     msftype: Oid
@@ -220,7 +222,7 @@ class MergeSupportFunc(Node):
     location: int
 
 
-class SubscriptingRef(Node):
+class SubscriptingRef(Node, frozen=True):
     """a subscript: `a[1]`, `a[1:2]`, `j['key']`; with refassgnexpr, an assignment to it
     (UPDATE ... SET a[1] = ...)"""
 
@@ -235,7 +237,7 @@ class SubscriptingRef(Node):
     refassgnexpr: Expr | None
 
 
-class FuncExpr(Node):
+class FuncExpr(Node, frozen=True):
     """a function's call, by the function's id: `lower(x)`, or a cast that runs a function
     (funcformat COERCE_EXPLICIT_CAST for `x::int8`, COERCE_IMPLICIT_CAST for one PostgreSQL
     adds)"""
@@ -251,7 +253,7 @@ class FuncExpr(Node):
     location: int
 
 
-class NamedArgExpr(Node):
+class NamedArgExpr(Node, frozen=True):
     """an argument given by name: `f(x => 1)`"""
 
     arg: Expr
@@ -260,7 +262,7 @@ class NamedArgExpr(Node):
     location: int
 
 
-class OpExpr(Node):
+class OpExpr(Node, frozen=True):
     """an operator's call, by the operator's id: `a + b`, `a = b`, `-a`"""
 
     opno: Oid
@@ -273,7 +275,7 @@ class OpExpr(Node):
     location: int
 
 
-class DistinctExpr(Node):
+class DistinctExpr(Node, frozen=True):
     """`a IS DISTINCT FROM b`, an OpExpr of its = operator (IS NOT DISTINCT FROM is a NOT
     of it; against a NULL constant, a NullTest)"""
 
@@ -287,7 +289,7 @@ class DistinctExpr(Node):
     location: int
 
 
-class NullIfExpr(Node):
+class NullIfExpr(Node, frozen=True):
     """`NULLIF(a, b)`, an OpExpr of its = operator"""
 
     opno: Oid
@@ -300,7 +302,7 @@ class NullIfExpr(Node):
     location: int
 
 
-class ScalarArrayOpExpr(Node):
+class ScalarArrayOpExpr(Node, frozen=True):
     """`x op ANY (array)` (useOr) or `x op ALL (array)`; `x IN (1, 2)` is `x = ANY
     (ARRAY[1, 2])`, `x NOT IN (1, 2)` is `x <> ALL (...)`"""
 
@@ -314,7 +316,7 @@ class ScalarArrayOpExpr(Node):
     location: int
 
 
-class BoolExpr(Node):
+class BoolExpr(Node, frozen=True):
     """AND, OR (any number of arguments) and NOT (one), written as the words and, or,
     not; `a BETWEEN x AND y` is an AND of two comparisons"""
 
@@ -323,7 +325,7 @@ class BoolExpr(Node):
     location: int
 
 
-class SubLink(Node):
+class SubLink(Node, frozen=True):
     """
     a subquery in an expression: `EXISTS (SELECT ...)`, `(SELECT ...)`, `ARRAY(SELECT ...)`,
     `x IN (SELECT ...)` (subLinkType). For x op ANY / ALL (SELECT ...), testexpr is the
@@ -338,7 +340,7 @@ class SubLink(Node):
     location: int
 
 
-class FieldSelect(Node):
+class FieldSelect(Node, frozen=True):
     """`(c).f`: a field of a composite value, by its number in the type (fieldnum, the
     attnum: a dropped attribute keeps its number)"""
 
@@ -349,7 +351,7 @@ class FieldSelect(Node):
     resultcollid: Oid
 
 
-class FieldStore(Node):
+class FieldStore(Node, frozen=True):
     """an assignment to fields of a composite value: UPDATE ... SET c.f = ..."""
 
     arg: Expr
@@ -358,7 +360,7 @@ class FieldStore(Node):
     resulttype: Oid
 
 
-class RelabelType(Node):
+class RelabelType(Node, frozen=True):
     """a cast that runs nothing: a type binary compatible with arg's (varchar to text), a
     domain's base type"""
 
@@ -370,7 +372,7 @@ class RelabelType(Node):
     location: int
 
 
-class CoerceViaIO(Node):
+class CoerceViaIO(Node, frozen=True):
     """a cast through text: arg's output function, then the type's input function"""
 
     arg: Expr
@@ -380,7 +382,7 @@ class CoerceViaIO(Node):
     location: int
 
 
-class ArrayCoerceExpr(Node):
+class ArrayCoerceExpr(Node, frozen=True):
     """a cast of an array: elemexpr casts each element (a CaseTestExpr standing for it)"""
 
     arg: Expr
@@ -392,7 +394,7 @@ class ArrayCoerceExpr(Node):
     location: int
 
 
-class ConvertRowtypeExpr(Node):
+class ConvertRowtypeExpr(Node, frozen=True):
     """a child table's row cast to its parent's row type"""
 
     arg: Expr
@@ -401,7 +403,7 @@ class ConvertRowtypeExpr(Node):
     location: int
 
 
-class CollateExpr(Node):
+class CollateExpr(Node, frozen=True):
     """`x COLLATE "C"`"""
 
     arg: Expr
@@ -409,7 +411,7 @@ class CollateExpr(Node):
     location: int
 
 
-class CaseExpr(Node):
+class CaseExpr(Node, frozen=True):
     """
     `CASE WHEN c THEN r ... ELSE d END`; defresult is always there (a NULL constant
     without ELSE). `CASE x WHEN v THEN r` has arg x, and each WHEN's expr compares it to v
@@ -424,7 +426,7 @@ class CaseExpr(Node):
     location: int
 
 
-class CaseWhen(Node):
+class CaseWhen(Node, frozen=True):
     """one WHEN expr THEN result of a CaseExpr"""
 
     expr: Expr
@@ -432,7 +434,7 @@ class CaseWhen(Node):
     location: int
 
 
-class CaseTestExpr(Node):
+class CaseTestExpr(Node, frozen=True):
     """the value a CASE x tests (CASE x WHEN v), or an array's element an
     ArrayCoerceExpr casts"""
 
@@ -441,7 +443,7 @@ class CaseTestExpr(Node):
     collation: Oid
 
 
-class ArrayExpr(Node):
+class ArrayExpr(Node, frozen=True):
     """`ARRAY[a, b]`; multidims when its elements are arrays themselves (ARRAY[[1], [2]])"""
 
     array_typeid: Oid
@@ -454,7 +456,7 @@ class ArrayExpr(Node):
     location: int
 
 
-class RowExpr(Node):
+class RowExpr(Node, frozen=True):
     """`ROW(a, b)`, `(a, b)`, or a whole row expanded; row_typeid is RECORD unless it is of
     a composite type (`ROW(a, b)::pair`): then a dropped attribute of the type has a NULL
     constant in args, and colnames is set"""
@@ -466,7 +468,7 @@ class RowExpr(Node):
     location: int
 
 
-class RowCompareExpr(Node):
+class RowCompareExpr(Node, frozen=True):
     """`(a, b) < (c, d)`, compared pair by pair: the first unequal pair decides (= and <>
     on rows are an AND or OR of comparisons instead)"""
 
@@ -478,7 +480,7 @@ class RowCompareExpr(Node):
     rargs: tuple[Expr, ...] | None
 
 
-class CoalesceExpr(Node):
+class CoalesceExpr(Node, frozen=True):
     """`COALESCE(a, b)`: its arguments cast to its type already"""
 
     coalescetype: Oid
@@ -487,7 +489,7 @@ class CoalesceExpr(Node):
     location: int
 
 
-class MinMaxExpr(Node):
+class MinMaxExpr(Node, frozen=True):
     """`GREATEST(a, b)`, `LEAST(a, b)` (op)"""
 
     minmaxtype: Oid
@@ -498,7 +500,7 @@ class MinMaxExpr(Node):
     location: int
 
 
-class SQLValueFunction(Node):
+class SQLValueFunction(Node, frozen=True):
     """`CURRENT_DATE`, `CURRENT_TIMESTAMP(3)`, `CURRENT_USER`... (op), of type type"""
 
     op: SQLValueFunctionOp
@@ -507,7 +509,7 @@ class SQLValueFunction(Node):
     location: int
 
 
-class XmlExpr(Node):
+class XmlExpr(Node, frozen=True):
     """an XML function: `xmlelement(...)`, `xmlforest(...)`, `x IS DOCUMENT`... (op)"""
 
     op: int
@@ -522,7 +524,7 @@ class XmlExpr(Node):
     location: int
 
 
-class JsonFormat(Node):
+class JsonFormat(Node, frozen=True):
     """a JSON format clause: `FORMAT JSON [ENCODING UTF8]`"""
 
     format_type: int
@@ -530,7 +532,7 @@ class JsonFormat(Node):
     location: int
 
 
-class JsonReturning(Node):
+class JsonReturning(Node, frozen=True):
     """a JSON function's RETURNING clause: its type and format"""
 
     format: JsonFormat | None
@@ -538,7 +540,7 @@ class JsonReturning(Node):
     typmod: int
 
 
-class JsonValueExpr(Node):
+class JsonValueExpr(Node, frozen=True):
     """a JSON function's input: the expression as written, and as converted to its format"""
 
     raw_expr: Expr | None
@@ -546,7 +548,7 @@ class JsonValueExpr(Node):
     format: JsonFormat | None
 
 
-class JsonConstructorExpr(Node):
+class JsonConstructorExpr(Node, frozen=True):
     """`JSON_OBJECT(...)`, `JSON_ARRAY(...)`, `JSON_OBJECTAGG(...)`, `JSON(...)`... (type)"""
 
     type: int
@@ -559,7 +561,7 @@ class JsonConstructorExpr(Node):
     location: int
 
 
-class JsonIsPredicate(Node):
+class JsonIsPredicate(Node, frozen=True):
     """`x IS JSON [OBJECT | ARRAY | SCALAR] [WITH UNIQUE KEYS]`"""
 
     expr: Expr | None
@@ -569,7 +571,7 @@ class JsonIsPredicate(Node):
     location: int
 
 
-class JsonBehavior(Node):
+class JsonBehavior(Node, frozen=True):
     """a JSON function's ON EMPTY or ON ERROR: NULL, ERROR, DEFAULT expr... (btype)"""
 
     btype: int
@@ -578,7 +580,7 @@ class JsonBehavior(Node):
     location: int
 
 
-class JsonExpr(Node):
+class JsonExpr(Node, frozen=True):
     """`JSON_VALUE(...)`, `JSON_QUERY(...)`, `JSON_EXISTS(...)`, or a JSON_TABLE's column
     (op)"""
 
@@ -600,7 +602,7 @@ class JsonExpr(Node):
     location: int
 
 
-class JsonTablePath(Node):
+class JsonTablePath(Node, frozen=True):
     """a JSON_TABLE's path: its value (a constant) and its name"""
 
     value: Const | None
@@ -611,7 +613,7 @@ class JsonTablePath(Node):
 type JsonTablePlan = JsonTablePathScan | JsonTableSiblingJoin
 
 
-class JsonTablePathScan(Node):
+class JsonTablePathScan(Node, frozen=True):
     """a JSON_TABLE's scan of a path, its NESTED columns' scans as child"""
 
     path: JsonTablePath | None
@@ -621,14 +623,14 @@ class JsonTablePathScan(Node):
     colMax: int
 
 
-class JsonTableSiblingJoin(Node):
+class JsonTableSiblingJoin(Node, frozen=True):
     """two of a JSON_TABLE's NESTED paths at the same level, joined"""
 
     lplan: JsonTablePlan | None
     rplan: JsonTablePlan | None
 
 
-class NullTest(Node):
+class NullTest(Node, frozen=True):
     """`x IS [NOT] NULL` (nulltesttype); argisrow when x is a row, its fields tested then:
     ROW(1, NULL) is neither NULL nor NOT NULL"""
 
@@ -638,7 +640,7 @@ class NullTest(Node):
     location: int
 
 
-class BooleanTest(Node):
+class BooleanTest(Node, frozen=True):
     """`x IS [NOT] TRUE`, `FALSE`, `UNKNOWN` (booltesttype)"""
 
     arg: Expr
@@ -646,7 +648,7 @@ class BooleanTest(Node):
     location: int
 
 
-class MergeAction(Node):
+class MergeAction(Node, frozen=True):
     """one WHEN [NOT] MATCHED ... THEN of a MERGE"""
 
     matchKind: int
@@ -657,7 +659,7 @@ class MergeAction(Node):
     updateColnos: tuple[int, ...] | None
 
 
-class CoerceToDomain(Node):
+class CoerceToDomain(Node, frozen=True):
     """a cast to a domain, whose constraints it checks"""
 
     arg: Expr
@@ -668,7 +670,7 @@ class CoerceToDomain(Node):
     location: int
 
 
-class CurrentOfExpr(Node):
+class CurrentOfExpr(Node, frozen=True):
     """`WHERE CURRENT OF cursor` in an UPDATE or a DELETE"""
 
     cvarno: int
@@ -676,7 +678,7 @@ class CurrentOfExpr(Node):
     cursor_param: int
 
 
-class NextValueExpr(Node):
+class NextValueExpr(Node, frozen=True):
     """the next value of an identity column's sequence, which the rewriter puts in an
     INSERT"""
 
@@ -684,7 +686,7 @@ class NextValueExpr(Node):
     typeId: Oid
 
 
-class InferenceElem(Node):
+class InferenceElem(Node, frozen=True):
     """a column or expression of an ON CONFLICT (...)'s target"""
 
     expr: Expr | None
@@ -692,7 +694,7 @@ class InferenceElem(Node):
     inferopclass: Oid
 
 
-class ReturningExpr(Node):
+class ReturningExpr(Node, frozen=True):
     """a RETURNING old.x or new.x read through a view the rewriter replaced (18)"""
 
     retlevelsup: int
@@ -700,7 +702,7 @@ class ReturningExpr(Node):
     retexpr: Expr
 
 
-class TargetEntry(Node):
+class TargetEntry(Node, frozen=True):
     """
     one entry of a select list, or of an INSERT's or UPDATE's target list: the expression,
     its position (resno), its name; resjunk for the entries PostgreSQL adds and the
@@ -716,13 +718,13 @@ class TargetEntry(Node):
     resjunk: bool
 
 
-class RangeTblRef(Node):
+class RangeTblRef(Node, frozen=True):
     """a FROM item, by its index in the query's range table (rtindex, from 1)"""
 
     rtindex: int
 
 
-class JoinExpr(Node):
+class JoinExpr(Node, frozen=True):
     """
     `l JOIN r ON quals` (jointype), `l JOIN r USING (...)`, `l NATURAL JOIN r`; the join
     is a FROM item of its own (rtindex: an RTE_JOIN, whose columns are the join's). JOIN
@@ -740,14 +742,14 @@ class JoinExpr(Node):
     rtindex: int
 
 
-class FromExpr(Node):
+class FromExpr(Node, frozen=True):
     """a query's FROM items (their order the FROM's) and its WHERE (quals)"""
 
     fromlist: tuple[JoinExpr | RangeTblRef, ...] | None
     quals: Expr | None
 
 
-class OnConflictExpr(Node):
+class OnConflictExpr(Node, frozen=True):
     """an INSERT's ON CONFLICT: its target, DO NOTHING or DO UPDATE SET ... WHERE ..."""
 
     action: int
@@ -765,7 +767,7 @@ class OnConflictExpr(Node):
 # ╚══════════════════════════════════════╝
 
 
-class Query(Node):
+class Query(Node, frozen=True):
     """
     a query: a SELECT, an INSERT, an UPDATE, a DELETE, a MERGE (commandType), at the top or
     in a subquery, a WITH query, a view the rewriter expanded. Its FROM items are its range
@@ -821,7 +823,7 @@ class Query(Node):
     stmt_len: int
 
 
-class RangeTblEntry(Node):
+class RangeTblEntry(Node, frozen=True):
     """
     a FROM item of a query's range table: a table, a subquery, a join's columns, VALUES, a
     WITH query, a function... (rtekind). PostgreSQL writes the fields of its kind only:
@@ -874,7 +876,7 @@ class RangeTblEntry(Node):
     groupexprs: tuple[Expr, ...] | None = None
 
 
-class RTEPermissionInfo(Node):
+class RTEPermissionInfo(Node, frozen=True):
     """the privileges a query needs on a table, and its columns read and written"""
 
     relid: Oid
@@ -886,7 +888,7 @@ class RTEPermissionInfo(Node):
     updatedCols: frozenset[int]
 
 
-class RangeTblFunction(Node):
+class RangeTblFunction(Node, frozen=True):
     """one function of an RTE_FUNCTION: `FROM f(x)`, `FROM ROWS FROM (f(x), g(y))`"""
 
     funcexpr: Expr | None
@@ -898,7 +900,7 @@ class RangeTblFunction(Node):
     funcparams: frozenset[int]
 
 
-class TableSampleClause(Node):
+class TableSampleClause(Node, frozen=True):
     """`TABLESAMPLE method (args) REPEATABLE (seed)`"""
 
     tsmhandler: Oid
@@ -906,7 +908,7 @@ class TableSampleClause(Node):
     repeatable: Expr | None
 
 
-class WithCheckOption(Node):
+class WithCheckOption(Node, frozen=True):
     """a check the rewriter adds to an INSERT or UPDATE: a view's WITH CHECK OPTION, a
     row-level security policy's"""
 
@@ -917,7 +919,7 @@ class WithCheckOption(Node):
     cascaded: bool
 
 
-class SortGroupClause(Node):
+class SortGroupClause(Node, frozen=True):
     """an ORDER BY, GROUP BY or DISTINCT item: the target list entry it sorts or groups
     (tleSortGroupRef, the entry's ressortgroupref) and how"""
 
@@ -929,7 +931,7 @@ class SortGroupClause(Node):
     hashable: bool
 
 
-class GroupingSet(Node):
+class GroupingSet(Node, frozen=True):
     """`ROLLUP (...)`, `CUBE (...)`, `GROUPING SETS (...)`; `()` is GROUPING_SET_EMPTY"""
 
     kind: GroupingSetKind
@@ -938,7 +940,7 @@ class GroupingSet(Node):
     location: int
 
 
-class WindowClause(Node):
+class WindowClause(Node, frozen=True):
     """a window: `OVER (PARTITION BY ... ORDER BY ... frame)`, or WINDOW w AS (...)"""
 
     name: str | None
@@ -957,7 +959,7 @@ class WindowClause(Node):
     copiedOrder: bool
 
 
-class RowMarkClause(Node):
+class RowMarkClause(Node, frozen=True):
     """`FOR UPDATE`, `FOR SHARE`... on a FROM item (rti)"""
 
     rti: int
@@ -966,7 +968,7 @@ class RowMarkClause(Node):
     pushedDown: bool
 
 
-class CTESearchClause(Node):
+class CTESearchClause(Node, frozen=True):
     """a recursive WITH query's `SEARCH DEPTH | BREADTH FIRST BY ... SET col`"""
 
     search_col_list: tuple[str, ...] | None
@@ -975,7 +977,7 @@ class CTESearchClause(Node):
     location: int
 
 
-class CTECycleClause(Node):
+class CTECycleClause(Node, frozen=True):
     """a recursive WITH query's `CYCLE ... SET mark USING path`"""
 
     cycle_col_list: tuple[str, ...] | None
@@ -990,7 +992,7 @@ class CTECycleClause(Node):
     cycle_mark_neop: Oid
 
 
-class CommonTableExpr(Node):
+class CommonTableExpr(Node, frozen=True):
     """a WITH query: its name, its query (ctequery), its columns' names and types"""
 
     ctename: str | None
@@ -1008,7 +1010,7 @@ class CommonTableExpr(Node):
     ctecolcollations: tuple[Oid, ...] | None
 
 
-class SetOperationStmt(Node):
+class SetOperationStmt(Node, frozen=True):
     """
     `l UNION [ALL] r`, INTERSECT, EXCEPT (op, all): each arm another set operation or a
     subquery of the query's range table (a RangeTblRef); colTypes are the result's column

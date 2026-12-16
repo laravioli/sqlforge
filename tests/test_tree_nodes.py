@@ -99,6 +99,14 @@ def test_fields_as_written(texts: dict[str, str | None]) -> None:
     assert not wrong, wrong
 
 
+def test_trees_hash(texts: dict[str, str | None]) -> None:
+    """every tree can be a dict's key: two reads of a text are one key"""
+    for text in texts.values():
+        if text is not None:
+            first, second = read(text), read(text)
+            assert first == second and hash(first) == hash(second)
+
+
 def test_classes_met(trees: dict[str, nodes.Query]) -> None:
     """every class is some statement's: none is declared that no tree holds"""
     met = {type(n) for tree in trees.values() for n in walk(tree)}

@@ -144,7 +144,9 @@ Some topic folders hold queries written in a special form:
    reads into `sqlforge/tree`'s nodes (msgspec refuses a field a class lacks, and a field
    without a default that the text lacks). Over all the trees, each node class declares the
    fields PostgreSQL 18 writes, in its order (a range table entry: its kind's), and every
-   class is met: a class no tree holds is not declared.
+   class is met: a class no tree holds is not declared. Every tree hashes: the nodes are
+   frozen, and a frozen node hashes only if each of its fields' values does (a list field
+   would not), so a tree can be a dict's key.
 
 PostgreSQL is the judge in 5 and 6 (`support/oracle.py`). Each query runs on every data set
 inside one probe query that reads each output column once (NULL seen, a value seen, a value

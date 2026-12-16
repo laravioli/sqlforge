@@ -27,7 +27,7 @@ type BoolOp = Literal["and", "or", "not"]
 BOOLOPS: list[BoolOp] = ["and", "or", "not"]
 
 
-class Leaf(Node):
+class Leaf(Node, frozen=True):
     """a node with a field of each kind of value a token is"""
 
     number: int
@@ -39,7 +39,7 @@ class Leaf(Node):
     boolop: BoolOp
 
 
-class Branch(Node):
+class Branch(Node, frozen=True):
     """a node holding nodes, lists, a bitmapset, a constant's value"""
 
     leaf: Leaf | None
