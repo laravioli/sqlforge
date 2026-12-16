@@ -7,10 +7,13 @@ from msgspec.json import Decoder
 
 from sqlforge.errors import IntrospectionError
 from sqlforge.structures import QueryKind, TransformedSQL
+from sqlforge.tree import SUPPORTED_MAJORS
 
 from .stmt import (
     LOOKUP_TYPES,
     PREPARED_RESULT_TYPES,
+    STATEMENT_TREES,
+    TREE_EXTENSION,
     TYPE_ENUM,
     USER_TYPE_OIDS,
 )
@@ -53,12 +56,30 @@ class Fetcher:
     async def _fetch(
         self, transformed: list[TransformedSQL]
     ) -> tuple[PGTypeRegister, list[PreparedSQL]]:
+        self._check_version()
+        await self._check_extension()
         prepared = await self._prepare_stmts(transformed)
         pg_types = await self._fetch_types(
             set().union(*(stmt.oids for stmt in prepared))
             | set(await self._conn.fetchval(USER_TYPE_OIDS))
         )
         return pg_types, prepared
+
+    def _check_version(self) -> None:
+        major = self._conn.get_server_version().major
+        if major not in SUPPORTED_MAJORS:
+            versions = ", ".join(map(str, sorted(SUPPORTED_MAJORS)))
+            raise IntrospectionError(
+                f"sqlforge supports versions {versions}; "
+                f"the server is PostgreSQL {major}"
+            )
+
+    async def _check_extension(self):
+        if not await self._conn.fetchval(TREE_EXTENSION):
+            raise IntrospectionError(
+                "the sqlforge_tree extension is not in the database: build and install "
+                "it (sqlforge's pgext/ folder), then CREATE EXTENSION sqlforge_tree"
+            )
 
     async def _prepare_stmts(self, sqls: list[TransformedSQL]) -> list[PreparedSQL]:
         # this way prepared stmt are not gc'ed, avoiding I/O from asyncpg
@@ -73,10 +94,17 @@ class Fetcher:
                 raise IntrospectionError(f"{sql.origin}: returns no column, use :exec")
             self._stmts.append(stmt)
 
+        trees = await self._conn.fetch(
+            STATEMENT_TREES, [stmt.get_name() for stmt in self._stmts]
+        )
         return [
-            PreparedSQL.from_fetch(source, prepared, r_oids)
-            for source, prepared, r_oids in zip(
-                sqls, self._stmts, await self._resolve_result_oids(self._stmts)
+            PreparedSQL.from_fetch(source, prepared, r_oids, tree[0])
+            for source, prepared, r_oids, tree in zip(
+                sqls,
+                self._stmts,
+                await self._resolve_result_oids(self._stmts),
+                trees,
+                strict=True,
             )
         ]
 

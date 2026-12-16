@@ -22,6 +22,7 @@ class TypeRecord(TypedDict):
     name: str
     kind: bytes
     comp_kind: bytes | None
+    relid: int | None
     basetype: int | None
     elemtype: int
     category: str
@@ -96,6 +97,7 @@ class RangeType(PGType):
 class CompositeType(PGType):
     comp_kind: CompositeKind
     attributes: list[PGAttribute]
+    relid: Oid
 
 
 class ViewType(CompositeType):
@@ -123,6 +125,7 @@ class PreparedSQL:
     source: TransformedSQL
     param_oids: tuple[int, ...]
     results: tuple[Res, ...]
+    tree: str | None
 
     @property
     def is_empty(self):
@@ -142,12 +145,17 @@ class PreparedSQL:
 
     @classmethod
     def from_fetch(
-        cls, source: TransformedSQL, stmt: PreparedStatement, result_oids: list[Oid]
+        cls,
+        source: TransformedSQL,
+        stmt: PreparedStatement,
+        result_oids: list[Oid],
+        tree: str | None,
     ):
         return cls(
             source,
             tuple(param.oid for param in stmt.get_parameters()),
             tuple(Res(a.name, o) for a, o in zip(stmt.get_attributes(), result_oids)),
+            tree,
         )
 
 

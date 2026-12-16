@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from support.corpus import specific
+from support.corpus import CATALOG, specific, statements
 from support.db import Db
 from support.suite import Suite
 
@@ -17,6 +17,7 @@ from sqlforge.introspection.stmt import (
 )
 
 SQL = {q.name: q.text for q in specific("introspection_stmt")}
+HARNESS = statements(CATALOG)
 
 
 @pytest.fixture(scope="module")
@@ -132,6 +133,17 @@ def test_lookup_types_views(
     row = types[oid(db, view)]
     assert row["comp_kind"] == kind
     assert all(a["nullable"] for a in json.loads(row["attributes"]))
+
+
+@pytest.mark.parametrize("relation", ["intro.t", "intro.v", "intro.mv", "intro.pair"])
+def test_lookup_types_relid(db: Db, types: dict[int, dict], relation: str) -> None:
+    """a relation's row type carries the relation's own OID, by which the tree names it"""
+    row = types[db.fetchval(SQL["row_type"], relation)]
+    assert row["relid"] == db.fetchval(HARNESS["relation_oid"], relation)
+
+
+def test_lookup_types_relid_none(db: Db, types: dict[int, dict]) -> None:
+    assert types[oid(db, "intro.mood")]["relid"] is None
 
 
 def test_lookup_types_sequence(db: Db, types: dict[int, dict]) -> None:

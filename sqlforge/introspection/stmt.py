@@ -22,6 +22,8 @@ _TYPEINFO: typing.Final = """\
             t.typname                       AS name,
             t.typtype                       AS kind,
             c.relkind                       AS comp_kind,
+            -- a relation's own OID, by which the tree names it (its row type's is oid)
+            c.oid                           AS relid,
  
             (CASE WHEN t.typtype = 'd' THEN
                 (WITH RECURSIVE typebases(oid, depth) AS (
@@ -93,11 +95,11 @@ _TYPEINFO: typing.Final = """\
 
 LOOKUP_TYPES: typing.Final = f"""\
 WITH RECURSIVE typeinfo_tree(
-    oid, ns, name, kind, comp_kind, basetype, elemtype,
+    oid, ns, name, kind, comp_kind, relid, basetype, elemtype,
     category, range_subtype, attrtypoids, attributes, depth)
 AS (
     SELECT
-        ti.oid, ti.ns, ti.name, ti.kind, ti.comp_kind,
+        ti.oid, ti.ns, ti.name, ti.kind, ti.comp_kind, ti.relid,
         ti.basetype, ti.elemtype, ti.category, ti.range_subtype,
         ti.attrtypoids, ti.attributes, 0
     FROM
@@ -108,7 +110,7 @@ AS (
     UNION ALL
  
     SELECT
-        ti.oid, ti.ns, ti.name, ti.kind, ti.comp_kind,
+        ti.oid, ti.ns, ti.name, ti.kind, ti.comp_kind, ti.relid,
         ti.basetype, ti.elemtype, ti.category, ti.range_subtype,
         ti.attrtypoids, ti.attributes, tt.depth + 1
     FROM
@@ -145,4 +147,15 @@ PREPARED_RESULT_TYPES = """\
 SELECT name, coalesce(result_types::oid[], '{}'::oid[]) AS result_types
 FROM pg_catalog.pg_prepared_statements
 WHERE name = any($1::text[])
+"""
+
+
+TREE_EXTENSION: typing.Final = """\
+SELECT pg_catalog.to_regprocedure('pg_catalog.sqlforge_tree(text)') IS NOT NULL
+"""
+
+STATEMENT_TREES: typing.Final = """\
+SELECT pg_catalog.sqlforge_tree(s.name)
+FROM unnest($1::text[]) WITH ORDINALITY AS s(name, n)
+ORDER BY s.n
 """

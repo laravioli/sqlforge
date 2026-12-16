@@ -65,3 +65,15 @@ SELECT set_config('debug_print_rewritten', 'on', false),
 -- note: print_rewritten's settings back to the session's own
 SELECT set_config(s.name, s.reset_val, false) FROM pg_settings s
 WHERE s.name IN ('debug_print_rewritten', 'debug_pretty_print', 'client_min_messages');
+
+-- name: relation_oid :fetchval
+-- note: a relation's own oid, by its name
+SELECT :name::regclass::oid::int;
+
+-- name: drop_database_without_tree :exec
+-- note: test_introspection_tree.py's database without the sqlforge_tree extension
+DROP DATABASE IF EXISTS sqlforge_tests_without_tree;
+
+-- name: create_database_without_tree :exec
+-- note: from template1, which lacks the extension (the image creates it in its database only)
+CREATE DATABASE sqlforge_tests_without_tree;

@@ -63,6 +63,7 @@ fixtures/
   test_extension_tree.py             specific: the sqlforge_tree extension's trees
   test_tree_reader.py                specific: the reader of PostgreSQL's text, parse and msgspec (no server)
   test_introspection_stmt.py         specific: introspection's catalog statements
+  test_introspection_tree.py         specific: the Fetcher's trees, its stops (no extension, another major)
   test_introspection_catalog.py      specific: the catalog's NULL sources
   test_inference_names.py            specific: name resolution on its own data
   test_inference_four_part_names.py  specific: db.schema.table.column
@@ -218,10 +219,16 @@ reads are `support/catalog.sql`.
   only: it writes the server log): the extension's text must be found there as is.
 - `test_introspection_stmt.py`: each catalog statement of `introspection/stmt.py` on schema
   `intro`: a domain over a domain is read down to its first non-domain base, an array of a
-  domain brings its element, ranges carry their subtype, a dropped column is gone, an enum
+  domain brings its element, ranges carry their subtype, a relation's row type its
+  relation's OID (the tree's `relid`), a dropped column is gone, an enum
   without values has no row, `pg_prepared_statements` keeps a result's declared (domain)
   types where the protocol sends their bases, and on PostgreSQL 18 a NOT NULL that is NOT
   VALID or NO INHERIT leaves the column nullable.
+- `test_introspection_tree.py`: the Fetcher on `specific/extension_tree.sql`: each statement
+  gets the extension's tree, in order, none for a statement that is no query; a database
+  without the extension (created from `template1` on the throwaway container) stops sqlforge
+  with the way to install it; a server of a major sqlforge doesn't read stops it too, both
+  versions named (the server made unsupported: `SUPPORTED_MAJORS` patched to `{17}`).
 - `test_introspection_catalog.py`: on each column of `cm`, the engine claims NN exactly when
   no row can hold a NULL there (its expectation). A foreign table's NOT NULL is assumed, as
   the planner does. Known gaps are strict xfails: a pass removes the entry.
