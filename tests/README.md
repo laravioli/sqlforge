@@ -36,6 +36,7 @@ support/
 - pipeline.py (the Fetcher and the Engine), 
 - oracle.py and data.py (PostgreSQL's rows on random data), 
 - claims.py, suite.py, db.py;
+- tree_writer.py (trees written as PostgreSQL writes them, for the reader's round trips);
 - catalog.sql (the harness's own catalog reads)
 
 fixtures/
@@ -59,6 +60,7 @@ fixtures/
   test_expect.py                     general: every expectation against the data
   test_params.py                     specific: the :name rules
   test_extension_tree.py             specific: the sqlforge_tree extension's trees
+  test_tree_reader.py                specific: the reader of PostgreSQL's text, parse and msgspec (no server)
   test_introspection_stmt.py         specific: introspection's catalog statements
   test_introspection_catalog.py      specific: the catalog's NULL sources
   test_inference_names.py            specific: name resolution on its own data
@@ -182,6 +184,18 @@ reads are `support/catalog.sql`.
   comments and quoted names hold none; `::` and `:=` are tokens of their own), the names it
   refuses (`$1`, the generated function's own parameters, Python keywords), and the
   parameters written against the rule, which PostgreSQL must refuse.
+- `test_tree_reader.py`: the reader on nodes of its own, with no server: the Cython parse
+  (`sqlforge/tree/_reader.pyx`) cuts a text into dicts, lists and texts, and msgspec makes
+  them into the nodes' classes, each token by its field's type (its own `read` does what
+  `sqlforge.tree.read` does for PostgreSQL's classes). Random trees written by an independent
+  writer (`support/tree_writer.py`, PostgreSQL's `outToken`, `outDatum`, lists and bitmapsets)
+  read back as themselves; a string field is its text whatever it looks like (`true`, `.5`,
+  `null`, `<>`, `""`, a backslash, fullwidth digits); a tree the classes don't describe (an
+  unknown node or field, a missing field, a value of another type, an unknown enum value or
+  word: what a server of another PostgreSQL version could send) or one too deep is a
+  `TreeError`. Malformed text (cut, unbalanced, corrupted) isn't tested: the extension's
+  text is always one node as PostgreSQL writes it, and the reader has no check for what
+  PostgreSQL never writes (the user, 2026-12-16).
 - `test_extension_tree.py`: `sqlforge_tree` (pg_extension/) on `tree_ext`, by the prepared
   statement's name (`Db.tree` prepares, then reads). A statement gets the
   query whose result is its own: the statement itself, or a DO INSTEAD rule's query, never a
