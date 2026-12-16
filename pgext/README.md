@@ -25,7 +25,7 @@ The `Dockerfile` in this folder is the official `postgres:18` image with the ext
 created in the image's database at its first start:
 
 ```sh
-cd pg_extension
+cd pgext
 docker build --pull -t postgres-sqlforge:18 .
 ```
 
@@ -46,7 +46,7 @@ Quick to try, but lost when the container is recreated. On the Debian-based imag
 (`postgres:18`, not `postgres:18-alpine`), from sqlforge's folder:
 
 ```sh
-docker cp pg_extension <container>:/build
+docker cp pgext <container>:/build
 docker exec -u root <container> apt-get update
 docker exec -u root <container> apt-get install -y --no-install-recommends gcc make postgresql-server-dev-18
 docker exec -u root <container> make -C /build install
@@ -74,7 +74,7 @@ reads it unchanged.
    go; name it when several versions are installed):
 
    ```sh
-   cd pg_extension
+   cd pgext
    make PG_CONFIG=/usr/lib/postgresql/18/bin/pg_config
    sudo make PG_CONFIG=/usr/lib/postgresql/18/bin/pg_config install
    ```

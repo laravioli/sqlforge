@@ -2,7 +2,7 @@ name: sqlforge
 
 services:
   db:
-    build: ./pg_extension
+    build: ./pgext
     image: sqlforge-db:18
     environment:
       POSTGRES_USER: postgres

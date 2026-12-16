@@ -1,6 +1,6 @@
 # PostgreSQL 18 with the sqlforge_tree extension, created in the image's database
 # at its first start. The tests run on it:
-# docker build --pull -t sqlforge-postgres:18 pg_extension
+# docker build --pull -t sqlforge-postgres:18 pgext
 FROM postgres:18
 
 # the server's headers: PostgreSQL's apt repository keeps the latest 18's only, and an

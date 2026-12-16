@@ -1,4 +1,4 @@
--- the statements test_extension_tree.py asks the sqlforge_tree extension for (pg_extension/), on
+-- the statements test_extension_tree.py asks the sqlforge_tree extension for (pgext/), on
 -- schema tree_ext (db/extension_tree.sql): a query of each kind, the three kinds of rule, and
 -- statements that are no query
 

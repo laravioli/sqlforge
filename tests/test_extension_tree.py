@@ -1,4 +1,4 @@
-"""Specific: the sqlforge_tree extension (pg_extension/) on specific/extension_tree.sql."""
+"""Specific: the sqlforge_tree extension (pgext/) on specific/extension_tree.sql."""
 
 from __future__ import annotations
 

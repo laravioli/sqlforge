@@ -14,7 +14,7 @@ import pytest
 from support.corpus import Query
 from support.suite import Suite
 
-# PostgreSQL 18 with the sqlforge_tree extension, built from pg_extension/Dockerfile
+# PostgreSQL 18 with the sqlforge_tree extension, built from pgext/Dockerfile
 IMAGE = "sqlforge-postgres:18"
 LABEL = "owner=sqlforge-tests"
 # the pytest process a container belongs to: a run removes the containers of runs gone only
@@ -36,7 +36,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--image",
         default=IMAGE,
         help=f"the throwaway container's image (default {IMAGE}, built by "
-        f"docker build --pull -t {IMAGE} pg_extension)",
+        f"docker build --pull -t {IMAGE} pgext)",
     )
     g.addoption(
         "--datasets",
@@ -127,7 +127,7 @@ def _container(request: pytest.FixtureRequest) -> str:
     image: str = request.config.option.image
     # docker would look for it on Docker Hub: the extension's image is built here
     if _docker("image", "inspect", image, check=False).returncode:
-        pytest.exit(f"no image {image}: docker build --pull -t {IMAGE} pg_extension", 2)
+        pytest.exit(f"no image {image}: docker build --pull -t {IMAGE} pgext", 2)
     name = container_name(image)
     # a crashed run leaves its container: remove it once its pytest is gone, but never a
     # live run's (removing that one made every test of the other run error)

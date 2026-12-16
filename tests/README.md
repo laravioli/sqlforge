@@ -207,7 +207,7 @@ reads are `support/catalog.sql`.
   `TreeError`. Malformed text (cut, unbalanced, corrupted) isn't tested: the extension's
   text is always one node as PostgreSQL writes it, and the reader has no check for what
   PostgreSQL never writes (the user, 2026-12-16).
-- `test_extension_tree.py`: `sqlforge_tree` (pg_extension/) on `tree_ext`, by the prepared
+- `test_extension_tree.py`: `sqlforge_tree` (pgext/) on `tree_ext`, by the prepared
   statement's name (`Db.tree` prepares, then reads). A statement gets the
   query whose result is its own: the statement itself, or a DO INSTEAD rule's query, never a
   DO ALSO rule's; no tree (NULL) for a statement that is no query (DO INSTEAD NOTHING, a
@@ -280,7 +280,7 @@ data in RAM) and removes it at the end. Its image is PostgreSQL 18 with the `sql
 extension, built once from the project folder:
 
 ```sh
-docker build --pull -t sqlforge-postgres:18 pg_extension
+docker build --pull -t sqlforge-postgres:18 pgext
 ```
 
 `--image` names another one.
