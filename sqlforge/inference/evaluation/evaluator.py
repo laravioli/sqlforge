@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import reduce
 
 from sqlforge.inference.catalog import Catalog
@@ -83,6 +83,7 @@ class Evaluator:
             case RowExpr(args=args, row_typeid=oid):
                 # ROW(...)::t holds a NULL constant for each attribute dropped from t,
                 # which is no field (IS NOT NULL doesn't read it)
+                # rewritten tree: ROW(...)::t keeps each field's value, t its row_typeid
                 match self.catalog.abstract_type(oid):
                     case Composite(attnums=tuple() as attnums) if len(args or ()) > len(
                         attnums
@@ -121,11 +122,7 @@ class Evaluator:
                 options = [self.eval(x) for x in args or ()]
                 null = ctx.all(v.null for v in options)
                 # rewritten tree: the type is the node's (coalescetype, minmaxtype)
-                # COALESCE: the first argument that isn't NULL
-                # if isinstance(e, CoalesceExpr):
-                #     return pick(
-                #         "unknown", null, [(~v.null, v) for v in options], e, ctx
-                #     )
+                # COALESCE: the first argument that isn't NULL, a composite field by field
                 # GREATEST, LEAST: which argument wins depends on the values
                 return Unknown(null, e)
 
@@ -139,8 +136,8 @@ class Evaluator:
             case CaseExpr():
                 arms = [(taken, self.eval(x)) for taken, x in self._case(e)]
                 null = ctx.any(taken & v.null for taken, v in arms)
-                # rewritten tree: the type is the node's (casetype)
-                # return pick("unknown", null, arms, e, ctx)
+                # rewritten tree: the type is the node's (casetype): the arm taken, a
+                # composite field by field
                 return Unknown(null, e)
             # rewritten tree: an expression whose type is boolean (its node's result type)
             # is a predicate: Scalar(self.pred(e).as_null, "scalar", e)
@@ -158,7 +155,7 @@ class Evaluator:
                 | CoerceToDomain(arg=this)
                 | ConvertRowtypeExpr(arg=this)
             ):
-                return self.eval(this).cast("unknown", e, ctx)
+                return Unknown(self.eval(this).null, e)
 
             # rewritten tree: the cast's node gives its type (FuncExpr.funcresulttype,
             # CoerceViaIO, ArrayCoerceExpr: resulttype) and its function (funcid): only a
@@ -166,8 +163,7 @@ class Evaluator:
             # (NULL_FROM_INFINITY). Until then, any cast that runs a function may (a
             # FuncExpr cast is a call, below)
             case CoerceViaIO(arg=this) | ArrayCoerceExpr(arg=this):
-                cast = self.eval(this).cast("unknown", e, ctx)
-                return replace(cast, null=cast.null | ctx.fresh(Kind.MAYBE))
+                return Unknown(self.eval(this).null | ctx.fresh(Kind.MAYBE), e)
 
             case CollateExpr(arg=this):
                 return self.eval(this)

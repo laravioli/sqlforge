@@ -51,9 +51,6 @@ class _Col:
                 return SCol(null, type)
 
     def as_type(self, type: AbstractType, ctx: Context) -> Self | Col:
-        # rewritten tree: a column read as a type, a composite's fields kept
-        # only when the types agree
-        # it should become identity fn and be deleted with rewrite tree
         return self if self.type == type else _Col.fresh(self.null, type, ctx)
 
     def ite(self, cond: Formula, r: Col) -> Col:

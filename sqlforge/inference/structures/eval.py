@@ -21,25 +21,6 @@ class Val:
     def to_col(self) -> Col:
         raise NotImplementedError()
 
-    def cast(self, type: AbstractType, key: Node, ctx: Context) -> Value:
-        # rewritten tree: a value read as a type; the tree gives the
-        # type's OID, the catalog its shape
-        match type:
-            case "scalar" | "untyped" | Array():
-                return Scalar(self.null, type, key)
-
-            case Composite():
-                match self:
-                    case CompositeV() if self.type == type:
-                        return self
-                    case Tuple():
-                        return self.as_composite(type, key, ctx)
-                    case _:
-                        return CompositeV.fresh(type, self.null, key, ctx)
-
-            case "unknown":
-                return Unknown(self.null, key)
-
     @staticmethod
     def fresh(
         type: AbstractType, null: Formula, key: Node, ctx: Context
@@ -107,26 +88,6 @@ class CompositeV(Val):
     def to_col(self) -> CCol:
         return CCol(self.null, self.type, self.stored, self.fields)
 
-    @classmethod
-    def pick(
-        cls,
-        type: Composite,
-        null: Formula,
-        arms: Sequence[tuple[Formula, Value]],
-        key: Node,
-        ctx: Context,
-    ) -> Value:
-        """the value of the first arm whose condition holds (the last arm when none does):
-        a composite keeps its fields, arm by arm, as UNION merges its sides"""
-        # rewritten tree: the value of the arm taken (CASE, COALESCE), a
-        # composite field by field
-        (_, last), *rest = reversed(arms)
-        col = last.to_col().as_type(type, ctx)
-        for cond, v in rest:
-            col = v.to_col().as_type(type, ctx).ite(cond, col)
-        assert isinstance(col, CCol)
-        return cls(null, type, key, col.stored, col.fields)
-
 
 @dataclass(frozen=True)
 class Tuple(Val):
@@ -147,23 +108,6 @@ class Tuple(Val):
     def to_col(self) -> Col:
         """an uncast ROW(...) is a record: no field can be selected later, so none is kept"""
         return SCol(self.null, "unknown")
-
-    def as_composite(
-        self,
-        type: Composite,
-        key: Node,
-        ctx: Context,
-    ):
-        # rewritten tree: ROW(...) of a named type (RowExpr.row_typeid)
-        # keeps each field's value
-        cols: list[Col] = []
-        for v, (_, ft) in zip(self.values, type.fields):
-            match ft:
-                case Composite():
-                    cols.append(v.cast(ft, v.key, ctx).to_col())
-                case _:
-                    cols.append(SCol(v.null, ft))
-        return CompositeV(ctx.false, type, key, False, tuple(cols))
 
 
 @dataclass(frozen=True)
