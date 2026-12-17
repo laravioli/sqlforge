@@ -41,6 +41,6 @@ SELECT t.i2 = t.s2 FROM t;
 SELECT t.i2 IN (1, 2), CASE t.i2 WHEN 1 THEN 1 ELSE 2 END, t.i2 BETWEEN 1 AND 2 FROM t;
 
 -- name: o_where_in :many
--- expect: ⊤
--- note: WHERE keeps the rows where IN is true: t.s is not known set by it
+-- expect: NN
+-- note: IN (t.s) runs ext_ops.=(int, text), true only when t.s = t.i2::text: t.s is never NULL on a row kept
 SELECT t.s FROM t WHERE t.i2 IN (t.s);

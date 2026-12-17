@@ -61,7 +61,8 @@ SELECT u.id, (SELECT array_agg(CASE WHEN o.total > 10 THEN o.id END) FROM orders
 SELECT v.id, v.orders, (SELECT array_agg(o.note) FROM orders o WHERE o.user_id = v.id) FROM order_lists v;
 
 -- name: arr_015 :many
--- expect: NN ⊤[⊤]
+-- expect: NN ⊤[NN]
+-- note: array_agg of arrays is a two-dimensional array of their elements, o.id and o.user_id, both NOT NULL
 SELECT u.id, (SELECT array_agg(ARRAY[o.id, o.user_id]) FROM orders o WHERE o.user_id = u.id) FROM users u;
 
 -- name: arr_016 :many
@@ -162,7 +163,8 @@ SELECT l.everyone[1] FROM user_lists l;
 SELECT u.id, (ARRAY[u.email, u.name])[2] FROM users u;
 
 -- name: arr_040 :many
--- expect: NN[⊤@public.users] NN[NN] NN[⊤] NN[⊤]
+-- expect: NN[⊤@public.users] NN[NN] NN[NN@public.users] NN[⊤]
+-- note: ARRAY[ARRAY[u]] is a two-dimensional array whose one element is u (arrp_001)
 SELECT ARRAY[u, NULL], ARRAY[u.id, 1], ARRAY[ARRAY[u]], ARRAY[u.email] FROM users u;
 
 -- name: arr_041 :many
@@ -190,7 +192,8 @@ SELECT ARRAY[t.tags, t.tags] FROM teams t;
 SELECT array_agg(u)::users[] FROM users u;
 
 -- name: arr_047 :many
--- expect: ⊤[⊤]
+-- expect: ⊤[NN@public.users]
+-- note: the text round trip keeps each element: a row of users, never NULL
 SELECT array_agg(u)::text::users[] FROM users u;
 
 -- name: arr_048 :many
@@ -242,7 +245,8 @@ SELECT COALESCE(t.members, ARRAY[t.lead]), (COALESCE(t.members, ARRAY[t.lead]))[
 SELECT u.id, s.os, s.ids FROM users u, LATERAL (SELECT array_agg(o) AS os, array_agg(o.id) AS ids FROM orders o WHERE o.user_id = u.id) s;
 
 -- name: arr_060 :many
--- expect: ⊤[⊤]
+-- expect: ⊤[NN@public.orders]
+-- note: array_agg of arrays is a two-dimensional array of their elements: the view's orders rows, never NULL
 SELECT array_agg(v.orders) FROM order_lists v WHERE cardinality(v.orders) = 1;
 
 -- name: arr_061 :many

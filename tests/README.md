@@ -115,6 +115,14 @@ table is filled: a row read from it, or a row built so (`ROW(1, 'a', NULL, NULL)
 query that raises on every run returns no row: ⊥. A note says why when the answer isn't
 obvious.
 
+Its answer for a column is the least claim that holds on every run of the query: over every
+database the schema allows, every value of the parameters (NULL included), and concurrent
+transactions. A DML statement returns what it stores: column defaults and the tables'
+triggers included (a superuser's way around them, `session_replication_role`, is outside). The
+settings a database or a session may differ in (the database's collation, TimeZone,
+DateStyle) are not the schema: an answer that depends on them allows each outcome
+(`cmp/targeted::D2`).
+
 A file is read by sqlforge's loader, and each query rewritten by sqlforge's driver rewrite
 (`:name` becomes `$1`, `$2`... numbered by first use): what PostgreSQL prepares is exactly
 what sqlforge would send. `-- params:` gives the values of `:p1`, `:p2`... in that order,
@@ -207,6 +215,87 @@ tests/precision/pg18.json" shows them:
 queries it judged; the entries of the tests it deselected (`-k`, `-m`) and of the files it
 didn't collect, kept; those of a test gone from a file it collected, or that judged nothing
 (skipped, bypassed), dropped. A run that stopped, or where a test errored, records nothing.
+
+## How the expectations are written, and how far to trust them
+
+The precision report is as right as its yardstick: a wrong `-- expect:` makes its query's
+verdict wrong. Each column has one right answer (section "A query"): the least claim of the
+lattice that holds on every run, what abstract interpretation calls the best abstraction of
+the column's values (Cousot and Cousot, POPL 1979). No program finds it for every query:
+whether `SELECT 1 AS c WHERE P` returns a row on some database is the satisfiability of P,
+undecidable for SQL (Trakhtenbrot's theorem). The SQL standard's "known not nullable" rules
+(ISO/IEC 9075-2, 4.13) and the type generators' (sqlx, sqlc) are rules of thumb, not that
+answer. The expectations come from two places:
+
+- `truth/` (1,461 queries): PostgreSQL's own value of each constant condition P. P's three
+  queries split its outcomes (true, false, NULL: the partition of SQLancer's Ternary Logic
+  Partitioning, Rigger and Su, OOPSLA 2020), so exactly one of them returns its row. Exact,
+  as long as P depends on no setting.
+- the other 4,024: written by hand, by Claude (an LLM) in 2026-12, each a short proof from
+  the schema and PostgreSQL's rules, with a note when the answer isn't obvious.
+
+To write one:
+
+1. derive each column from `fixtures/db/` and PostgreSQL's rules; when unsure, read
+   PostgreSQL's source (`REL_18_STABLE`) rather than guess;
+2. for each outcome the claim allows, find a database where PostgreSQL gives it: a NULL and a
+   value for ⊤, a row for NN or NUL. If none can exist, the claim is too loose: take the
+   sharper one;
+3. for each outcome it excludes, say why nothing gives it (a constraint, an operator, a
+   default, a trigger), in a `-- note:` when it isn't obvious;
+4. run `test_expect.py`: its data sets look for what step 3 missed.
+
+A claim has two sides, and the suite checks one of them:
+
+- what it excludes (NN: a NULL; NUL: a value; ⊥: a row; `@schema.table`: a NULL in a NOT NULL
+  column; `[...]`: such an element) is refuted by a single example. `test_expect.py` looks
+  for one on the random data sets, as Guagliardo and Libkin validated a semantics of SQL
+  against PostgreSQL (VLDB 2017), and fails when it finds one; it finds one only if the data
+  hold it (6 data sets of 0 to 6 rows a table, by default).
+- what it allows is checked by nothing. An expectation too loose (⊤ where NN is right) passes
+  every test, turns a better engine's right claim into an "unsound" failure, and counts a
+  loose engine as perfect. Only a witness of each allowed outcome (step 2) closes it, the way
+  a static analysis is measured against what its program does when run (Sui et al., ICSE
+  2020).
+- DML is never run on the data: the probe reads a statement as a subquery (`FROM (...)`),
+  which PostgreSQL refuses for INSERT, UPDATE, DELETE and MERGE, and a failing run teaches
+  nothing. The 136 expectations of `public/dml_statements.sql` are reasoning only.
+
+How accurate they are, after the review of 2026-12-17. Two random samples of the
+hand-written expectations were drawn; each expectation was hidden, derived again from the
+schema, then compared, and every disagreement was settled on PostgreSQL 18's source:
+
+| sample | queries | wrong | wrong, 95 % interval (Wilson) |
+|---|---|---|---|
+| any hand-written expectation | 100 | 1 | 1.0 % (0.2 to 5.4 %) |
+| a function call and a ⊤ column | 40 | 3 | 7.5 % (2.6 to 19.9 %) |
+
+Each kind of error found was then searched for over the whole corpus:
+
+| search | queries | wrong |
+|---|---|---|
+| `public/dml_statements.sql`, every expectation | 136 | 49 |
+| elements written `[⊤]` | 98 | 6 |
+| a LEFT JOIN along a NOT NULL foreign key | 5 | 2 (one of them DML) |
+| `session/functions_ops.sql`, user operators | 9 | 1 |
+| a setting: collation, time zone, date style | 16 | 1 (`cmp/targeted::D2`) |
+| `public/dml_selects.sql`, every expectation | 88 | 0 |
+| an anti-join (`LEFT JOIN ... WHERE x IS NULL`) | 21 | 0 |
+| INTERSECT | 20 | 0 |
+| a SELECT calling a built-in that keeps a NULL, with a ⊤ column | 56 | 0 |
+| `truth/`: one row per condition, its three queries on the same P | 492 | 0 |
+
+The DML file's were written for the tables of an older suite and kept on today's schema:
+RETURNING gives a column an INSERT leaves out as its default, a column an UPDATE sets as its
+new value, a column a trigger rewrites as rewritten; three INSERTs into `orders` always fail.
+All 58 were corrected; every one but D2 was too loose, the side no test checks.
+
+So before the review about 1 in 100 hand-written expectations was wrong (up to 1 in 20),
+each able to flip its query's verdict; the errors of every kind found are corrected. What
+may be left sits where nothing checks: the ⊤ claims and elements of function calls, and
+DML. The review's annotator was of the same kind as the expectations' (an LLM): it catches
+slips, not a misconception both share. PostgreSQL alone is an independent judge, and it
+judges one side.
 
 ## The test database
 

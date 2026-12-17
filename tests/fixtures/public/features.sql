@@ -897,7 +897,8 @@ SELECT a.name, m.name FROM users a JOIN users m ON m.id = a.manager_id;
 SELECT o.id, i.qty, p.title FROM orders o LEFT JOIN order_items i ON i.order_id = o.id LEFT JOIN products p ON p.id = i.product_id;
 
 -- name: fo_028 :many
--- expect: NN NN ⊤
+-- expect: NN NN NN
+-- note: order_items.product_id is NOT NULL and references products: the LEFT JOIN always finds the product, whose title is NOT NULL
 SELECT o.id, i.qty, p.title FROM orders o JOIN order_items i ON i.order_id = o.id LEFT JOIN products p ON p.id = i.product_id;
 
 -- name: fo_029 :many

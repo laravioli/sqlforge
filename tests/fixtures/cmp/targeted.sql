@@ -111,8 +111,8 @@ SELECT x.id FROM cmp.t1 x WHERE x.i1 BETWEEN SYMMETRIC 10 AND 1 AND x.i1 < 5;
 SELECT x.id FROM cmp.t1 x WHERE 'a' < 'B';
 
 -- name: D2 :many
--- expect: NUL
--- note: 'a' < 'B' depends on the collation: under C (the test database's) it is false and c is always NULL (NN under en_US); the engine compares no constants
+-- expect: ⊤
+-- note: 'a' < 'B' depends on the database's collation, which the schema doesn't fix: false under C (c always NULL), true under en_US.utf8, the test database's (c = x.id)
 SELECT CASE WHEN 'a' < 'B' THEN x.id END AS c FROM cmp.t1 x;
 
 -- name: E1 :many

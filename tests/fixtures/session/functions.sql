@@ -79,11 +79,13 @@ SELECT abs(u.age) FROM users u;
 SELECT abs(u.age) FROM users u WHERE u.age IS NOT NULL;
 
 -- name: b_regexp_match :many
--- expect: ⊤[⊤]
+-- expect: ⊤[NN]
+-- note: NULL without a match; a pattern without parenthesized groups gives the whole match, never NULL, as the one element
 SELECT regexp_match(u.name, 'a') FROM users u;
 
 -- name: b_regexp_match_where :many
--- expect: NN[⊤]
+-- expect: NN[NN]
+-- note: a pattern without parenthesized groups gives the whole match, never NULL, as the one element
 SELECT regexp_match(u.name, 'a') FROM users u WHERE regexp_match(u.name, 'a') IS NOT NULL;
 
 -- name: b_format_null :many

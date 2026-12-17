@@ -1,4 +1,6 @@
--- INSERT / UPDATE / DELETE / MERGE ... RETURNING: the engine bypasses DML; expect is what a DML-aware engine answers
+-- INSERT / UPDATE / DELETE / MERGE ... RETURNING: the engine bypasses DML; expect is a perfect engine's
+-- answer (README.md), column defaults and the tables' triggers included. The data sets never
+-- run these statements: no expectation of this file is checked on data (README.md)
 
 -- name: d01_insert_user :many
 -- expect: NN NN ⊤ NN
@@ -12,26 +14,30 @@ RETURNING id, name, email, created_at;
 INSERT INTO users (name) VALUES (:p1) RETURNING *;
 
 -- name: d03_insert_post_defaults :many
--- expect: NN NN ⊤ ⊤
+-- expect: NN NN NUL NUL
+-- note: body and published_at are left out and have no default: NULL
 -- engine: bypass
 INSERT INTO posts (author_id, title) VALUES (:p1, :p2)
 RETURNING id, views, body, published_at;
 
 -- name: d04_insert_many_values :many
--- expect: NN NN ⊤ ⊤
+-- expect: NN NN ⊤ NN
+-- note: stock is left out: its DEFAULT 0
 -- engine: bypass
 INSERT INTO products (id, sku, name, price) VALUES (10, 'a', 'A', 1.5), (11, 'b', 'B', NULL)
 RETURNING id, sku, price, stock;
 
 -- name: d05_insert_select :many
--- expect: NN ⊤ ⊤ NN
+-- expect: NN NN NUL NN
+-- note: row_id is users.id (NOT NULL); payload is left out and has no default
 -- engine: bypass
 INSERT INTO audit_log (table_name, row_id, action)
 SELECT 'users', u.id, 'snapshot' FROM users u WHERE u.deleted_at IS NULL
 RETURNING id, row_id, payload, at;
 
 -- name: d06_insert_on_conflict_nothing :many
--- expect: NN NN ⊤
+-- expect: NN NN NUL
+-- note: note is left out and has no default; the counters_note trigger only rewrites 'erase'
 -- engine: bypass
 INSERT INTO counters (key) VALUES (:p1) ON CONFLICT (key) DO NOTHING
 RETURNING key, value, note;
@@ -51,14 +57,16 @@ ON CONFLICT (user_id) DO UPDATE SET display_name = EXCLUDED.display_name
 RETURNING user_id, display_name, settings;
 
 -- name: d09_insert_returning_exprs :many
--- expect: NN NN NN NN ⊤
+-- expect: ⊥ ⊥ ⊥ ⊥ ⊥
+-- note: orders.user_id is NOT NULL without a default: this INSERT always fails
 -- engine: bypass
 INSERT INTO orders (buyer_id, total) VALUES (:p1, :p2)
 RETURNING id, coalesce(total, 0) AS total, status = 'pending' AS is_pending,
           note IS NULL AS no_note, total * 2 AS doubled;
 
 -- name: d10_insert_returning_case :many
--- expect: NN ⊤
+-- expect: ⊥ ⊥
+-- note: orders.user_id is NOT NULL without a default: this INSERT always fails
 -- engine: bypass
 INSERT INTO orders (buyer_id) VALUES (:p1)
 RETURNING CASE WHEN shipped_at IS NULL THEN 'waiting' ELSE 'shipped' END AS state,
@@ -83,7 +91,8 @@ INSERT INTO users AS u (name, bio) VALUES (:p1, :p2)
 RETURNING u.id, u.bio, length(u.bio) AS bio_len;
 
 -- name: d14_insert_defaults_only :many
--- expect: NN NN ⊤
+-- expect: NN NN NUL
+-- note: row_id is left out and has no default
 -- engine: bypass
 INSERT INTO audit_log (table_name, action) VALUES ('x', 'y') RETURNING id, at, row_id;
 
@@ -94,17 +103,20 @@ INSERT INTO events (kind, at, data) VALUES (:p1, now(), :p2)
 RETURNING id, kind, at, data;
 
 -- name: d16_insert_domain_not_null :many
--- expect: NN ⊤ ⊤
+-- expect: NN NN ⊤
+-- note: :p1 takes the column's type, the domain label_nn, whose input function refuses a NULL at Bind (domain_in, domain_recv)
 -- engine: bypass
 INSERT INTO tags (label, color) VALUES (:p1, :p2) RETURNING id, label, color;
 
 -- name: d17_insert_trigger_rewrites_bio :many
--- expect: ⊤ ⊤
+-- expect: NUL NN
+-- note: users_touch (BEFORE INSERT) sets bio to nullif(btrim(' '), '') = NULL and updated_at to now()
 -- engine: bypass
 INSERT INTO users (name, bio) VALUES ('x', ' ') RETURNING bio, updated_at;
 
 -- name: d18_insert_trigger_erases_note :many
--- expect: NN ⊤
+-- expect: NN NUL
+-- note: counters_note (BEFORE INSERT) sets the note 'erase' to NULL
 -- engine: bypass
 INSERT INTO counters (key, note) VALUES (:p1, 'erase') RETURNING key, note;
 
@@ -116,13 +128,15 @@ INSERT INTO audit_log (table_name, action) VALUES ('cfg', 'read')
 RETURNING id, (SELECT v FROM cfg) AS v;
 
 -- name: d20_insert_returning_param :many
--- expect: NN ⊤ ⊤ ⊤
+-- expect: NN ⊤ NUL NN
+-- note: author_id is left out and has no default; created_at takes its DEFAULT now()
 -- engine: bypass
 INSERT INTO comments (post_id, content) VALUES (:p1, :p2)
 RETURNING id, :p3::text AS tag, author_id, created_at;
 
 -- name: u01_update_email :many
--- expect: NN NN ⊤ ⊤
+-- expect: NN NN ⊤ NN
+-- note: users_touch (BEFORE UPDATE) sets updated_at to now()
 -- engine: bypass
 UPDATE users SET email = :p1 WHERE id = :p2
 RETURNING id, name, email, updated_at;
@@ -134,12 +148,14 @@ UPDATE orders SET status = 'shipped', shipped_at = now() WHERE status = 'pending
 RETURNING *;
 
 -- name: u03_update_where_sees_old_row :many
--- expect: NN ⊤
+-- expect: NN NUL
+-- note: RETURNING reads the new row: bio is set to NULL, and users_touch keeps it NULL
 -- engine: bypass
 UPDATE users SET bio = NULL WHERE bio IS NOT NULL RETURNING id, bio;
 
 -- name: u04_update_from_join :many
--- expect: NN ⊤ ⊤ NN
+-- expect: NN NN ⊤ NN
+-- note: o.buyer_id = u.id holds on every updated row
 -- engine: bypass
 UPDATE orders o SET note = u.name FROM users u WHERE u.id = o.buyer_id
 RETURNING o.id, o.buyer_id, u.email, u.name;
@@ -159,7 +175,8 @@ WHERE u.id = p.author_id AND u.bio IS NOT NULL
 RETURNING *;
 
 -- name: u07_update_from_left_join :many
--- expect: NN NN ⊤
+-- expect: NN NN NN
+-- note: posts.author_id is NOT NULL and references users: the LEFT JOIN always finds the user, whose name is NOT NULL
 -- engine: bypass
 UPDATE comments c SET content = 'edited'
 FROM posts p LEFT JOIN users u ON u.id = p.author_id
@@ -186,7 +203,8 @@ WHERE user_id = :p3
 RETURNING user_id, display_name, settings;
 
 -- name: u11_update_trigger_touch :many
--- expect: ⊤
+-- expect: NN
+-- note: users_touch (BEFORE UPDATE) sets updated_at to now()
 -- engine: bypass
 UPDATE users SET name = :p1 WHERE id = :p2 RETURNING updated_at;
 
@@ -217,7 +235,8 @@ UPDATE orders o SET status = 'stale' FROM stale s WHERE s.id = o.id
 RETURNING o.id, s.id AS stale_id, o.shipped_at;
 
 -- name: u16_update_from_comma :many
--- expect: NN NN ⊤ ⊤
+-- expect: NN NN NN NN
+-- note: orders.user_id is NOT NULL; oi.price is set to p.price, which the WHERE keeps not NULL
 -- engine: bypass
 UPDATE order_items oi SET price = p.price FROM products p, orders o
 WHERE p.id = oi.product_id AND o.id = oi.order_id AND p.price IS NOT NULL
@@ -419,7 +438,8 @@ SELECT u.id, u.email, p.display_name
 FROM new_user u JOIN new_profile p ON p.user_id = u.id;
 
 -- name: c02_order_with_items :many
--- expect: NN ⊤ NN ⊤
+-- expect: NN ⊤ NN NUL
+-- note: order_items.price is left out and has no default
 -- engine: bypass
 WITH o AS (
     INSERT INTO orders (user_id, total) VALUES (:p1, :p2) RETURNING id, total
@@ -431,7 +451,8 @@ WITH o AS (
 SELECT o.id, o.total, i.qty, i.price FROM o JOIN items i ON i.order_id = o.id;
 
 -- name: c03_archive_deleted_posts :many
--- expect: NN ⊤ ⊤
+-- expect: NN NN NN
+-- note: row_id is posts.id; payload is jsonb_build_object(...), never NULL
 -- engine: bypass
 WITH gone AS (
     DELETE FROM posts WHERE published_at IS NULL AND author_id = :p1
@@ -448,7 +469,8 @@ WITH gone AS (DELETE FROM posts WHERE published_at IS NOT NULL RETURNING id, pub
 SELECT id, published_at, body FROM gone;
 
 -- name: c05_update_then_left_join :many
--- expect: NN ⊤ ⊤ ⊤
+-- expect: NN NN ⊤ ⊤
+-- note: shipped_at is set to now()
 -- engine: bypass
 WITH shipped AS (
     UPDATE orders SET status = 'shipped', shipped_at = now() WHERE status = 'paid'
@@ -458,7 +480,8 @@ SELECT s.id, s.shipped_at, u.email, u.name
 FROM shipped s LEFT JOIN users u ON u.id = s.user_id;
 
 -- name: c06_scalar_subquery_on_dml :many
--- expect: ⊤ ⊤
+-- expect: ⊤ NN
+-- note: a NULL :p1 makes the INSERT fail (key is the primary key; ON CONFLICT doesn't catch a NOT NULL violation)
 -- engine: bypass
 WITH ins AS (INSERT INTO counters (key) VALUES (:p1) ON CONFLICT DO NOTHING RETURNING key)
 SELECT (SELECT key FROM ins) AS inserted_key, :p1::text AS asked;
@@ -519,7 +542,8 @@ DELETE FROM sessions s USING del WHERE s.user_id = del.id
 RETURNING s.token, del.email;
 
 -- name: c15_soft_delete_report :many
--- expect: NN ⊤ NN NN
+-- expect: NN NN NN NN
+-- note: deleted_at is set to now()
 -- engine: bypass
 WITH u AS (UPDATE users SET deleted_at = now() WHERE id = :p1 RETURNING id, deleted_at, email)
 SELECT u.id, u.deleted_at, coalesce(u.email, 'none') AS email,
@@ -527,7 +551,8 @@ SELECT u.id, u.deleted_at, coalesce(u.email, 'none') AS email,
 FROM u;
 
 -- name: c16_move_to_audit :many
--- expect: ⊤ ⊤ NN
+-- expect: NN NN NN
+-- note: row_id is orders.id; payload is to_jsonb(total) of a total the WHERE keeps not NULL
 -- engine: bypass
 WITH moved AS (
     DELETE FROM orders WHERE status = 'cancelled' AND total IS NOT NULL RETURNING id, total, note
@@ -548,7 +573,8 @@ WITH m AS (
 SELECT m.user_id, m.display_name, u.email FROM m JOIN users u ON u.id = m.user_id;
 
 -- name: c18_two_dml_ctes_joined :many
--- expect: NN ⊤ ⊤
+-- expect: NN NN ⊤
+-- note: user_id is buyer_id, which the UPDATE's WHERE keeps not NULL
 -- engine: bypass
 WITH o AS (UPDATE orders SET note = 'seen' WHERE buyer_id IS NOT NULL RETURNING id, buyer_id AS user_id),
      s AS (DELETE FROM sessions WHERE expires_at < now() RETURNING user_id, ip)
@@ -568,12 +594,14 @@ WITH d AS (DELETE FROM sessions WHERE ip IS NOT NULL RETURNING user_id)
 SELECT u.id, u.email FROM users u WHERE u.id IN (SELECT user_id FROM d);
 
 -- name: v01_insert_into_view :many
--- expect: ⊤ ⊤ ⊤
+-- expect: NN NN ⊤
+-- note: the row goes into users: id is an identity, name NOT NULL; users_touch may make bio NULL
 -- engine: bypass
 INSERT INTO active_users (name, bio) VALUES (:p1, :p2) RETURNING id, name, bio;
 
 -- name: v02_update_view :many
--- expect: ⊤ ⊤ ⊤
+-- expect: NN NN NN
+-- note: posts.id and upper(title) of a NOT NULL title; the view's body is coalesce(p.body, '')
 -- engine: bypass
 UPDATE post_titles SET title = upper(title) WHERE id = :p1 RETURNING id, title, body;
 
@@ -583,7 +611,8 @@ UPDATE post_titles SET title = upper(title) WHERE id = :p1 RETURNING id, title, 
 DELETE FROM active_users WHERE age > 30 RETURNING id, bio, age, email;
 
 -- name: v04_instead_of_trigger_view :many
--- expect: ⊤ ⊤ ⊤
+-- expect: ⊤ ⊤ NUL
+-- note: RETURNING reads the row the INSTEAD OF trigger returns: display_name set to NULL; id and name are the parameters, which no constraint checks
 -- engine: bypass
 INSERT INTO user_cards (id, name, display_name) VALUES (:p1, :p2, :p3)
 RETURNING id, name, display_name;
@@ -634,7 +663,8 @@ WHEN MATCHED THEN UPDATE SET display_name = u.name
 RETURNING p.user_id, u.name, s.ip;
 
 -- name: l04_update_where_shadowed_subquery :many
--- expect: NN NN ⊤
+-- expect: NN NN NN
+-- note: o.total > (SELECT avg(total) ...) holds on every updated row
 -- engine: bypass
 UPDATE orders o SET note = 'late' FROM users u
 WHERE u.id = o.buyer_id AND u.age IS NOT NULL
@@ -649,7 +679,8 @@ WHERE NOT EXISTS (SELECT 1 FROM posts p WHERE p.author_id = u.id) AND u.email IS
 RETURNING u.id, u.email;
 
 -- name: l06_move_rows_same_table :many
--- expect: NN ⊤ NN
+-- expect: NN NN NN
+-- note: note is 'moved': counters_note only rewrites 'erase'
 -- engine: bypass
 WITH d AS (DELETE FROM counters WHERE note IS NULL RETURNING key, value, note)
 INSERT INTO counters (key, value, note) SELECT key || '_old', value, 'moved' FROM d
@@ -675,7 +706,8 @@ WITH v AS (INSERT INTO active_users (name, bio) VALUES ('n', 'b') RETURNING id)
 SELECT u.id, u.name FROM users u;
 
 -- name: l10_update_self_join :many
--- expect: NN ⊤ NUL NN
+-- expect: NN NUL NUL NN
+-- note: RETURNING reads the new row: parent_id is set to NULL
 -- engine: bypass
 UPDATE comments c SET parent_id = NULL FROM comments parent
 WHERE parent.id = c.parent_id AND parent.author_id IS NULL
@@ -716,12 +748,14 @@ DELETE FROM order_items oi USING a WHERE a.id = oi.order_id
 RETURNING oi.order_id, a.status, a.note;
 
 -- name: e02_update_row_from_subquery :many
--- expect: NN ⊤
+-- expect: NN NUL
+-- note: bio is set to NULL, and users_touch keeps it NULL
 -- engine: bypass
 UPDATE users SET (name, bio) = (SELECT 'a', NULL) WHERE id = :p1 RETURNING name, bio;
 
 -- name: e03_update_set_default :many
--- expect: ⊤ NN
+-- expect: NUL NN
+-- note: body has no default: DEFAULT sets it to NULL
 -- engine: bypass
 UPDATE posts SET body = DEFAULT, views = DEFAULT WHERE id = :p1 RETURNING body, views;
 
@@ -763,7 +797,8 @@ DELETE FROM users u USING LATERAL (SELECT 1 AS one) l WHERE u.age IS NULL RETURN
 UPDATE users u SET age = 1 FROM (SELECT 1) AS x(one) RETURNING u.id, x.one;
 
 -- name: e10_insert_from_srf :many
--- expect: NN ⊤
+-- expect: NN NN
+-- note: label is 'x'
 -- engine: bypass
 INSERT INTO tags (label) SELECT 'x' FROM generate_series(1, 2) RETURNING id, label;
 
@@ -788,7 +823,8 @@ UPDATE users SET name = name RETURNING users.*;
 INSERT INTO users AS u (name) VALUES ('x') RETURNING u;
 
 -- name: e15_returning_subquery_same_table :many
--- expect: NN ⊤ ⊤
+-- expect: NN NUL NN
+-- note: note is set to NULL; the subquery's snapshot holds the updated row, so max(id) is not NULL
 -- engine: bypass
 UPDATE orders SET note = NULL WHERE id = :p1
 RETURNING id, note, (SELECT max(id) FROM orders) AS m;
@@ -800,7 +836,8 @@ DELETE FROM comments c WHERE c.parent_id IN (SELECT id FROM comments WHERE autho
 RETURNING c.parent_id;
 
 -- name: e17_insert_select_where :many
--- expect: NN ⊤
+-- expect: NN NUL
+-- note: ip is left out and has no default
 -- engine: bypass
 INSERT INTO sessions (user_id, expires_at) SELECT id, now() FROM users WHERE email IS NOT NULL
 RETURNING token, ip;
@@ -818,7 +855,8 @@ MERGE INTO ONLY counters c USING counters s ON c.key = s.key
 WHEN MATCHED THEN UPDATE SET value = c.value RETURNING c.key;
 
 -- name: e20_update_only_where_null :many
--- expect: ⊤
+-- expect: NN
+-- note: RETURNING reads the new row: age is set to 2
 -- engine: bypass
 UPDATE ONLY users SET age = 2 WHERE age IS NULL RETURNING age;
 
@@ -828,7 +866,8 @@ UPDATE ONLY users SET age = 2 WHERE age IS NULL RETURNING age;
 DELETE FROM orders WHERE total IS NOT NULL RETURNING total, -total AS neg, total::int AS i;
 
 -- name: e22_insert_null_values :many
--- expect: ⊤
+-- expect: ⊥
+-- note: orders.user_id is NOT NULL without a default: this INSERT always fails
 -- engine: bypass
 INSERT INTO orders (buyer_id, status) VALUES (NULL, 'x'), (NULL, 'y') RETURNING buyer_id;
 
@@ -902,7 +941,8 @@ WITH d AS (UPDATE posts SET published_at = NULL WHERE author_id = :p1 RETURNING 
 SELECT count(*) AS unpublished FROM d;
 
 -- name: p07_insert_select_join_returning :many
--- expect: NN NN ⊤
+-- expect: NN NN NN
+-- note: author_id is posts.author_id, NOT NULL
 -- engine: bypass
 INSERT INTO comments (post_id, author_id, content)
 SELECT p.id, p.author_id, 'auto' FROM posts p JOIN users u ON u.id = p.author_id WHERE u.deleted_at IS NULL
@@ -932,7 +972,8 @@ DELETE FROM orders o USING users u WHERE u.id = o.buyer_id AND email IS NULL
 RETURNING o.note AS email, u.email AS uemail;
 
 -- name: q04_cte_column_list :many
--- expect: NN ⊤
+-- expect: NN NUL
+-- note: email is left out and has no default
 -- engine: bypass
 WITH x(a, b) AS (INSERT INTO users (name) VALUES ('n') RETURNING id, email)
 SELECT a, b FROM x;
@@ -972,7 +1013,8 @@ WITH x AS (
 SELECT * FROM x;
 
 -- name: q09_qualified_udf_named_merge_action :many
--- expect: NN ⊤
+-- expect: NN NUL
+-- note: public.merge_action() is SELECT NULL::text
 -- engine: bypass
 INSERT INTO counters (key) VALUES (:p1) RETURNING key, public.merge_action() AS m;
 
@@ -985,12 +1027,14 @@ WHEN MATCHED THEN UPDATE SET value = c.value + 1
 RETURNING merge_action(), public.merge_action();
 
 -- name: q11_update_view_schema_qualified :many
--- expect: ⊤
+-- expect: NUL
+-- note: bio is set to NULL, and users_touch keeps it NULL
 -- engine: bypass
 UPDATE public.active_users SET bio = NULL WHERE id = :p1 RETURNING bio;
 
 -- name: q12_update_view_quoted_alias :many
--- expect: ⊤
+-- expect: NUL
+-- note: bio is set to NULL, and users_touch keeps it NULL
 -- engine: bypass
 UPDATE "active_users" AS a SET bio = NULL WHERE a.id = :p1 RETURNING a.bio;
 
@@ -1003,7 +1047,8 @@ WHEN MATCHED THEN UPDATE SET bio = NULL
 RETURNING a.bio, a.id;
 
 -- name: q14_update_view_in_cte :many
--- expect: ⊤
+-- expect: NUL
+-- note: bio is set to NULL, and users_touch keeps it NULL
 -- engine: bypass
 WITH x AS (UPDATE active_users SET bio = NULL RETURNING bio) SELECT bio FROM x;
 
@@ -1013,7 +1058,8 @@ WITH x AS (UPDATE active_users SET bio = NULL RETURNING bio) SELECT bio FROM x;
 DELETE FROM sessions RETURNING *, *;
 
 -- name: q16_three_part_column :many
--- expect: NN ⊤
+-- expect: NN NUL
+-- note: email is left out and has no default
 -- engine: bypass
 INSERT INTO public.users (name) VALUES ('n') RETURNING users.id, public.users.email;
 
@@ -1027,7 +1073,8 @@ WITH x AS (
 SELECT key, value FROM x;
 
 -- name: q18_update_where_nested_unqualified :many
--- expect: NN ⊤
+-- expect: NN NN
+-- note: the WHERE keeps u.email not NULL, and the UPDATE leaves it
 -- engine: bypass
 UPDATE users u SET bio = 'b'
 WHERE EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = u.id AND ip IS NULL) AND u.email IS NOT NULL
@@ -1039,7 +1086,8 @@ RETURNING u.id, u.email;
 DELETE FROM orders o WHERE o.total IS NOT NULL RETURNING o.id AS o, o.total AS total;
 
 -- name: q20_update_from_where_unqualified_target_col :many
--- expect: NN ⊤ NN
+-- expect: NN NN NN
+-- note: buyer_id = u.id holds on every updated row
 -- engine: bypass
 UPDATE orders o SET note = 'z' FROM users u
 WHERE u.id = buyer_id AND u.email IS NOT NULL
@@ -1066,7 +1114,8 @@ RETURNING note.key, note.note, value.key;
 INSERT INTO products SELECT * FROM products WHERE false RETURNING *;
 
 -- name: q24_returning_composite_field :many
--- expect: NN ⊤ ⊤
+-- expect: NN NUL NN
+-- note: addr is set to ROW('s', NULL, 'z'): city NULL, street 's'
 -- engine: bypass
 UPDATE users SET addr = ROW('s', NULL, 'z')::postal WHERE id = :p1
 RETURNING id, (addr).city, (users.addr).street;
@@ -1077,7 +1126,8 @@ RETURNING id, (addr).city, (users.addr).street;
 DELETE FROM users WHERE addr IS NOT NULL RETURNING id, (addr).city;
 
 -- name: q26_update_view_from :many
--- expect: ⊤ NN
+-- expect: NN NN
+-- note: bio is set to 'x', which users_touch keeps
 -- engine: bypass
 UPDATE active_users a SET bio = 'x' FROM posts p WHERE p.author_id = a.id
 RETURNING a.bio, p.title;
@@ -1110,7 +1160,8 @@ UPDATE counters k SET note = k.note FROM comments c1 NATURAL JOIN posts p WHERE 
 UPDATE orders SET status = status FROM users note WHERE note.id = orders.buyer_id RETURNING note, note.name;
 
 -- name: w02_insert_alias_equals_column :many
--- expect: ⊤
+-- expect: NUL
+-- note: note is the column (a column name comes before a whole-row alias), left out: NULL
 -- engine: bypass
 INSERT INTO counters AS note (key) VALUES (:p1) RETURNING note;
 
