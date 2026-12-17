@@ -28,6 +28,7 @@ class Table:
     name: str
     columns: dict[str, Column]
     oid: Oid
+    relid: Oid
 
     def maybe_null(self, col: str):
         return self.columns[col].nullable
@@ -39,11 +40,11 @@ class View:
     name: str
     columns: dict[str, Column]
     oid: Oid
+    relid: Oid
 
 
 def sources(register: PGTypeRegister) -> Generator[Table | View]:
-    # rewritten tree: the tree names a relation by OID (rte.relid); its
-    # columns and their NOT NULL come from introspection, made into Table and View here
+
     for t in (_ for _ in register.values() if isinstance(_, CompositeType)):
         columns = {c.name: c for c in t.attributes}
         match t:
@@ -52,15 +53,16 @@ def sources(register: PGTypeRegister) -> Generator[Table | View]:
                 | CompositeKind.PARTITIONED_TABLE
                 | CompositeKind.FOREIGN_TABLE
             ):
-                yield Table(t.ns, t.name, columns, t.oid)
+                yield Table(t.ns, t.name, columns, t.oid, t.relid)
 
             case ViewType():
-                yield View(t.ns, t.name, columns, t.oid)
+                yield View(t.ns, t.name, columns, t.oid, t.relid)
 
 
 class Catalog:
     def __init__(self, pg_types: PGTypeRegister):
         self.views = ViewStore()
+        self.relations = {s.relid: s for s in sources(pg_types)}
 
         self._types = pg_types
         self._abstract_types: dict[Oid, AbstractType] = {}
@@ -79,11 +81,14 @@ class Catalog:
             elif not isinstance(t, CompositeType):
                 s = "scalar"
             else:
+                attnums = tuple(a.position for a in t.attributes)
                 s = Composite(
                     tuple(
                         (a.name, self.abstract_type(a.attr_type)) for a in t.attributes
                     ),
                     key,
+                    # a dropped attribute leaves a hole in the numbers
+                    None if attnums == tuple(range(1, len(attnums) + 1)) else attnums,
                 )
             self._abstract_types[key] = s
         return s

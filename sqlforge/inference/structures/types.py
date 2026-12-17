@@ -12,12 +12,14 @@ type AbstractType = Composite | Array | Literal["scalar", "untyped", "unknown"]
 class Composite:
     fields: tuple[tuple[str, AbstractType], ...]
     oid: Oid | None = None
+    attnums: tuple[int, ...] | None = None
 
     def __len__(self):
-        # rewritten tree: unused today; a RowExpr of a type with a
-        # dropped column holds more arguments than the type has fields (query_tree_ext
-        # compares the two)
         return len(self.fields)
+
+    def index(self, attnum: int) -> int:
+        # a dropped attribute keeps its number
+        return attnum - 1 if self.attnums is None else self.attnums.index(attnum)
 
 
 @dataclass(frozen=True, slots=True)

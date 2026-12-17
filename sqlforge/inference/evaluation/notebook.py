@@ -4,9 +4,15 @@ from collections.abc import Hashable
 from dataclasses import dataclass
 from typing import Literal
 
-from pglast import ast
-
 from sqlforge.inference.context import Context, Formula, Kind
+from sqlforge.tree.nodes import (
+    Aggref,
+    FuncExpr,
+    Node,
+    Query,
+    SubLink,
+    WindowFunc,
+)
 
 from .syntax import Comparison, key, walk
 
@@ -40,17 +46,17 @@ class Notebook:
         self.ctx = ctx
         self._vars: dict[tuple[Hashable, ...], Formula] = {}
         # by node: the node is kept with its value, so that its id can't be reused meanwhile
-        self._keys: dict[int, tuple[ast.Node, Hashable]] = {}
-        self._reusables: dict[int, tuple[ast.Node, bool]] = {}
+        self._keys: dict[int, tuple[Node, Hashable]] = {}
+        self._reusables: dict[int, tuple[Node, bool]] = {}
 
-    def _key(self, expr: ast.Node) -> Hashable:
+    def _key(self, expr: Node) -> Hashable:
         """the expression's structural key (the same for two writings of it)"""
         found = self._keys.get(id(expr))
         if found is None:
             found = self._keys[id(expr)] = (expr, key(expr))
         return found[1]
 
-    def _var(self, fact: tuple[str, *tuple[ast.Node, ...]], kind: Kind) -> Formula:
+    def _var(self, fact: tuple[str, *tuple[Node, ...]], kind: Kind) -> Formula:
         tag, *operands = fact
         k = (tag, *map(self._key, operands))
         var = self._vars.get(k)
@@ -61,8 +67,8 @@ class Notebook:
     def compare(
         self,
         op: Comparison,
-        left: ast.Node,
-        right: ast.Node,
+        left: Node,
+        right: Node,
     ) -> Formula:
         """
         comparison fact
@@ -84,9 +90,7 @@ class Notebook:
             case ">=":
                 return ~less
 
-    def _order(
-        self, left: ast.Node, right: ast.Node
-    ) -> tuple[Formula, Formula, Formula]:
+    def _order(self, left: Node, right: Node) -> tuple[Formula, Formula, Formula]:
         if self._key(left) == self._key(right):
             return self.ctx.false, self.ctx.true, self.ctx.false
 
@@ -96,7 +100,7 @@ class Notebook:
         less, greater = ~equal & below, ~equal & ~below
         return (less, equal, greater) if first is left else (greater, equal, less)
 
-    def holds(self, tag: HoldFact, *operands: ast.Node):
+    def holds(self, tag: HoldFact, *operands: Node):
         """
         2-valued boolean fact
         """
@@ -105,7 +109,7 @@ class Notebook:
             return self.ctx.fresh(Kind.TRUTH)
         return self._var((tag, *operands), Kind.TRUTH)
 
-    def null(self, tag: NullFact, expr: ast.Node):
+    def null(self, tag: NullFact, expr: Node):
         """
         null fact
         """
@@ -114,17 +118,17 @@ class Notebook:
             return self.ctx.fresh(Kind.MAYBE)
         return self._var((tag, expr), Kind.MAYBE)
 
-    def _reusable(self, expr: ast.Node):
+    def _reusable(self, expr: Node):
         """whitelist that allow storing a fact"""
-        # rewritten tree: only an expression with the same value at each
-        # evaluation shares facts: no subquery, no volatile call (provolatile, by
-        # funcid)
+        # only an expression with the same value at each evaluation shares facts: no
+        # subquery, no volatile call
         found = self._reusables.get(id(expr))
         if found is None:
             # rewritten tree: a call's routine (FuncExpr.funcid) says whether it may give
-            # another value at each call (pg_proc.provolatile); until then, no call
+            # another value at each call (pg_proc.provolatile); until then, no call (a cast
+            # that runs a function is a call)
             reusable = not any(
-                isinstance(n, (ast.SubLink, ast.SelectStmt, ast.FuncCall))
+                isinstance(n, (SubLink, Query, FuncExpr, Aggref, WindowFunc))
                 for n in walk(expr)
             )
             found = self._reusables[id(expr)] = (expr, reusable)

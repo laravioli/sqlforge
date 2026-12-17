@@ -4,13 +4,12 @@ from dataclasses import dataclass, replace
 from functools import reduce
 from typing import Protocol
 
-from pglast import ast
-
 from sqlforge.inference.catalog import Catalog
 from sqlforge.inference.context import Context, Formula
 from sqlforge.inference.exception import UnknownColumn
 from sqlforge.inference.structures.col import CCol
 from sqlforge.inference.structures.relation import Row, RtIndex, Subquery
+from sqlforge.tree.nodes import Query
 
 from .notebook import Notebook
 
@@ -21,7 +20,7 @@ class AnalyzerProtocol(Protocol):
     notebook: Notebook
     catalog: Catalog
 
-    def subquery(self, expr: ast.SelectStmt, env: Env) -> Subquery: ...
+    def subquery(self, expr: Query, env: Env) -> Subquery: ...
 
 
 @dataclass(frozen=True, slots=True)

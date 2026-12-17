@@ -5,9 +5,8 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Literal, NamedTuple, overload
 
-from pglast import ast
-
 from sqlforge.inference.context import Context, Formula, Kind
+from sqlforge.tree.nodes import Node
 
 from .col import CCol, Col, SCol
 from .types import AbstractType, Array, Composite
@@ -17,12 +16,12 @@ from .types import AbstractType, Array, Composite
 class Val:
     null: Formula
     type: AbstractType
-    key: ast.Node
+    key: Node
 
     def to_col(self) -> Col:
         raise NotImplementedError()
 
-    def cast(self, type: AbstractType, key: ast.Node, ctx: Context) -> Value:
+    def cast(self, type: AbstractType, key: Node, ctx: Context) -> Value:
         # rewritten tree: a value read as a type; the tree gives the
         # type's OID, the catalog its shape
         match type:
@@ -43,7 +42,7 @@ class Val:
 
     @staticmethod
     def fresh(
-        type: AbstractType, null: Formula, key: ast.Node, ctx: Context
+        type: AbstractType, null: Formula, key: Node, ctx: Context
     ) -> Scalar | CompositeV | Unknown:
         match type:
             case "scalar" | "untyped" | Array():
@@ -56,12 +55,12 @@ class Val:
 
     @staticmethod
     @overload
-    def load(col: CCol, key: ast.Node) -> CompositeV: ...
+    def load(col: CCol, key: Node) -> CompositeV: ...
     @staticmethod
     @overload
-    def load(col: Col, key: ast.Node) -> Value: ...
+    def load(col: Col, key: Node) -> Value: ...
     @staticmethod
-    def load(col: Col, key: ast.Node) -> Value:
+    def load(col: Col, key: Node) -> Value:
         match col:
             case CCol():
                 return CompositeV(col.null, col.type, key, col.stored, col.fields)
@@ -93,7 +92,7 @@ class CompositeV(Val):
     def nulls(self) -> tuple[Formula, ...]:
         return tuple(self.null | c.null for c in self.fields)
 
-    def field(self, i: int, key: ast.Node) -> Value:
+    def field(self, i: int, key: Node) -> Value:
         """one DOT step"""
         field = self.fields[i]
         null = self.null | field.null
@@ -114,7 +113,7 @@ class CompositeV(Val):
         type: Composite,
         null: Formula,
         arms: Sequence[tuple[Formula, Value]],
-        key: ast.Node,
+        key: Node,
         ctx: Context,
     ) -> Value:
         """the value of the first arm whose condition holds (the last arm when none does):
@@ -134,8 +133,8 @@ class Tuple(Val):
     """a ROW(...)"""
 
     type: Literal["unknown"] = field(default="unknown", init=False)
-    args: Sequence[ast.Node]
-    _eval: Callable[[ast.Node], Value]
+    args: Sequence[Node]
+    _eval: Callable[[Node], Value]
 
     @cached_property
     def values(self) -> tuple[Value, ...]:
@@ -152,7 +151,7 @@ class Tuple(Val):
     def as_composite(
         self,
         type: Composite,
-        key: ast.Node,
+        key: Node,
         ctx: Context,
     ):
         # rewritten tree: ROW(...) of a named type (RowExpr.row_typeid)

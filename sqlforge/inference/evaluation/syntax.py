@@ -3,8 +3,8 @@ from __future__ import annotations
 from collections.abc import Hashable, Iterator
 from typing import Literal
 
-from pglast import ast
-from pglast.enums import SQLValueFunctionOp
+from sqlforge.tree.enums import SQLValueFunctionOp
+from sqlforge.tree.nodes import CoerceToDomain, Node, RelabelType, RowExpr
 
 # ╔══════════════════════════════════════╗
 # ║          RULES                       ║
@@ -68,16 +68,19 @@ DATETIME = frozenset(
 # a cast to these types gives NULL from an infinite timestamp
 NULL_FROM_INFINITY = frozenset(("time", "timetz"))
 
+UNKNOWN_OID = 705
+BOOL_OID = 16
+RECORD_OID = 2249
 
-def is_cast_row(e: ast.Node) -> bool:
-    """ROW(...)::t, through any number of casts"""
-    # goes with the rewritten tree: as written; whether a row has a type is a lookup
-    # there, RowExpr.row_typeid (not record), under a RelabelType or a CoerceToDomain
+
+def is_cast_row(e: Node) -> bool:
+    """ROW(...)::t: a row of a composite type, PostgreSQL's RowExpr of row_typeid t (record
+    for an untyped ROW), maybe under a cast that runs nothing"""
     match e:
-        case ast.TypeCast(arg=ast.RowExpr()):
-            return True
-        case ast.TypeCast(arg=ast.TypeCast() as inner):
-            return is_cast_row(inner)
+        case RowExpr(row_typeid=oid):
+            return oid != RECORD_OID
+        case RelabelType(arg=arg) | CoerceToDomain(arg=arg):
+            return is_cast_row(arg)
     return False
 
 
@@ -90,42 +93,42 @@ _POSITIONS = frozenset(
         "location",
         "list_start",
         "list_end",
-        "rexpr_list_start",
-        "rexpr_list_end",
         "stmt_location",
         "stmt_len",
+        "varnosyn",
+        "varattnosyn",
+        "varnullingrels",
     )
 )
 
 
-def walk(node: ast.Node, skip: type | tuple[type, ...] = ()) -> Iterator[ast.Node]:
-    """node and every node under it; nothing under a node of type skip (but node itself)"""
-    # goes with the rewritten tree: it walks pglast's nodes; the tree's reader walks its
-    # own (parser/tree.py's walk on query_tree_ext)
+def walk(node: Node, skip: type | tuple[type, ...] = ()) -> Iterator[Node]:
     stack: list = [node]
     while stack:
         n = stack.pop()
         if isinstance(n, tuple):
             stack.extend(n)
-        elif isinstance(n, ast.Node):
+        elif isinstance(n, Node):
             yield n
             if n is node or not isinstance(n, skip):
-                stack.extend(getattr(n, a) for a in n if a not in _POSITIONS)
+                stack.extend(
+                    getattr(n, a) for a in n.__struct_fields__ if a not in _POSITIONS
+                )
 
 
 def key(e: object) -> Hashable:
-    """a hashable twin of e, the same for every writing of one expression (pglast's == is
-    already structural and ignores positions, but its nodes are unhashable: no dict or set)"""
-    # rewritten tree: on the tree's nodes: the notebook's structural
-    # keys, the fields that are only positions (location, varnosyn, varnullingrels...)
-    # left out
+
     match e:
-        case ast.Node():
+        case Node():
             return (
                 type(e).__name__,
-                *((a, key(getattr(e, a))) for a in e if a not in _POSITIONS),
+                *(
+                    (a, key(getattr(e, a)))
+                    for a in e.__struct_fields__
+                    if a not in _POSITIONS
+                ),
             )
-        case tuple() | list():
+        case tuple():
             return tuple(key(x) for x in e)
         case _:
             return e

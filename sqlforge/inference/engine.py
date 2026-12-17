@@ -3,9 +3,8 @@ from __future__ import annotations
 import logging
 import time
 
-from pglast.parser import ParseError
-
 from sqlforge.introspection.structures import PGTypeRegister, PreparedSQL, ViewType
+from sqlforge.tree import TreeError
 
 from .catalog import Catalog
 from .context import Context
@@ -40,14 +39,14 @@ class Engine:
         error, internal = None, False
         size = len(statement.results)
         try:
-            stmt = prepare(statement.source)
+            stmt = prepare(statement.tree)
             bypassed = False
 
             columns = Analyzer(Context(), self.catalog).run(stmt).result()
             if size != len(columns):
                 raise Unsupported(f"{len(columns)} columns inferred, {size} expected")
 
-        except (ParseError, Unsupported) as e:
+        except (TreeError, Unsupported) as e:
             columns, bypassed, error = (
                 (ColumnResult(MAYBE_NULL),) * size,
                 isinstance(e, ByPassed),

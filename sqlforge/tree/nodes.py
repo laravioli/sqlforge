@@ -778,7 +778,7 @@ class Query(Node, frozen=True):
 
     commandType: CmdType
     querySource: int
-    canSetTag: bool  # the statement's own query, whose result is the statement's
+    canSetTag: bool  # the statement's own query
     utilityStmt: None  # a utility statement's: the extension gives none
     resultRelation: int
     hasAggs: bool
@@ -795,7 +795,7 @@ class Query(Node, frozen=True):
     cteList: tuple[CommonTableExpr, ...] | None
     rtable: tuple[RangeTblEntry, ...] | None
     rteperminfos: tuple[RTEPermissionInfo, ...] | None
-    jointree: FromExpr | None
+    jointree: FromExpr
     mergeActionList: tuple[MergeAction, ...] | None
     mergeTargetRelation: int
     mergeJoinCondition: Expr | None

@@ -178,7 +178,11 @@ try every way to store a NULL).
 - `parser_tables.sql`: the tables of `grammar/node_kinds.sql`;
 - `rewritten_nodes.sql`: schema `tree_nodes`, the views of `grammar/rewritten_nodes.sql` (one
   WITH CHECK OPTION, one with a computed column), whose statements get nodes only the
-  rewriter adds.
+  rewriter adds;
+- `tree_mapping.sql`: schema `tree_map`, the tables of `expressions/tree_mapping.sql`, where
+  PostgreSQL's tree numbers or casts in ways the engine must follow: a dropped column and a
+  composite type's dropped attribute (the next ones keep their numbers), varchar columns
+  (relabelled text).
 
 The random data sets (`support/data.py`, `--datasets`, `--seed`) fill the base tables of the
 schemas `support/suite.py` lists (not `cm`: its rows are what its queries read). Each table
