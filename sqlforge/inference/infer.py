@@ -33,6 +33,7 @@ class ScopedAnalyzer:
         self.side: list[Formula] = []
         self.notebook: Notebook = Notebook(self.ctx)
         self.catalog = self.analyzer.catalog
+        self.ctes: dict[str, Template] = {}
 
     def analyse(self) -> Relation:
         match self.query.setOperations:
@@ -136,7 +137,6 @@ class ScopedAnalyzer:
         return Subquery(self.child(expr, env), self.ctx.fresh(Kind.EMPTY))
 
     def source(self, rtindex: int, env: Env) -> Row:
-        """FROM item rtindex, read where env stands"""
         rte = (self.query.rtable or ())[rtindex - 1]
         names = tuple(rte.eref.colnames or ())
         relation = None if rte.relid is None else self.catalog.relations.get(rte.relid)
@@ -166,8 +166,21 @@ class ScopedAnalyzer:
                 )
                 return Relation(self.ctx, columns, self.ctx.true).row(rtindex, names)
 
+            case RTEKind.RTE_CTE:
+                scope = env.up(cast(int, rte.ctelevelsup)).analyzer
+                return scope.cte(cast(str, rte.ctename)).row(rtindex, names)
+
             case _:  # and a function in FROM, a table function
                 raise Unsupported(f"FROM item of kind {rte.rtekind.name}")
+
+    def cte(self, name: str) -> Relation:
+        template = self.ctes.get(name)
+        if template is not None:
+            return template.materialize()
+        cte = next(c for c in self.query.cteList or () if c.ctename == name)
+        relation = self.child(cte.ctequery, Env(self, Row.unit(self.ctx), self.outer))
+        self.ctes[name] = Template(relation.compress())
+        return relation
 
 
 class Analyzer:

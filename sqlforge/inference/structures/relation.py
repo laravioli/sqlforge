@@ -16,7 +16,7 @@ type RtIndex = int
 
 @dataclass(frozen=True, slots=True)
 class Relation:
-    """Result of a scope or a cte/table/view materialization"""
+    """Rte Abstract Representation"""
 
     ctx: Context
     columns: tuple[Col, ...]

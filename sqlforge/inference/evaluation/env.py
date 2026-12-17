@@ -6,9 +6,8 @@ from typing import Protocol
 
 from sqlforge.inference.catalog import Catalog
 from sqlforge.inference.context import Context, Formula
-from sqlforge.inference.exception import UnknownColumn
 from sqlforge.inference.structures.col import CCol
-from sqlforge.inference.structures.relation import Row, RtIndex, Subquery
+from sqlforge.inference.structures.relation import Relation, Row, RtIndex, Subquery
 from sqlforge.tree.nodes import Query
 
 from .notebook import Notebook
@@ -21,6 +20,8 @@ class AnalyzerProtocol(Protocol):
     catalog: Catalog
 
     def subquery(self, expr: Query, env: Env) -> Subquery: ...
+
+    def cte(self, name: str) -> Relation: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,11 +47,11 @@ class Env:
         """
         the whole row of FROM item rtindex of the query levelsup queries up
         """
-        if levelsup == 0:
-            return self.row.items[rtindex]
-        if self.outer is not None:
-            return self.outer.item(rtindex, levelsup - 1)
+        return self.up(levelsup).row.items[rtindex]
 
-        # a WITH query runs without the queries around it (infer.py's cte): an item of
-        # an outer query is out of its reach
-        raise UnknownColumn((rtindex, "*"))
+    def up(self, levels: int) -> Env:
+        match self.outer:
+            case Env() as outer if levels:
+                return outer.up(levels - 1)
+            case _:
+                return self

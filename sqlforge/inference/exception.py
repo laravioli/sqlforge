@@ -8,7 +8,3 @@ class BudgetExceeded(Exception):
 
 class ByPassed(Unsupported):
     pass
-
-
-class UnknownColumn(Unsupported):
-    pass
