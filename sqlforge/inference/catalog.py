@@ -24,11 +24,8 @@ type Column = PGAttribute
 
 @dataclass(frozen=True)
 class Table:
-    ns: str
-    name: str
     columns: dict[str, Column]
     oid: Oid
-    relid: Oid
 
     def maybe_null(self, col: str):
         return self.columns[col].nullable
@@ -36,15 +33,11 @@ class Table:
 
 @dataclass(frozen=True)
 class View:
-    ns: str
-    name: str
     columns: dict[str, Column]
     oid: Oid
-    relid: Oid
 
 
-def sources(register: PGTypeRegister) -> Generator[Table | View]:
-
+def sources(register: PGTypeRegister) -> Generator[tuple[Oid, Table | View]]:
     for t in (_ for _ in register.values() if isinstance(_, CompositeType)):
         columns = {c.name: c for c in t.attributes}
         match t:
@@ -53,16 +46,16 @@ def sources(register: PGTypeRegister) -> Generator[Table | View]:
                 | CompositeKind.PARTITIONED_TABLE
                 | CompositeKind.FOREIGN_TABLE
             ):
-                yield Table(t.ns, t.name, columns, t.oid, t.relid)
+                yield t.relid, Table(columns, t.oid)
 
             case ViewType():
-                yield View(t.ns, t.name, columns, t.oid, t.relid)
+                yield t.relid, View(columns, t.oid)
 
 
 class Catalog:
     def __init__(self, pg_types: PGTypeRegister):
         self.views = ViewStore()
-        self.relations = {s.relid: s for s in sources(pg_types)}
+        self.relations = dict(sources(pg_types))
 
         self._types = pg_types
         self._abstract_types: dict[Oid, AbstractType] = {}
