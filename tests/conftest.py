@@ -7,10 +7,12 @@ import os
 import re
 import subprocess
 import time
+from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from support.claims import KINDS, PERFECT, UNSOUND
 from support.corpus import Query
 from support.suite import Suite
 
@@ -166,12 +168,21 @@ def _container(request: pytest.FixtureRequest) -> str:
 
 
 _outcomes: dict[str, str] = {}
+# each precision test's verdict (claims.KINDS, PERFECT or UNSOUND) and claims
+_precision: dict[str, tuple[str, str]] = {}
 
 
 def pytest_runtest_logreport(report: pytest.TestReport) -> None:
     if report.when == "call" or report.outcome != "passed":
         xfailed = hasattr(report, "wasxfail") and report.skipped
         _outcomes[report.nodeid] = "xfailed" if xfailed else report.outcome
+    # the properties a precision test records (record_property), before its assert
+    recorded = dict(report.user_properties)
+    if report.when == "call" and "precision" in recorded:
+        _precision[report.nodeid] = (
+            str(recorded["precision"]),
+            str(recorded["claims"]),
+        )
 
 
 def _branch() -> str:
@@ -186,6 +197,39 @@ def _branch() -> str:
         check=False,
     )
     return out.stdout.strip() or "detached"
+
+
+def _precision_table(w: pytest.TerminalReporter) -> None:
+    """the verdicts by group, a column each: judged, perfect and their share, each gap's
+    kind, unsound"""
+    groups = {
+        group: Counter(
+            kind
+            for nodeid, (kind, _) in _precision.items()
+            if (nodeid in _function_ids) == (group == "functions")
+        )
+        for group in ("core", "functions")
+    }
+    groups["all"] = groups["core"] + groups["functions"]
+    rows = [
+        ("judged", [str(c.total()) for c in groups.values()]),
+        ("perfect", [str(c[PERFECT]) for c in groups.values()]),
+        (
+            "precision",
+            [
+                f"{100 * c[PERFECT] / c.total():.1f}%" if c else "-"
+                for c in groups.values()
+            ],
+        ),
+        ("gaps", [""] * len(groups)),
+        *((f"  {kind}", [str(c[kind]) for c in groups.values()]) for kind in KINDS),
+        ("unsound", [str(c[UNSOUND]) for c in groups.values()]),
+    ]
+    w.section("precision by group")
+    w.line(f"{'':<22}" + "".join(f"{group:>11}" for group in groups))
+    for label, values in rows:
+        line = f"{label:<22}" + "".join(f"{value:>11}" for value in values)
+        w.line(line.rstrip())
 
 
 def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
@@ -213,6 +257,9 @@ def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
         ids = [k for k in _outcomes if (k in _function_ids) == (group == "functions")]
         failed = sum(_outcomes[k] == "failed" for k in ids)
         w.line(f"{group}: {failed} failed, out of {len(ids)} tests run")
+    # an imprecise claim passes its test: the precision tests' verdicts are counted here
+    if _precision:
+        _precision_table(w)
     w.section(f"compared with the last run on {branch}")
     if not last:
         w.line(f"first run on {branch}: saved as the baseline")

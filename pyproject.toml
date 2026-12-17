@@ -48,6 +48,7 @@ ignore = ["**/*.pyx"]
 
 [tool.pytest]
 testpaths = ['tests']
+junit_family = "xunit1"
 
 [tool.setuptools.packages.find]
 include = ["sqlforge*"]

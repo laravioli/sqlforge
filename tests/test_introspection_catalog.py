@@ -2,19 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
-from support.claims import parse
+from support.claims import UNSOUND, Claim, parse, precision, show
 from support.corpus import Query, skip_unless, specific
 from support.pipeline import Run
 from support.suite import Suite
 
 QUERIES = specific("introspection_catalog")
-# known gaps: strict xfails
-LIMITS = {
-    "check_a_is_not_null_only_c13_a": (
-        "introspection reads NOT NULL constraints, not CHECK constraints"
-    ),
-}
 
 
 @pytest.fixture(scope="module")
@@ -25,13 +21,22 @@ def runs(suite: Suite) -> dict[str, Run]:
 
 @pytest.mark.parametrize("query", QUERIES, ids=lambda q: q.name)
 def test_catalog_nullability(
-    query: Query, suite: Suite, runs: dict[str, Run], request: pytest.FixtureRequest
+    query: Query,
+    suite: Suite,
+    runs: dict[str, Run],
+    record_property: Callable[[str, object], None],
 ) -> None:
     skip_unless(query, suite.features)
-    if query.name in LIMITS:
-        request.applymarker(pytest.mark.xfail(strict=True, reason=LIMITS[query.name]))
     run = runs[query.id]
-    assert run.status == "ok", f"{run.status}: {run.error}"
-    claim, ideal = run.claims[0].null, parse(query.meta["expect"])[0].null
-    can = "can" if ideal == "⊤" else "cannot"
-    assert claim == ideal, f"the engine says {claim}, a row {can} hold NULL"
+    assert run.pg_error is None, f"PostgreSQL rejects it: {run.pg_error}"
+    assert run.status != "crash", f"the engine failed: {run.error}"
+    # the column's nullability only: what its expectation is about
+    claim = [Claim(run.claims[0].null)]
+    ideal = [Claim(parse(query.meta["expect"])[0].null)]
+    kind = precision(ideal, claim, run.status)
+    record_property("precision", kind)
+    record_property("claims", show(claim))
+    can = "can" if ideal[0].null == "⊤" else "cannot"
+    assert kind != UNSOUND, (
+        f"unsound: the engine says {claim[0]}, a row {can} hold NULL"
+    )

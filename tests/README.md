@@ -15,8 +15,9 @@ Every query lives in a `.sql` file, written as a user writes one for sqlforge. T
 tests run them:
 
 - **general tests** run every query of every file: each one must load, be rewritten, be
-  prepared, and the engine's claims on it must be precise (its `-- expect:`) and sound (never
-  contradicted by PostgreSQL's rows on random data);
+  prepared, and the engine's claims on it must be sound (never contradicted by PostgreSQL's
+  rows on random data, nor by its `-- expect:`); how precise they are is not a failure but
+  the precision report (section "Precision");
 - **specific tests** check one part of the pipeline on their own file: `test_<x>.py` reads
   `fixtures/specific/<x>.sql`. Their queries run the general tests too.
 
@@ -55,7 +56,8 @@ fixtures/
   test_loader.py                     general: every file loads
   test_structures.py                 general: every query's rewrite
   test_introspection_fetch.py        general: every query prepares
-  test_inference_engine.py           general: the claims agree with the expectations
+  test_inference_engine.py           general: the claims against the expectations (precision)
+  test_support_claims.py             specific: a claim's verdict against the perfect one (no SQL)
   test_inference_soundness.py        general: the claims hold on the data
   test_tree_nodes.py                 general: every tree reads, each node class as PostgreSQL writes it
   test_expect.py                     general: every expectation against the data
@@ -133,8 +135,11 @@ Some topic folders hold queries written in a special form:
    file's search path, as introspection's Fetcher does. A `-- refused: prepare` query must be
    refused.
 4. **precision** (`test_inference_engine.py`): the Engine reads the prepared statement; its
-   claims must agree with `-- expect:` on what the expectation writes (`NN` checks the
-   nullability, `NN@fz.acct` also the table, `NN[NN]` also the elements).
+   claims are judged against `-- expect:` on what the expectation writes (`NN` checks the
+   nullability, `NN@fz.acct` also the table, `NN[NN]` also the elements). An unsound claim
+   fails; a sound one passes, perfect or a gap of the precision report (section
+   "Precision"). A query whose expectation has another number of columns than the statement
+   fails, and so does a `-- engine: bypass` query the engine analyses.
 5. **soundness** (`test_inference_soundness.py`): whatever the expectation, no claim may be
    contradicted by PostgreSQL's rows on the random data sets: NN with a NULL returned, NUL
    with a value, ⊥ with a row, `@table` with a value that is no row of the table (one of its
@@ -154,6 +159,33 @@ inside one probe query that reads each output column once (NULL seen, a value se
 that is no row of the claimed table, and the same on an array's elements). Its `$n` are bound
 to literals of their types, NULL one time in four, the same literal at every occurrence of a
 parameter. A query that fails on a data set (a cast, a division) teaches nothing there.
+
+## Precision
+
+A failure means an unsound claim, or a part that broke (a file that doesn't load, a query
+PostgreSQL rejects, the engine crashing...); an answer that is sound but not the perfect one
+is a gap, counted in the precision report at the end of the run (the user's rule,
+2026-12-17).
+
+Three tests judge the claims against an expectation: `test_inference_engine.py` (every
+query), `test_introspection_catalog.py` (the nullability of a table's column) and
+`test_inference_four_part_names.py`. Per column, a claim sits in a lattice: ⊥ (no row)
+below NN and NUL, both below ⊤ (`support/claims.py`, `judge`):
+
+| the claim against the expectation | verdict | e.g. (expectation, claim) |
+|---|---|---|
+| equal | perfect | NN, NN |
+| above it | a gap: `⊤ where sharper` | NN, ⊤ |
+| | a gap: `a row where none` | ⊥, NN (the query returns no row) |
+| | a gap: `table or elements` | NN@fz.acct, NN; NN[NN], NN[⊤] |
+| below or beside it | unsound: the test fails | ⊤, NN; NN, NUL; NN@fz.acct, NN@pz.t |
+
+A query is unsound if one of its columns is, else it is its first gap in that order. A gap
+of a query the engine didn't analyse (every column ⊤) is named by its status, `unsupported`
+or `bypassed`. Each test records its verdict and its claims (`record_property`, also in the
+JUnit report's properties), and the end of the run counts them in a table, a column per
+group (core, functions, all): the queries judged, the perfect ones and their share
+(`precision`), the gaps by kind, the unsound ones.
 
 ## The test database
 
@@ -235,14 +267,18 @@ reads are `support/catalog.sql`.
   versions named (the server made unsupported: `SUPPORTED_MAJORS` patched to `{17}`).
 - `test_introspection_catalog.py`: on each column of `cm`, the engine claims NN exactly when
   no row can hold a NULL there (its expectation). A foreign table's NOT NULL is assumed, as
-  the planner does. Known gaps are strict xfails: a pass removes the entry.
+  the planner does. Its known gaps are the precision report's (section "Precision"), each
+  named by a note on its query.
+- `test_support_claims.py`: `support/claims.py`'s verdict, perfect, each gap's kind or
+  unsound, on a table of expectations and claims.
 - `test_inference_names.py`: one query per rule of PostgreSQL's name resolution (its note says
   what PostgreSQL reads), checked on `zz_names`' own data sets, where every value column holds
   values no other column holds (`a.x` is 100 + id, `b.y` 200 + id...): a column read from the
   wrong table, column or level shows as a claim the data contradict.
 - `test_inference_four_part_names.py`: `catalog.schema.table.column` and `.*`, which
   PostgreSQL accepts for the current database only (hence the database name
-  `sqlforge_tests`): each claim exactly as written, and sound on the data.
+  `sqlforge_tests`): each claim against its expectation (section "Precision"), and sound on
+  the data.
 - `test_inference_context.py`: `Context.substitute` gives what `bdd.let` gives, on every
   Boolean function of 3 variables, on both dd backends.
 - `test_forge.py`: `Blacksmith.forge` on `specific/forge.sql`, connected with two search paths:
@@ -275,7 +311,8 @@ the others are checked on the data sets, as the soundness test does.
 The engine knows no function yet (every call maybe NULL). A test is in the `functions` group
 when its query calls a function, runs with user operators on its search path (`ext_ops`,
 `ext_shadow`), or casts to a type with a user cast function (`ext.pair`), and so are the
-fuzzer's function tests. The summary at the end of a run counts the failures of each group.
+fuzzer's function tests. The summary at the end of a run counts the failures of each group,
+and the precision of each (section "Precision").
 
 ## Running
 
@@ -301,7 +338,8 @@ and `sqlforge-tests.pid`). `--dsn` takes a database of its own,
 named `sqlforge_tests` (its schemas are dropped and recreated). `--seed`, `--datasets` and
 `--fuzz` set the random data and the generated queries.
 
-Many tests fail on purpose (the engine's open gaps). The end of a run lists what changed since
+A failure is an unsound claim or a part that broke; the engine's open gaps are the precision
+report's (section "Precision"). The end of a run lists what changed since
 the last run of the same branch on the same server version (`.pytest_cache/`): report those
 changes, not the raw count. The `functions` marker sets apart the tests that need knowledge of
 functions (`-m "not functions"` for the core only).

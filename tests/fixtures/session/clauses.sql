@@ -50,8 +50,7 @@ SELECT o.id FROM orders o FETCH FIRST 3 ROWS ONLY;
 
 -- name: l_outer_aggregate :many
 -- expect: NUL
--- engine: bypass
--- note: an aggregate of outer columns belongs to the outer query (4.2.7): bypassed (prepare.py, outer_aggregate)
+-- note: an aggregate of outer columns belongs to the outer query (4.2.7): the tree places it there (Aggref.agglevelsup 1)
 SELECT (SELECT max(t.i)) FROM ext.t t WHERE t.s2 IS NULL;
 
 -- name: l_exists_count :many

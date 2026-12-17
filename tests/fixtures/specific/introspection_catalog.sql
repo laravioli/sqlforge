@@ -71,6 +71,7 @@ SELECT a FROM cm.c12;
 
 -- name: check_a_is_not_null_only_c13_a :many
 -- note: CHECK (a IS NOT NULL) only
+-- note: a known gap: introspection reads NOT NULL constraints, not CHECK constraints
 -- expect: NN
 SELECT a FROM cm.c13;
 

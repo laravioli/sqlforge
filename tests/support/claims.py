@@ -67,5 +67,67 @@ def agree(want: list[Claim], got: list[Claim]) -> bool:
     return len(want) == len(got) and all(agrees(w, g) for w, g in zip(want, got))
 
 
+# a column's claims, from the most precise: ⊥ (no row) below NN and NUL, both below ⊤.
+# Each claim's set: the claims at or above it, those that allow all it allows
+_AT_LEAST = {
+    "⊥": {"⊥", "NN", "NUL", "⊤"},
+    "NN": {"NN", "⊤"},
+    "NUL": {"NUL", "⊤"},
+    "⊤": {"⊤"},
+}
+
+# a claim against the perfect one (README.md, "Precision"): equal, above it (a gap of one
+# of three kinds), or below or beside it (it excludes what can happen)
+PERFECT, UNSOUND = "perfect", "unsound"
+NO_ROW = "a row where none"  # NN, NUL or ⊤ where the query returns no row (⊥)
+MAYBE = "⊤ where sharper"  # ⊤ where NN or NUL is right
+DETAIL = "table or elements"  # the nullability right, @schema.table or [...] not
+GAPS = (NO_ROW, MAYBE, DETAIL)
+
+
+def column(want: Claim, got: Claim) -> str:
+    """got against the perfect want: PERFECT, a gap's kind or UNSOUND (the table and the
+    elements judged when want writes them, as agrees does)"""
+    if got.null not in _AT_LEAST[want.null]:
+        return UNSOUND
+    # a row of another table than the one each value is a row of
+    if want.stored and got.stored not in (None, want.stored):
+        return UNSOUND
+    match want.elem, got.elem:
+        case None, _:
+            inner = PERFECT
+        case Claim(), None:
+            inner = DETAIL
+        case Claim() as w, Claim() as g:
+            inner = column(w, g)
+    if inner == UNSOUND:
+        return UNSOUND
+    if got.null != want.null:
+        return NO_ROW if want.null == "⊥" else MAYBE
+    if (want.stored and got.stored is None) or inner != PERFECT:
+        return DETAIL
+    return PERFECT
+
+
+def judge(want: list[Claim], got: list[Claim]) -> str:
+    """a query's claims against its perfect ones, column by column: UNSOUND if one
+    column is, else its first gap's kind in GAPS' order, else PERFECT"""
+    verdicts = {column(w, g) for w, g in zip(want, got)}
+    if UNSOUND in verdicts:
+        return UNSOUND
+    return next((gap for gap in GAPS if gap in verdicts), PERFECT)
+
+
+# the engine analysed nothing (every column ⊤): the gap is named by its status
+NOT_ANALYSED = ("unsupported", "bypassed")
+KINDS = (*GAPS, *NOT_ANALYSED)
+
+
+def precision(want: list[Claim], got: list[Claim], status: str) -> str:
+    """judge's verdict, a gap of a query the engine didn't analyse named by its status"""
+    verdict = judge(want, got)
+    return status if verdict in GAPS and status in NOT_ANALYSED else verdict
+
+
 def show(claims: list[Claim]) -> str:
     return " ".join(map(str, claims))

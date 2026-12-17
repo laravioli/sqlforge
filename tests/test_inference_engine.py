@@ -1,9 +1,11 @@
-"""General: the engine's claims on every query agree with its `-- expect:`."""
+"""General: the engine's claims on every query against its `-- expect:` (README.md)."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
-from support.claims import agree, parse, show
+from support.claims import UNSOUND, parse, precision, show
 from support.corpus import Query, corpus, skip_unless
 from support.pipeline import Run
 from support.suite import Suite
@@ -18,7 +20,12 @@ def runs(suite: Suite) -> dict[str, Run]:
 
 
 @pytest.mark.parametrize("query", QUERIES, ids=lambda q: q.id)
-def test_claims(query: Query, suite: Suite, runs: dict[str, Run]) -> None:
+def test_claims(
+    query: Query,
+    suite: Suite,
+    runs: dict[str, Run],
+    record_property: Callable[[str, object], None],
+) -> None:
     skip_unless(query, suite.features)
     assert query.transformed is not None, (
         f"the rewrite refuses it: {query.rewrite_error}"
@@ -32,7 +39,15 @@ def test_claims(query: Query, suite: Suite, runs: dict[str, Run]) -> None:
     want = query.meta.get("expect")
     if want is None:
         pytest.skip("no expectation written yet")
+    expected = parse(want)
+    assert len(expected) == len(run.claims), (
+        f"the expectation has {len(expected)} columns, the statement {len(run.claims)}"
+    )
+    # an imprecise claim passes: the conftest's precision report counts it
+    kind = precision(expected, run.claims, run.status)
+    record_property("precision", kind)
+    record_property("claims", show(run.claims))
     error = f" ({run.error})" if run.status == "unsupported" else ""
-    assert agree(parse(want), run.claims), (
-        f"engine says {show(run.claims)}{error}\n   expect      {want}"
+    assert kind != UNSOUND, (
+        f"unsound: engine says {show(run.claims)}{error}\n   expect      {want}"
     )
