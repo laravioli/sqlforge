@@ -9,7 +9,7 @@ import pytest
 from support.corpus import CATALOG, Query, corpus, skip_unless, statements
 from support.suite import Suite
 
-from sqlforge.tree import nodes, read
+from sqlforge.tree import decode, nodes
 from sqlforge.tree._reader import parse
 from sqlforge.tree.nodes import Node, RangeTblEntry
 
@@ -42,7 +42,7 @@ def texts(suite: Suite) -> dict[str, str | None]:
 
 @pytest.fixture(scope="module")
 def trees(texts: dict[str, str | None]) -> dict[str, nodes.Query]:
-    return {sid: read(t) for sid, t in texts.items() if t is not None}
+    return {sid: decode(t) for sid, t in texts.items() if t is not None}
 
 
 def walk(value: object) -> Iterator[Node]:
@@ -76,7 +76,7 @@ def test_tree_reads(query: Query, suite: Suite, texts: dict[str, str | None]) ->
     skip_unless(query, suite.features)
     text = texts[query.id]
     if text is not None:
-        assert isinstance(read(text), nodes.Query)
+        assert isinstance(decode(text), nodes.Query)
 
 
 def test_fields_as_written(texts: dict[str, str | None]) -> None:
@@ -103,7 +103,7 @@ def test_trees_hash(texts: dict[str, str | None]) -> None:
     """every tree can be a dict's key: two reads of a text are one key"""
     for text in texts.values():
         if text is not None:
-            first, second = read(text), read(text)
+            first, second = decode(text), decode(text)
             assert first == second and hash(first) == hash(second)
 
 

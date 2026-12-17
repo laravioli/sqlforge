@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from sqlforge.tree import read
+from sqlforge.tree import decode
 from sqlforge.tree.enums import CmdType, GroupingSetKind
 from sqlforge.tree.nodes import GroupingSet, Node, Query
 
@@ -38,9 +38,9 @@ BYPASS: list[Callable[[Node], bool]] = [
 
 def prepare(tree: str | None) -> Query:
     if tree is None:
-        raise ByPassed("The analyzer only analyze queries")
+        raise ByPassed("The analyzer only analyzes queries")
 
-    query = read(tree)
+    query = decode(tree)
     if any(fn(node) for node in walk(query) for fn in BYPASS):
         raise ByPassed("The analyzer does not support this statement yet")
     return query

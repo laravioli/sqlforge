@@ -22,7 +22,6 @@ _TYPEINFO: typing.Final = """\
             t.typname                       AS name,
             t.typtype                       AS kind,
             c.relkind                       AS comp_kind,
-            -- a relation's own OID, by which the tree names it (its row type's is oid)
             c.oid                           AS relid,
  
             (CASE WHEN t.typtype = 'd' THEN
