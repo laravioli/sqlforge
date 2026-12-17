@@ -103,14 +103,16 @@ class ScopedAnalyzer:
         return row.filter(t_where)
 
     def _group_by(self, row: Row):
-        # rewritten tree: query.groupClause, groupingSets, hasAggs and havingQual say
-        # whether the rows are grouped, and whether the query is a plain aggregate (one row
-        # even without an input row). Until then: no GROUP BY, and any query may be one
-        # stays with the rewritten tree: grouping, and a plain aggregate's row without
-        # input (query.groupClause, hasAggs; on 18 the grouped columns are an RTE_GROUP
-        # item)
+        # rewritten tree: query.groupClause, the grouped expressions read through
+        # PostgreSQL 18's grouping item (an RTE_GROUP)
         if self.query.groupClause:
             raise Unsupported("GROUP BY: no rewritten tree yet")
+        # a plain aggregate (an aggregate of this query, HAVING, GROUP BY ()) is one group
+        # of all the input rows, so one row even without an input row
+        # (parseCheckAggregates); any other query has a row per input row
+        q = self.query
+        if not (q.hasAggs or q.havingQual is not None or q.groupingSets):
+            return row
         no_input_row = self.ctx.fresh(Kind.EMPTY)
         return Row(row.items, (~no_input_row).implies(row.invariant))
 
