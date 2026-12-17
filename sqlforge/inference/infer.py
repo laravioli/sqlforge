@@ -35,6 +35,9 @@ class ScopedAnalyzer:
         self.catalog = self.analyzer.catalog
         self.ctes: dict[str, Template] = {}
 
+    def env(self, row: Row) -> Env:
+        return Env(self, row, self.outer)
+
     def analyse(self) -> Relation:
         match self.query.setOperations:
             case SetOperationStmt() as op:
@@ -48,7 +51,7 @@ class ScopedAnalyzer:
                 return t.setop(arm, self.setop(l), self.setop(r))
             case RangeTblRef(rtindex=n):
                 side = cast(Query, (self.query.rtable or ())[n - 1].subquery)
-                return self.child(side, Env(self, Row.unit(self.ctx), self.outer))
+                return self.child(side, self.env(Row.unit(self.ctx)))
 
     def child(self, stmt: Query, outer: Env | None):
         """
@@ -66,8 +69,8 @@ class ScopedAnalyzer:
         return self._project(row)
 
     def _from(self):
-        env = Env(self, Row.unit(self.ctx), self.outer)
         row = Row.unit(self.ctx)
+        env = self.env(row)
         for item in self.query.jointree.fromlist or ():
             row = row.cross(self._join(item, env.extend(row)))
         return row
@@ -99,14 +102,14 @@ class ScopedAnalyzer:
         where = self.query.jointree.quals
         if where is None:
             return row
-        t_where, _ = Evaluator(Env(self, row, self.outer)).pred(where)
+        t_where, _ = Evaluator(self.env(row)).pred(where)
         return row.filter(t_where)
 
     def _group_by(self, row: Row):
         q = self.query
         # GROUP BY: a row is a group, its columns read on an input row
         if q.groupClause:
-            env = Env(self, row, self.outer)
+            env = self.env(row)
             for n, rte in enumerate(q.rtable or (), start=1):
                 if rte.rtekind == RTEKind.RTE_GROUP:
                     row = row.cross(self.source(n, env))
@@ -119,7 +122,7 @@ class ScopedAnalyzer:
         return Row(row.items, (~no_input_row).implies(row.invariant))
 
     def _project(self, row: Row) -> Relation:
-        ev = Evaluator(Env(self, row, self.outer))
+        ev = Evaluator(self.env(row))
         columns = tuple(
             ev.eval(target.expr).to_col()
             for target in self.query.targetList or ()
@@ -178,7 +181,7 @@ class ScopedAnalyzer:
         if template is not None:
             return template.materialize()
         cte = next(c for c in self.query.cteList or () if c.ctename == name)
-        relation = self.child(cte.ctequery, Env(self, Row.unit(self.ctx), self.outer))
+        relation = self.child(cte.ctequery, self.env(Row.unit(self.ctx)))
         self.ctes[name] = Template(relation.compress())
         return relation
 
