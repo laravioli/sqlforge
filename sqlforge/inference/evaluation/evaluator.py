@@ -48,7 +48,7 @@ class Evaluator:
     def catalog(self) -> Catalog:
         return self.env.analyzer.catalog
 
-    def eval(self, e: Node) -> Value:
+    def eval(self, e: Expr) -> Value:
         ctx = self.ctx
 
         match e:
@@ -183,7 +183,7 @@ class Evaluator:
             case _:
                 return Unknown(ctx.fresh(Kind.MAYBE), e)
 
-    def pred(self, e: Node) -> Pred:
+    def pred(self, e: Expr) -> Pred:
         # rewritten tree: a predicate's three-valued truth (WHERE, ON,
         # CASE WHEN). Its cases change to the tree's nodes (OpExpr, ScalarArrayOpExpr,
         # BoolExpr...)
@@ -291,7 +291,7 @@ class Evaluator:
             case _:
                 return self.notebook.compare("=", l.key, r.key)
 
-    def _not_distinct(self, left: Node, right: Node) -> Formula:
+    def _not_distinct(self, left: Expr, right: Expr) -> Formula:
         # IS [NOT] DISTINCT FROM, the tree's DistinctExpr (under a NOT)
         l, r = self.eval(left), self.eval(right)
         return (l.null & r.null) | (~l.null & ~r.null & self._are_values_equal(l, r))
@@ -344,9 +344,9 @@ class Evaluator:
     def _quantified(
         self,
         op: Comparison,
-        left: Node,
+        left: Expr,
         quantifier: Quantifier,
-        inner: Node,
+        inner: Expr | Query,
     ) -> Pred:
         """
         left op ANY | ALL (array | subquery), SOME is ANY (9.24.3-4, 9.25.3-4).
@@ -483,7 +483,7 @@ class Evaluator:
             self.ctx.any(taken & p.f for taken, p in paths),
         )
 
-    def _case(self, expr: CaseExpr) -> Sequence[tuple[Formula, Node]]:
+    def _case(self, expr: CaseExpr) -> Sequence[tuple[Formula, Expr]]:
         """
         each arm with the condition to take it. In CASE x WHEN v, x is evaluated once and
         compared to each v with = (Postgres compares rows there as composite values):
@@ -504,7 +504,7 @@ class Evaluator:
         paths.append((none_taken, expr.defresult))
         return paths
 
-    def _coalesce(self, items: Sequence[Node]) -> Pred:
+    def _coalesce(self, items: Sequence[Expr]) -> Pred:
         """the first argument that isn't NULL decides"""
         # rewritten tree: COALESCE in a predicate: the first argument
         # that isn't NULL decides
@@ -515,7 +515,7 @@ class Evaluator:
             null_so_far &= p.as_null
         return self._branches(paths)
 
-    def _func(self, e: Node):
+    def _func(self, e: Expr):
         # rewritten tree: a call is maybe NULL until the function work
         # (the tree names its routine: funcid)
         return self.ctx.fresh(Kind.MAYBE)

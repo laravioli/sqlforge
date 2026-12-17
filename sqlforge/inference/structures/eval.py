@@ -6,7 +6,7 @@ from functools import cached_property
 from typing import Literal, NamedTuple, overload
 
 from sqlforge.inference.context import Context, Formula, Kind
-from sqlforge.tree.nodes import Node
+from sqlforge.tree.nodes import Expr, Node
 
 from .col import CCol, Col, SCol
 from .types import AbstractType, Array, Composite
@@ -94,8 +94,8 @@ class Tuple(Val):
     """a ROW(...)"""
 
     type: Literal["unknown"] = field(default="unknown", init=False)
-    args: Sequence[Node]
-    _eval: Callable[[Node], Value]
+    args: Sequence[Expr]
+    _eval: Callable[[Expr], Value]
 
     @cached_property
     def values(self) -> tuple[Value, ...]:
