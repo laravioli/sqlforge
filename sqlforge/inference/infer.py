@@ -8,7 +8,6 @@ from sqlforge.tree.enums import RTEKind
 from sqlforge.tree.nodes import (
     JoinExpr,
     Query,
-    RangeTblEntry,
     RangeTblRef,
     SetOperationStmt,
 )
@@ -142,14 +141,15 @@ class ScopedAnalyzer:
         names = tuple(rte.eref.colnames or ())
         relation = None if rte.relid is None else self.catalog.relations.get(rte.relid)
 
-        match rte:
+        match rte.rtekind:
             # a table, or a materialized view
-            case RangeTblEntry(rtekind=RTEKind.RTE_RELATION):
+            case RTEKind.RTE_RELATION:
                 if relation is not None:
                     return self.analyzer.scan(relation, rtindex, None)
                 raise Unsupported(f"relation {rte.relid} outside the fetched catalog")
 
-            case RangeTblEntry(rtekind=RTEKind.RTE_SUBQUERY, subquery=Query() as query):
+            case RTEKind.RTE_SUBQUERY:
+                query = cast(Query, rte.subquery)
                 # a view the rewriter expanded
                 if relation is not None:
                     return self.analyzer.scan(relation, rtindex, query)
@@ -157,16 +157,12 @@ class ScopedAnalyzer:
                 # subquery
                 return self.child(query, env).row(rtindex, names)
 
-            # a join's columns, or the grouped expressions (each read on a row of its group)
-            case (
-                RangeTblEntry(rtekind=RTEKind.RTE_JOIN, joinaliasvars=exprs)
-                | RangeTblEntry(rtekind=RTEKind.RTE_GROUP, groupexprs=exprs)
-            ):
+            case RTEKind.RTE_JOIN | RTEKind.RTE_GROUP:
                 columns = tuple(
                     SCol(self.ctx.true, "unknown")
                     if x is None
                     else Evaluator(env).eval(x).to_col()
-                    for x in exprs or ()
+                    for x in rte.joinaliasvars or rte.groupexprs or ()
                 )
                 return Relation(self.ctx, columns, self.ctx.true).row(rtindex, names)
 
