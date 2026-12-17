@@ -103,16 +103,18 @@ class ScopedAnalyzer:
         return row.filter(t_where)
 
     def _group_by(self, row: Row):
-        # rewritten tree: query.groupClause, the grouped expressions read through
-        # PostgreSQL 18's grouping item (an RTE_GROUP)
-        if self.query.groupClause:
-            raise Unsupported("GROUP BY: no rewritten tree yet")
-        # a plain aggregate (an aggregate of this query, HAVING, GROUP BY ()) is one group
-        # of all the input rows, so one row even without an input row
-        # (parseCheckAggregates); any other query has a row per input row
         q = self.query
+        # GROUP BY: a row is a group, its columns read on an input row
+        if q.groupClause:
+            env = Env(self, row, self.outer)
+            for n, rte in enumerate(q.rtable or (), start=1):
+                if rte.rtekind == RTEKind.RTE_GROUP:
+                    row = row.cross(self.source(n, env))
+            return row
+        # no grouping: a row is an input row
         if not (q.hasAggs or q.havingQual is not None or q.groupingSets):
             return row
+        # plain aggregate: one row, even without an input row
         no_input_row = self.ctx.fresh(Kind.EMPTY)
         return Row(row.items, (~no_input_row).implies(row.invariant))
 
@@ -155,7 +157,11 @@ class ScopedAnalyzer:
                 # subquery
                 return self.child(query, env).row(rtindex, names)
 
-            case RangeTblEntry(rtekind=RTEKind.RTE_JOIN, joinaliasvars=exprs):
+            # a join's columns, or the grouped expressions (each read on a row of its group)
+            case (
+                RangeTblEntry(rtekind=RTEKind.RTE_JOIN, joinaliasvars=exprs)
+                | RangeTblEntry(rtekind=RTEKind.RTE_GROUP, groupexprs=exprs)
+            ):
                 columns = tuple(
                     SCol(self.ctx.true, "unknown")
                     if x is None
