@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from functools import reduce
 from typing import cast
 
 from sqlforge.introspection.structures import Oid
@@ -172,6 +173,18 @@ class ScopedAnalyzer:
             case RTEKind.RTE_CTE:
                 scope = env.up(cast(int, rte.ctelevelsup)).analyzer
                 return scope.cte(cast(str, rte.ctename)).row(rtindex, names)
+
+            case RTEKind.RTE_VALUES:
+                ev = Evaluator(env)
+                relations = (
+                    Relation(
+                        self.ctx,
+                        tuple(ev.eval(x).to_col() for x in row),
+                        self.ctx.true,
+                    )
+                    for row in rte.values_lists or ()
+                )
+                return reduce(Relation.union, relations).row(rtindex, names)
 
             case _:  # and a function in FROM, a table function
                 raise Unsupported(f"FROM item of kind {rte.rtekind.name}")
