@@ -23,6 +23,9 @@ LABEL = "owner=sqlforge-tests"
 # the pytest process a container belongs to: a run removes the containers of runs gone only
 RUN = "sqlforge-tests.pid"
 
+# test_support_precision.py runs pytest sessions of its own
+pytest_plugins = ("pytester",)
+
 LAST_RUNS = Path(__file__).resolve().parents[1] / ".pytest_cache" / "sqlforge_last_runs"
 # the precision tests' claims, kept with each commit: pg<major>.json (README.md)
 PRECISION = Path(__file__).resolve().parent / "precision"
@@ -65,7 +68,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--precision-update",
         action="store_true",
         help="record this run's claims in tests/precision/pg<major>.json, the losses too "
-        "(each commit carries it, README.md)",
+        "(make precision, README.md)",
     )
 
 
@@ -212,65 +215,88 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
         )
 
 
-# the run's claims against those of the precision file: each change's queries, by kind
-# (claims.compare, or "not recorded"), and what --precision-update did
-_changes: dict[str, list[str]] = {}
-CHANGES = ("less precise", "more precise", "not recorded")
-_update: list[str] = []
+# the run's claims against those of the precision file, by change (claims.compare, "new",
+# or "dropped": an entry --precision-update removes): (node id, recorded, now) each; and
+# what --precision-update did
+_changes: dict[str, list[tuple[str, str, str]]] = {}
+CHANGES = ("less precise", "more precise", "new", "dropped")
+_notes: list[str] = []
+# the commit the file says its claims were measured on, and whether this run wrote it
+_recorded_on: list[str] = []
+_written: list[str] = []
 
 
 def _precision_file() -> Path:
     return PRECISION / f"pg{_server.get('major', 18)}.json"
 
 
+def _git(*args: str) -> str:
+    """git's answer in the repository of the sqlforge under test"""
+    import sqlforge
+
+    root = Path(sqlforge.__file__).resolve().parents[1]
+    out = subprocess.run(
+        ["git", *args], cwd=root, capture_output=True, text=True, check=False
+    )
+    return out.stdout.strip()
+
+
+def _run_on() -> str:
+    """the commit this run is on, and whether the code differs from it: a file can't name
+    the commit that holds it, so it names its parent and the changes the commit adds"""
+    head = _git("rev-parse", "--short", "HEAD") or "unknown"
+    code = ("sqlforge", "tests", ":!tests/precision")
+    changed = _git("status", "--porcelain", "--", *code)
+    return f"{head} with uncommitted changes" if changed else head
+
+
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     if not _precision:
         return
     file = _precision_file()
-    recorded: dict[str, str] = json.loads(file.read_text()) if file.exists() else {}
+    # {"run on": the commit, "claims": {node id: claims}} (README.md, "Precision")
+    data = json.loads(file.read_text()) if file.exists() else {}
+    recorded: dict[str, str] = data.get("claims", {})
+    _recorded_on.append(data.get("run on", ""))
     for nodeid, (_, claims) in sorted(_precision.items()):
         old = recorded.get(nodeid)
-        change = "not recorded" if old is None else compare(claims, old)
+        change = "new" if old is None else compare(claims, old)
         if change != "same":
-            was = "" if old is None else f" (recorded {old})"
-            _changes.setdefault(change, []).append(f"{nodeid}: {claims}{was}")
+            _changes.setdefault(change, []).append((nodeid, old or "", claims))
+    # an entry stays when its test was deselected (-k, -m) or its file not collected; one
+    # whose test judged nothing (now skipped, bypassed) or is gone from a collected file
+    # drops out
+    files = {nodeid.split("::")[0] for nodeid in _selected | _deselected}
+
+    def kept(nodeid: str) -> bool:
+        if nodeid in _deselected:
+            return True
+        return nodeid not in _selected and nodeid.split("::")[0] not in files
+
+    for nodeid in sorted(recorded.keys() - _precision.keys()):
+        if not kept(nodeid):
+            _changes.setdefault("dropped", []).append((nodeid, recorded[nodeid], ""))
     # precision lost is a signal, not a fail (the user, 2026-12-17): listed, the run's
     # outcome unchanged
     if not session.config.option.precision_update:
         return
     # an interrupted run or an errored test judged less than it selected
     if exitstatus not in (pytest.ExitCode.OK, pytest.ExitCode.TESTS_FAILED) or _errors:
-        _update.append(f"not recorded: the run stopped or {len(_errors)} tests errored")
+        _notes.append(f"not recorded: the run stopped or {len(_errors)} tests errored")
         return
-    # this run's claims; the entries of deselected tests kept, and those of files not
-    # collected; a selected test that judged nothing (now skipped, bypassed) drops out,
-    # and so does a test gone from a file this run collected
-    files = {nodeid.split("::")[0] for nodeid in _selected | _deselected}
-    kept = {
-        nodeid: claims
-        for nodeid, claims in recorded.items()
-        if nodeid in _deselected
-        or (nodeid not in _selected and nodeid.split("::")[0] not in files)
-    }
-    claims = kept | {nodeid: c for nodeid, (_, c) in _precision.items()}
+    claims = {nodeid: c for nodeid, c in recorded.items() if kept(nodeid)}
+    claims |= {nodeid: c for nodeid, (_, c) in _precision.items()}
+    run_on = _run_on()
+    # the commit first, then one line per query, sorted: a commit's diff shows each claim
+    data = {"run on": run_on, "claims": dict(sorted(claims.items()))}
     PRECISION.mkdir(exist_ok=True)
-    text = json.dumps(claims, indent=0, sort_keys=True, ensure_ascii=False)
-    file.write_text(text + "\n")
-    _update.append(f"recorded: {len(claims)} queries in {file.name}")
+    file.write_text(json.dumps(data, indent=0, ensure_ascii=False) + "\n")
+    _written.append(file.name)
+    _notes.append(f"{file.name} updated: {len(claims)} queries, run on {run_on}")
 
 
 def _branch() -> str:
-    import sqlforge
-
-    where = Path(sqlforge.__file__).parent
-    out = subprocess.run(
-        ["git", "branch", "--show-current"],
-        cwd=where,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return out.stdout.strip() or "detached"
+    return _git("branch", "--show-current") or "detached"
 
 
 def _precision_table(w: pytest.TerminalReporter) -> None:
@@ -306,22 +332,30 @@ def _precision_table(w: pytest.TerminalReporter) -> None:
         w.line(line.rstrip())
 
 
+def _query(nodeid: str) -> str:
+    """a precision test's query, its id between brackets: app/alice/chess::friends"""
+    return nodeid.partition("[")[2].removesuffix("]") or nodeid
+
+
 def _precision_against_file(w: pytest.TerminalReporter) -> None:
-    """the changes pytest_sessionfinish found, against the file each commit carries"""
+    """what changed since the precision file was written, one line per query:
+    less precise  app/alice/chess::profile: NN ⊤ → ⊤ ⊤"""
     w.section(f"precision against tests/precision/{_precision_file().name}")
+    run_on = _recorded_on[0]
+    w.line(f"its claims were run on {run_on}" if run_on else "no claims recorded yet")
     counts = ", ".join(f"{len(_changes.get(c, []))} {c}" for c in CHANGES)
-    # a loss is a signal: fixed, or recorded and explained in the commit's message
-    lost = " (a signal: fix it, or record it and explain it)"
-    lost = lost if _changes.get("less precise") and not _update else ""
+    # a loss is a signal: fixed, or recorded (make precision) and explained
+    lost = " (a signal: fix it, or record it with make precision)"
+    lost = lost if _changes.get("less precise") and not _written else ""
     w.line(f"{counts}{lost}, out of {len(_precision)} queries judged")
-    # the queries whose claims changed; a query not recorded yet is only counted
-    for change in CHANGES[:2]:
-        lines = _changes.get(change, [])
-        for line in lines[:30]:
-            w.line(f"  {change}: {line}")
-        if len(lines) > 30:
-            w.line(f"  ... and {len(lines) - 30} more {change}")
-    for line in _update or ["--precision-update records this run's claims"]:
+    # the queries whose claims changed or dropped out; a new one is only counted
+    for change in ("less precise", "more precise", "dropped"):
+        rows = _changes.get(change, [])
+        for nodeid, old, new in rows[:30]:
+            w.line(f"  {change:<13} {_query(nodeid)}: {old} → {new or 'gone'}")
+        if len(rows) > 30:
+            w.line(f"  ... and {len(rows) - 30} more {change}")
+    for line in _notes or ["make precision records this run's claims"]:
         w.line(line)
 
 

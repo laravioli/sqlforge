@@ -62,6 +62,7 @@ fixtures/
   test_introspection_fetch.py        general: every query prepares
   test_inference_engine.py           general: the claims against the expectations (precision)
   test_support_claims.py             specific: a claim's verdict against the perfect one (no SQL)
+  test_support_precision.py          specific: the precision file's comparison and update (no SQL)
   test_inference_soundness.py        general: the claims hold on the data
   test_tree_nodes.py                 general: every tree reads, each node class as PostgreSQL writes it
   test_expect.py                     general: every expectation against the data
@@ -199,22 +200,30 @@ JUnit report's properties), and the end of the run counts them in a table, a col
 group (core, functions, all): the queries judged, the perfect ones and their share
 (`precision`), the gaps by kind, the unsound ones.
 
-Each commit carries the precision tests' claims: `precision/pg18.json` (`pg<major>`), one
-line per query, its test's node id and its claims. A run compares its claims with it, column
-by column on the same lattice (`claims.compare`). A change is a signal, never a failure (the
-user's rule, 2026-12-17: "it's a signal, not a fail"); the section "precision against
-tests/precision/pg18.json" shows them:
+The precision tests' claims are kept in `precision/pg18.json` (`pg<major>`), left
+uncommitted for now (the user, 2026-12-17): each `make precision` rewrites it. Its
+`"run on"` names the commit the claims were measured on, `"with uncommitted changes"` when
+`sqlforge/` or `tests/` differed from it (a file can't name the commit that holds it: it
+names its parent, the changes being the commit's own); its `"claims"`, one line per query,
+its test's node id and its claims. A run compares its claims with it, column by column on
+the same lattice (`claims.compare`). A change is a signal, never a failure (the user's rule,
+2026-12-17: "it's a signal, not a fail"); the section "precision against
+tests/precision/pg18.json" shows them, one line per query
+(`less precise  app/alice/chess::profile: NN ⊤ → ⊤ ⊤`):
 
 - **less precise** than recorded (a column above its recorded claim or beside it, a table or
-  elements lost, another number of columns), listed first: before a commit it is fixed, or
-  recorded and explained in the commit's message (a soundness fix may honestly turn NN into
-  ⊤); a loss left unrecorded shows again at every run;
-- **more precise**, listed; **not recorded** yet, counted.
+  elements lost, another number of columns), listed first: it is fixed, or recorded and
+  explained in the commit's message (a soundness fix may honestly turn NN into ⊤); a loss
+  left unrecorded shows again at every run;
+- **more precise**, listed; **new** (not in the file yet), counted;
+- **dropped**: an entry `--precision-update` removes, listed.
 
 `--precision-update` rewrites the file from the run, losses included: the claims of the
 queries it judged; the entries of the tests it deselected (`-k`, `-m`) and of the files it
 didn't collect, kept; those of a test gone from a file it collected, or that judged nothing
 (skipped, bypassed), dropped. A run that stopped, or where a test errored, records nothing.
+`make precision` (the Makefile at the project root) runs the three precision tests alone
+with `--precision-update`, in about 15 s: the report, then the file rewritten.
 
 ## How the expectations are written, and how far to trust them
 
@@ -381,6 +390,11 @@ reads are `support/catalog.sql`.
   named by a note on its query.
 - `test_support_claims.py`: `support/claims.py`'s verdict, perfect, each gap's kind or
   unsound, on a table of expectations and claims.
+- `test_support_precision.py`: the precision file's rules, in pytest sessions of their own
+  (`pytester`) with this suite's `conftest.py` and `support/` and made-up precision tests: a
+  first run records nothing, `--precision-update` writes the file and its `"run on"`, a
+  loss, a gain, a new query and a test gone are listed while the run passes, an update
+  under `-k` keeps the deselected entries, an errored run records nothing.
 - `test_inference_names.py`: one query per rule of PostgreSQL's name resolution (its note says
   what PostgreSQL reads), checked on `zz_names`' own data sets, where every value column holds
   values no other column holds (`a.x` is 100 + id, `b.y` 200 + id...): a column read from the
@@ -426,11 +440,15 @@ and the precision of each (section "Precision").
 
 ## Running
 
-From the project folder:
+From the project folder, `make test`, which runs:
 
 ```sh
 uv run pytest tests -p no:cacheprovider -q --tb=no -rN
 ```
+
+`make precision` runs the three precision tests and rewrites their file (section
+"Precision"); `make lint` runs ruff format, ruff check and pyright on `sqlforge/` and
+`tests/` (pyproject.toml's `include`).
 
 Without `--dsn`, the suite starts a throwaway PostgreSQL container
 (`sqlforge-tests-pg18-<pid of pytest>`, a free port of 127.0.0.1, database `sqlforge_tests`,
@@ -449,9 +467,8 @@ named `sqlforge_tests` (its schemas are dropped and recreated). `--seed`, `--dat
 `--fuzz` set the random data and the generated queries.
 
 A failure is an unsound claim or a part that broke; the engine's open gaps are the precision
-report's (section "Precision"). A commit that changes a claim carries its precision file:
-the same command with `--precision-update`, then `git diff tests/precision` shows each
-claim that changed. The end of a run lists what changed since
+report's (section "Precision"): `make precision` lists each claim that changed since its
+file was last written, then rewrites it. The end of a run lists what changed since
 the last run of the same branch on the same server version (`.pytest_cache/`): report those
 changes, not the raw count. The `functions` marker sets apart the tests that need knowledge of
 functions (`-m "not functions"` for the core only).

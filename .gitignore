@@ -226,6 +226,7 @@ __marimo__/
 #test
 sqlforge.toml
 codegen_out
+tests/precision/
 # c gen
 sqlforge/tree/*.c
 .claude/
