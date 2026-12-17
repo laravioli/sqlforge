@@ -9,6 +9,7 @@ from support.claims import (
     NO_ROW,
     PERFECT,
     UNSOUND,
+    compare,
     judge,
     parse,
     precision,
@@ -67,3 +68,30 @@ def test_gap_of_a_query_not_analysed(status: str) -> None:
 
 def test_unsound_is_unsound_whatever_the_status() -> None:
     assert precision(parse("⊤"), parse("NN"), "ok") == UNSOUND
+
+
+# (this run's claims, the recorded ones, the change)
+CHANGES = [
+    ("NN ⊤", "NN ⊤", "same"),
+    ("NN NN", "NN ⊤", "more precise"),
+    ("NN@fz.acct", "NN", "more precise"),
+    ("NN[NN]", "NN", "more precise"),
+    ("NN[NN]", "NN[⊤]", "more precise"),
+    ("⊥", "NN", "more precise"),
+    ("⊤", "NN", "less precise"),
+    ("NN", "NN@fz.acct", "less precise"),
+    ("NN@pz.t", "NN@fz.acct", "less precise"),
+    ("NN", "NN[NN]", "less precise"),
+    ("NN[⊤]", "NN[NN]", "less precise"),
+    # neither below nor above: NUL excludes the values NN allows
+    ("NUL", "NN", "less precise"),
+    # one column gains, another loses: a loss
+    ("NN ⊤", "⊤ NN", "less precise"),
+    # another number of columns: the query changed, no column compares
+    ("NN NN", "NN", "less precise"),
+]
+
+
+@pytest.mark.parametrize(("new", "old", "change"), CHANGES)
+def test_compare(new: str, old: str, change: str) -> None:
+    assert compare(new, old) == change

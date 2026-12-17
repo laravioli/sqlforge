@@ -1,4 +1,5 @@
-"""Options, the Suite, the throwaway database, the comparison with the last run."""
+"""Options, the Suite, the throwaway database, the comparison with the last run, the
+precision report and its file."""
 
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from support.claims import KINDS, PERFECT, UNSOUND
+from support.claims import KINDS, PERFECT, UNSOUND, compare
 from support.corpus import Query
 from support.suite import Suite
 
@@ -23,6 +24,8 @@ LABEL = "owner=sqlforge-tests"
 RUN = "sqlforge-tests.pid"
 
 LAST_RUNS = Path(__file__).resolve().parents[1] / ".pytest_cache" / "sqlforge_last_runs"
+# the precision tests' claims, kept with each commit: pg<major>.json (README.md)
+PRECISION = Path(__file__).resolve().parent / "precision"
 _server: dict[str, int] = {}
 
 
@@ -57,6 +60,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         type=int,
         default=25,
         help="random queries per generator (default 25)",
+    )
+    g.addoption(
+        "--precision-update",
+        action="store_true",
+        help="record this run's claims in tests/precision/pg<major>.json, the losses too "
+        "(each commit carries it, README.md)",
     )
 
 
@@ -93,6 +102,20 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
         if _in_functions_group(item):
             item.add_marker(pytest.mark.functions)
             _function_ids.add(item.nodeid)
+
+
+# the tests this run selected, and those -k or -m deselected: --precision-update rewrites
+# the entries of the first, keeps the second's
+_selected: set[str] = set()
+_deselected: set[str] = set()
+
+
+def pytest_deselected(items: list[pytest.Item]) -> None:
+    _deselected.update(item.nodeid for item in items)
+
+
+def pytest_collection_finish(session: pytest.Session) -> None:
+    _selected.update(item.nodeid for item in session.items)
 
 
 @pytest.fixture(scope="session")
@@ -170,12 +193,16 @@ def _container(request: pytest.FixtureRequest) -> str:
 _outcomes: dict[str, str] = {}
 # each precision test's verdict (claims.KINDS, PERFECT or UNSOUND) and claims
 _precision: dict[str, tuple[str, str]] = {}
+# a test that errored judged nothing: --precision-update must not drop its entry
+_errors: set[str] = set()
 
 
 def pytest_runtest_logreport(report: pytest.TestReport) -> None:
     if report.when == "call" or report.outcome != "passed":
         xfailed = hasattr(report, "wasxfail") and report.skipped
         _outcomes[report.nodeid] = "xfailed" if xfailed else report.outcome
+    if report.when != "call" and report.outcome == "failed":
+        _errors.add(report.nodeid)
     # the properties a precision test records (record_property), before its assert
     recorded = dict(report.user_properties)
     if report.when == "call" and "precision" in recorded:
@@ -183,6 +210,53 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
             str(recorded["precision"]),
             str(recorded["claims"]),
         )
+
+
+# the run's claims against those of the precision file: each change's queries, by kind
+# (claims.compare, or "not recorded"), and what --precision-update did
+_changes: dict[str, list[str]] = {}
+CHANGES = ("less precise", "more precise", "not recorded")
+_update: list[str] = []
+
+
+def _precision_file() -> Path:
+    return PRECISION / f"pg{_server.get('major', 18)}.json"
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    if not _precision:
+        return
+    file = _precision_file()
+    recorded: dict[str, str] = json.loads(file.read_text()) if file.exists() else {}
+    for nodeid, (_, claims) in sorted(_precision.items()):
+        old = recorded.get(nodeid)
+        change = "not recorded" if old is None else compare(claims, old)
+        if change != "same":
+            was = "" if old is None else f" (recorded {old})"
+            _changes.setdefault(change, []).append(f"{nodeid}: {claims}{was}")
+    # precision lost is a signal, not a fail (the user, 2026-12-17): listed, the run's
+    # outcome unchanged
+    if not session.config.option.precision_update:
+        return
+    # an interrupted run or an errored test judged less than it selected
+    if exitstatus not in (pytest.ExitCode.OK, pytest.ExitCode.TESTS_FAILED) or _errors:
+        _update.append(f"not recorded: the run stopped or {len(_errors)} tests errored")
+        return
+    # this run's claims; the entries of deselected tests kept, and those of files not
+    # collected; a selected test that judged nothing (now skipped, bypassed) drops out,
+    # and so does a test gone from a file this run collected
+    files = {nodeid.split("::")[0] for nodeid in _selected | _deselected}
+    kept = {
+        nodeid: claims
+        for nodeid, claims in recorded.items()
+        if nodeid in _deselected
+        or (nodeid not in _selected and nodeid.split("::")[0] not in files)
+    }
+    claims = kept | {nodeid: c for nodeid, (_, c) in _precision.items()}
+    PRECISION.mkdir(exist_ok=True)
+    text = json.dumps(claims, indent=0, sort_keys=True, ensure_ascii=False)
+    file.write_text(text + "\n")
+    _update.append(f"recorded: {len(claims)} queries in {file.name}")
 
 
 def _branch() -> str:
@@ -232,6 +306,25 @@ def _precision_table(w: pytest.TerminalReporter) -> None:
         w.line(line.rstrip())
 
 
+def _precision_against_file(w: pytest.TerminalReporter) -> None:
+    """the changes pytest_sessionfinish found, against the file each commit carries"""
+    w.section(f"precision against tests/precision/{_precision_file().name}")
+    counts = ", ".join(f"{len(_changes.get(c, []))} {c}" for c in CHANGES)
+    # a loss is a signal: fixed, or recorded and explained in the commit's message
+    lost = " (a signal: fix it, or record it and explain it)"
+    lost = lost if _changes.get("less precise") and not _update else ""
+    w.line(f"{counts}{lost}, out of {len(_precision)} queries judged")
+    # the queries whose claims changed; a query not recorded yet is only counted
+    for change in CHANGES[:2]:
+        lines = _changes.get(change, [])
+        for line in lines[:30]:
+            w.line(f"  {change}: {line}")
+        if len(lines) > 30:
+            w.line(f"  ... and {len(lines) - 30} more {change}")
+    for line in _update or ["--precision-update records this run's claims"]:
+        w.line(line)
+
+
 def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
     if not _outcomes:
         return
@@ -260,6 +353,7 @@ def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
     # an imprecise claim passes its test: the precision tests' verdicts are counted here
     if _precision:
         _precision_table(w)
+        _precision_against_file(w)
     w.section(f"compared with the last run on {branch}")
     if not last:
         w.line(f"first run on {branch}: saved as the baseline")

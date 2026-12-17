@@ -129,5 +129,26 @@ def precision(want: list[Claim], got: list[Claim], status: str) -> str:
     return status if verdict in GAPS and status in NOT_ANALYSED else verdict
 
 
+def as_precise(new: Claim, old: Claim) -> bool:
+    """new allows nothing old excludes: at or below it in the lattice, the table and the
+    elements kept when old claims them"""
+    if old.null not in _AT_LEAST[new.null]:
+        return False
+    if old.stored and new.stored != old.stored:
+        return False
+    return old.elem is None or (new.elem is not None and as_precise(new.elem, old.elem))
+
+
+def compare(new: str, old: str) -> str:
+    """a query's claims against those recorded: "same", "more precise" or "less
+    precise" (a column less precise, or another number of columns)"""
+    if new == old:
+        return "same"
+    news, olds = parse(new), parse(old)
+    if len(news) == len(olds) and all(map(as_precise, news, olds)):
+        return "more precise"
+    return "less precise"
+
+
 def show(claims: list[Claim]) -> str:
     return " ".join(map(str, claims))

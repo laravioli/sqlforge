@@ -28,7 +28,11 @@ The **fuzzer** generates its queries at run time: the only SQL written in Python
 ```
 tests/conftest.py
 
-  options, the throwaway database, the comparison with the last run
+  options, the throwaway database, the comparison with the last run, the precision report
+
+precision/
+
+  pg18.json: the precision tests' claims, each commit's (section "Precision")
 
 support/
 
@@ -187,6 +191,23 @@ JUnit report's properties), and the end of the run counts them in a table, a col
 group (core, functions, all): the queries judged, the perfect ones and their share
 (`precision`), the gaps by kind, the unsound ones.
 
+Each commit carries the precision tests' claims: `precision/pg18.json` (`pg<major>`), one
+line per query, its test's node id and its claims. A run compares its claims with it, column
+by column on the same lattice (`claims.compare`). A change is a signal, never a failure (the
+user's rule, 2026-12-17: "it's a signal, not a fail"); the section "precision against
+tests/precision/pg18.json" shows them:
+
+- **less precise** than recorded (a column above its recorded claim or beside it, a table or
+  elements lost, another number of columns), listed first: before a commit it is fixed, or
+  recorded and explained in the commit's message (a soundness fix may honestly turn NN into
+  ⊤); a loss left unrecorded shows again at every run;
+- **more precise**, listed; **not recorded** yet, counted.
+
+`--precision-update` rewrites the file from the run, losses included: the claims of the
+queries it judged; the entries of the tests it deselected (`-k`, `-m`) and of the files it
+didn't collect, kept; those of a test gone from a file it collected, or that judged nothing
+(skipped, bypassed), dropped. A run that stopped, or where a test errored, records nothing.
+
 ## The test database
 
 `support/suite.py` loads `fixtures/db/` once per session, statement by statement:
@@ -339,7 +360,9 @@ named `sqlforge_tests` (its schemas are dropped and recreated). `--seed`, `--dat
 `--fuzz` set the random data and the generated queries.
 
 A failure is an unsound claim or a part that broke; the engine's open gaps are the precision
-report's (section "Precision"). The end of a run lists what changed since
+report's (section "Precision"). A commit that changes a claim carries its precision file:
+the same command with `--precision-update`, then `git diff tests/precision` shows each
+claim that changed. The end of a run lists what changed since
 the last run of the same branch on the same server version (`.pytest_cache/`): report those
 changes, not the raw count. The `functions` marker sets apart the tests that need knowledge of
 functions (`-m "not functions"` for the core only).
