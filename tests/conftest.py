@@ -196,6 +196,10 @@ def _container(request: pytest.FixtureRequest) -> str:
 _outcomes: dict[str, str] = {}
 # each precision test's verdict (claims.KINDS, PERFECT or UNSOUND) and claims
 _precision: dict[str, tuple[str, str]] = {}
+# each expectation checked on data, what it allows that no run showed, and the number
+# of outcomes it declares no run can show
+_unwitnessed: dict[str, list[str]] = {}
+_unwitnessable: dict[str, int] = {}
 # a test that errored judged nothing: --precision-update must not drop its entry
 _errors: set[str] = set()
 
@@ -213,6 +217,12 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
             str(recorded["precision"]),
             str(recorded["claims"]),
         )
+    # test_expect.py's: the outcomes an expectation allows that no run showed, and those
+    # it declares no run can show
+    unshown = recorded.get("unwitnessed")
+    if report.when == "call" and isinstance(unshown, list):
+        _unwitnessed[report.nodeid] = [str(item) for item in unshown]
+        _unwitnessable[report.nodeid] = int(str(recorded.get("unwitnessable", 0)))
 
 
 # the run's claims against those of the precision file, by change (claims.compare, "new",
@@ -359,6 +369,32 @@ def _precision_against_file(w: pytest.TerminalReporter) -> None:
         w.line(line)
 
 
+def _witness_report(w: pytest.TerminalReporter) -> None:
+    """the expectations that allow an outcome no run showed, by kind, then each:
+    app/alice/chess::game_state: column 2: ⊤ without a NULL"""
+    w.section("expectations without a witness")
+    loose = {nodeid: items for nodeid, items in _unwitnessed.items() if items}
+    w.line(
+        f"{len(loose)} of {len(_unwitnessed)} expectations allow an outcome no run "
+        "showed (a loose expectation, or data that never reach the case)"
+    )
+    declared = sum(_unwitnessable.values())
+    w.line(
+        f"{declared} outcomes declared unwitnessable (-- unwitnessable:, README.md), in "
+        f"{sum(1 for n in _unwitnessable.values() if n)} expectations"
+    )
+    # "column 2: ⊤ without a NULL" counts as "⊤ without a NULL"
+    kinds = Counter(
+        item.split(": ", 1)[1] for items in loose.values() for item in items
+    )
+    for kind, n in sorted(kinds.items()):
+        w.line(f"  {kind}: {n}")
+    for nodeid, items in sorted(loose.items())[:30]:
+        w.line(f"  {_query(nodeid)}: {'; '.join(items)}")
+    if len(loose) > 30:
+        w.line(f"  ... and {len(loose) - 30} more (the JUnit report's properties)")
+
+
 def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
     if not _outcomes:
         return
@@ -388,6 +424,8 @@ def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
     if _precision:
         _precision_table(w)
         _precision_against_file(w)
+    if _unwitnessed:
+        _witness_report(w)
     w.section(f"compared with the last run on {branch}")
     if not last:
         w.line(f"first run on {branch}: saved as the baseline")

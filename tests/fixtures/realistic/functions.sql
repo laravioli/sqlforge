@@ -234,6 +234,7 @@ SELECT p.id, p.price FROM app.products p WHERE round(p.price) >= 10;
 
 -- name: funcs_058 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'admin@x')
 SELECT u.id, u.email FROM app.users u WHERE u.email ~ '^admin@';
 
 -- name: funcs_059 :many
@@ -242,6 +243,7 @@ SELECT u.id, u.settings FROM app.users u WHERE jsonb_typeof(u.settings) = 'objec
 
 -- name: funcs_060 :many
 -- expect: NN ⊤
+-- witness: INSERT INTO app.users (id, email, settings) VALUES (1, 'a@x', '{"theme": "dark"}')
 SELECT u.id, u.settings ->> 'theme' AS theme FROM app.users u;
 
 -- name: funcs_061 :many
@@ -250,31 +252,38 @@ SELECT u.id, coalesce(u.settings ->> 'theme', 'light') AS theme FROM app.users u
 
 -- name: funcs_062 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.users (id, email, settings) VALUES (1, 'a@x', '{"theme": "dark"}')
 SELECT u.id, u.settings ->> 'theme' AS theme FROM app.users u WHERE u.settings ->> 'theme' IS NOT NULL;
 
 -- name: funcs_063 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.users (id, email, settings) VALUES (1, 'a@x', '{"age": 31}')
 -- note: JSON: ->> 'age' = '31' sets the key, so -> 'age' is set too; the engine reads no JSON facts
 SELECT u.id, u.settings -> 'age' AS age FROM app.users u WHERE u.settings ->> 'age' = '31';
 
 -- name: funcs_064 :many
 -- expect: NN ⊤
+-- witness: INSERT INTO app.users (id, email, settings) VALUES (1, 'a@x', '{"age": null}'), (2, 'b@x', '{"age": 3}')
 SELECT u.id, (u.settings ->> 'age')::int AS age FROM app.users u WHERE u.settings ? 'age';
 
 -- name: funcs_065 :many
 -- expect: NN ⊤
+-- witness: INSERT INTO app.users (id, email, settings) VALUES (1, 'a@x', '{"theme": "dark"}')
 SELECT u.id, u.settings #>> '{theme}' AS theme FROM app.users u;
 
 -- name: funcs_066 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.users (id, email, settings) VALUES (1, 'a@x', '{"theme": "dark"}')
 SELECT u.id, u.settings FROM app.users u WHERE u.settings ->> 'theme' = 'dark';
 
 -- name: funcs_067 :many
 -- expect: NN ⊤
+-- witness: INSERT INTO app.events (kind, happened_at, payload) VALUES ('k', now(), '{"items": [1]}')
 SELECT e.id, e.payload -> 'items' AS items FROM app.events e WHERE e.payload IS NOT NULL;
 
 -- name: funcs_068 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.events (kind, happened_at, payload) VALUES ('k', now(), '{"items": [1]}')
 -- note: JSON: ? 'items' keeps the rows that have the key; the engine reads no JSON facts
 SELECT e.id, jsonb_array_length(e.payload -> 'items') AS n FROM app.events e WHERE e.payload ? 'items';
 
@@ -384,6 +393,7 @@ SELECT r.product_id, round(avg(r.rating), 1) AS rating FROM app.reviews r WHERE 
 
 -- name: funcs_095 :many
 -- expect: NN ⊤
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.orders (user_id, status, total, created_at) VALUES (1, 'paid', 10, now())
 SELECT o.user_id, max(o.total) FILTER (WHERE o.status = 'paid') AS best_paid FROM app.orders o GROUP BY o.user_id;
 
 -- name: funcs_096 :many
@@ -512,6 +522,8 @@ SELECT (SELECT count(*) FROM app.users) AS users, (SELECT count(*) FROM app.orde
 
 -- name: funcs_127 :many
 -- expect: ⊤
+-- witness:
+-- witness_params: '{NULL}'
 SELECT x.id FROM unnest(:p1::bigint[]) AS x(id);
 
 -- name: funcs_128 :many
@@ -568,6 +580,7 @@ SELECT u.id, e.key, e.value FROM app.users u, jsonb_each(u.settings) AS e;
 
 -- name: funcs_141 :many
 -- expect: NN NN ⊤
+-- witness: INSERT INTO app.users (id, email, settings) VALUES (1, 'a@x', '{"a": null}')
 SELECT u.id, e.key, e.value FROM app.users u CROSS JOIN LATERAL jsonb_each_text(u.settings) AS e;
 
 -- name: funcs_142 :many
@@ -576,22 +589,27 @@ SELECT u.id, k FROM app.users u, jsonb_object_keys(u.settings) AS k;
 
 -- name: funcs_143 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.users (id, email, settings) VALUES (1, 'a@x', '{"theme": "dark"}')
 SELECT u.id, u.settings FROM app.users u, jsonb_object_keys(u.settings) AS k WHERE k = 'theme';
 
 -- name: funcs_144 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.events (kind, happened_at, payload) VALUES ('k', now(), '{"items": [1]}')
 SELECT e.id, item FROM app.events e, jsonb_array_elements(e.payload -> 'items') AS item;
 
 -- name: funcs_145 :many
 -- expect: NN ⊤
+-- witness: INSERT INTO app.events (kind, happened_at, payload) VALUES ('k', now(), '{"items": [{"sku": "a"}, {}]}')
 SELECT e.id, item ->> 'sku' AS sku FROM app.events e, jsonb_array_elements(e.payload -> 'items') AS item;
 
 -- name: funcs_146 :many
 -- expect: NN ⊤
+-- witness: INSERT INTO app.events (kind, happened_at, payload) VALUES ('k', now(), '{"items": [{"sku": "a"}, {}]}')
 SELECT e.id, item.value ->> 'sku' AS sku FROM app.events e CROSS JOIN LATERAL jsonb_array_elements(e.payload -> 'items') AS item;
 
 -- name: funcs_147 :many
 -- expect: NN ⊤
+-- witness: INSERT INTO app.events (kind, happened_at, payload) VALUES ('k', now(), '{"items": [{"qty": 1}, {"qty": null}]}')
 SELECT e.id, (item ->> 'qty')::int AS qty FROM app.events e, jsonb_array_elements(e.payload -> 'items') AS item WHERE item ? 'qty';
 
 -- name: funcs_148 :many
@@ -600,6 +618,8 @@ SELECT x FROM jsonb_array_elements_text('["a", null]'::jsonb) AS x;
 
 -- name: funcs_149 :many
 -- expect: ⊤ ⊤
+-- witness:
+-- witness_params: '[{"a": 1, "b": "x"}, {}]'
 SELECT r.a, r.b FROM jsonb_to_recordset(:p1::jsonb) AS r(a int, b text);
 
 -- name: funcs_150 :many
@@ -637,6 +657,7 @@ SELECT u.id, jsonb_object_keys(u.settings) AS k FROM app.users u;
 
 -- name: funcs_158 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.events (kind, happened_at, payload) VALUES ('k', now(), '{"items": [1]}')
 SELECT e.id, jsonb_array_elements(e.payload -> 'items') AS item FROM app.events e;
 
 -- name: funcs_159 :many

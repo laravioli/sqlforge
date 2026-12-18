@@ -61,6 +61,7 @@ SELECT t.a, t.b FROM pz.t t WHERE GREATEST(t.a, t.b) IS NULL;
 
 -- name: b_nullif_isnull :many
 -- expect: ⊤
+-- witness: INSERT INTO pz.t (id, c, s2, g, rn, a) VALUES (1, 1, 'x', true, ROW(1, 'a'), 7)
 -- note: NULLIF(t.a, 7) is NULL on t.a = 7 too
 SELECT t.a FROM pz.t t WHERE NULLIF(t.a, 7) IS NULL;
 
@@ -83,6 +84,7 @@ SELECT x.v FROM (SELECT (SELECT max(u.a) FROM pz.u u) AS v FROM pz.t t) x WHERE 
 
 -- name: q_sub_comp_outer :many
 -- expect: ⊤
+-- witness: INSERT INTO pz.t (id, c, s2, g, rn) VALUES (1, 1, 'x', true, ROW(1, 'a')); INSERT INTO pz.u (id, r) VALUES (1, ROW(NULL, NULL))
 -- note: the subquery's row may be ROW(NULL, NULL), which IS NULL
 SELECT x.v FROM (SELECT (SELECT u.r FROM pz.u u ORDER BY u.id LIMIT 1) AS v FROM pz.t t) x WHERE x.v IS NULL;
 

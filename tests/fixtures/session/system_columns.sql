@@ -49,7 +49,8 @@ SELECT (u).ctid FROM users u;
 SELECT (SELECT ctid FROM (SELECT 1 AS x) s) FROM users;
 
 -- name: sc_correlated_where :many
--- expect: NN
+-- expect: ⊥
+-- note: o.tableoid is public.orders' oid and u.tableoid public.users': never equal, so EXISTS never holds (corrected 2026-12-17, was NN)
 SELECT u.id FROM users u WHERE EXISTS (SELECT 1 FROM orders o WHERE o.tableoid = u.tableoid);
 
 -- name: sc_derived_column :many

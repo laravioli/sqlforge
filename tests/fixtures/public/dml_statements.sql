@@ -4,6 +4,8 @@
 
 -- name: d01_insert_user :many
 -- expect: NN NN ⊤ NN
+-- witness:
+-- witness_params: 'n', 'a@x'
 -- engine: bypass
 INSERT INTO users (name, email) VALUES (:p1, :p2)
 RETURNING id, name, email, created_at;
@@ -74,6 +76,8 @@ RETURNING CASE WHEN shipped_at IS NULL THEN 'waiting' ELSE 'shipped' END AS stat
 
 -- name: d11_insert_returning_scalar_subquery :many
 -- expect: NN ⊤
+-- unwitnessable: column 2: ⊤ without a NULL
+-- note: the NULL needs the author inserted by a concurrent transaction that commits after the INSERT's snapshot and before its foreign-key check: READ COMMITTED's check sees the author, the RETURNING subquery's snapshot doesn't
 -- engine: bypass
 INSERT INTO posts (author_id, title) VALUES (:p1, :p2)
 RETURNING id, (SELECT u.name FROM users u WHERE u.id = posts.author_id) AS author_name;
@@ -104,6 +108,10 @@ RETURNING id, kind, at, data;
 
 -- name: d16_insert_domain_not_null :many
 -- expect: NN NN ⊤
+-- witness:
+-- witness_params: 'a', 'red'
+-- witness:
+-- witness_params: 'a', NULL
 -- note: :p1 takes the column's type, the domain label_nn, whose input function refuses a NULL at Bind (domain_in, domain_recv)
 -- engine: bypass
 INSERT INTO tags (label, color) VALUES (:p1, :p2) RETURNING id, label, color;
@@ -136,6 +144,8 @@ RETURNING id, :p3::text AS tag, author_id, created_at;
 
 -- name: u01_update_email :many
 -- expect: NN NN ⊤ NN
+-- witness: INSERT INTO users (id, name) VALUES (1, 'n')
+-- witness_params: 'b@x', 1
 -- note: users_touch (BEFORE UPDATE) sets updated_at to now()
 -- engine: bypass
 UPDATE users SET email = :p1 WHERE id = :p2
@@ -162,6 +172,7 @@ RETURNING o.id, o.buyer_id, u.email, u.name;
 
 -- name: u05_update_from_narrowing :many
 -- expect: NN NN NN
+-- witness: INSERT INTO users (id, name, email, age) VALUES (1, 'n', 'a@x', 30); INSERT INTO orders (user_id, buyer_id) VALUES (1, 1)
 -- engine: bypass
 UPDATE orders o SET status = 'vip' FROM users u
 WHERE u.id = o.buyer_id AND u.email IS NOT NULL AND u.age > 18
@@ -185,6 +196,8 @@ RETURNING c.id, p.title, u.name;
 
 -- name: u08_update_returning_exprs :many
 -- expect: NN ⊤ NN NN
+-- witness: INSERT INTO products (id, sku, name, price) VALUES (1, 's', 'n', NULL)
+-- witness_params: 1
 -- engine: bypass
 UPDATE products SET price = price * 1.1 WHERE id = :p1
 RETURNING id, price, coalesce(stock, 0) AS stock, price IS NULL AS unpriced;
@@ -229,6 +242,9 @@ RETURNING token, user_id, ip;
 
 -- name: u15_update_from_cte :many
 -- expect: NN NN ⊤
+-- unwitnessable: column 3: ⊤ without a value
+-- note: the value needs a concurrent UPDATE setting shipped_at, done while this UPDATE waits on the row: READ COMMITTED re-checks s.id = o.id on the new row (EvalPlanQual), not the CTE's filter
+-- witness: INSERT INTO orders (user_id, status) VALUES (1, 'pending')
 -- engine: bypass
 WITH stale AS (SELECT id FROM orders WHERE shipped_at IS NULL AND status = 'pending')
 UPDATE orders o SET status = 'stale' FROM stale s WHERE s.id = o.id
@@ -264,6 +280,7 @@ DELETE FROM sessions WHERE token = :p1 RETURNING user_id, ip;
 
 -- name: x02_delete_where_not_null :many
 -- expect: NN NN NN ⊤
+-- witness: INSERT INTO users (id, name, email, age, bio) VALUES (1, 'n', 'a@x', 30, NULL)
 -- engine: bypass
 DELETE FROM users WHERE email IS NOT NULL AND age IS NOT NULL
 RETURNING id, email, age, bio;
@@ -275,6 +292,7 @@ DELETE FROM comments WHERE created_at < now() - interval '30 days' RETURNING *;
 
 -- name: x04_delete_using :many
 -- expect: NN ⊤ ⊤ ⊤
+-- witness: INSERT INTO products (id, sku, name) VALUES (1, 's', 'n'); INSERT INTO orders (id, user_id, status, total, note) VALUES (1, 1, 'cancelled', NULL, NULL), (2, 1, 'cancelled', 5, 'n'); INSERT INTO order_items (order_id, product_id, qty, price) VALUES (1, 1, 1, NULL), (2, 1, 1, 5)
 -- engine: bypass
 DELETE FROM order_items oi USING orders o
 WHERE o.id = oi.order_id AND o.status = 'cancelled'
@@ -361,6 +379,9 @@ RETURNING merge_action(), p.id, p.price, s.price;
 
 -- name: m03_merge_by_source :many
 -- expect: NN NN NN ⊤ ⊤
+-- unwitnessable: column 4: ⊤ without a NULL
+-- unwitnessable: column 5: ⊤ without a NULL
+-- note: u is NULL only through a concurrent UPDATE of the session's user_id, done while the MERGE waits on the row: READ COMMITTED re-checks it (EvalPlanQual), it no longer matches its source row, and WHEN NOT MATCHED BY SOURCE runs
 -- engine: bypass
 -- requires: pg18
 MERGE INTO sessions t USING users u ON t.user_id = u.id
@@ -426,6 +447,8 @@ RETURNING oi.order_id, oi.price, o.status, o.total;
 
 -- name: c01_signup :many
 -- expect: NN ⊤ ⊤
+-- witness:
+-- witness_params: 'n', 'a@x', 'd'
 -- engine: bypass
 WITH new_user AS (
     INSERT INTO users (name, email) VALUES (:p1, :p2) RETURNING id, email
@@ -439,6 +462,8 @@ FROM new_user u JOIN new_profile p ON p.user_id = u.id;
 
 -- name: c02_order_with_items :many
 -- expect: NN ⊤ NN NUL
+-- witness: INSERT INTO products (id, sku, name) VALUES (1, 's', 'n')
+-- witness_params: 1, NULL, 1
 -- note: order_items.price is left out and has no default
 -- engine: bypass
 WITH o AS (
@@ -470,6 +495,7 @@ SELECT id, published_at, body FROM gone;
 
 -- name: c05_update_then_left_join :many
 -- expect: NN NN ⊤ ⊤
+-- witness: INSERT INTO users (id, name, email) VALUES (1, 'n', 'a@x'); INSERT INTO orders (user_id, status, buyer_id) VALUES (1, 'paid', 1), (1, 'paid', NULL)
 -- note: shipped_at is set to now()
 -- engine: bypass
 WITH shipped AS (
@@ -519,6 +545,8 @@ SELECT count(*) AS n, max(price) AS max_price, sum(stock) AS total_stock FROM up
 
 -- name: c12_insert_comment_then_join :many
 -- expect: NN NN ⊤
+-- witness: INSERT INTO users (id, name) VALUES (1, 'n'); INSERT INTO posts (id, author_id, title) VALUES (1, 1, 't')
+-- witness_params: 1, 1, 'c'
 -- engine: bypass
 WITH ins AS (
     INSERT INTO comments (post_id, author_id, content) VALUES (:p1, :p2, :p3)
@@ -529,6 +557,9 @@ FROM ins i JOIN posts p ON p.id = i.post_id LEFT JOIN users u ON u.id = i.author
 
 -- name: c13_select_cte_then_update :many
 -- expect: NN NN ⊤
+-- unwitnessable: column 3: ⊤ without a NULL
+-- note: the NULL needs a concurrent UPDATE setting tags to NULL, done while this UPDATE waits on the row: READ COMMITTED re-checks id IN (...) on the new row (EvalPlanQual), not the CTE's filter
+-- witness: INSERT INTO users (id, name) VALUES (1, 'n'); INSERT INTO posts (author_id, title, tags) VALUES (1, 't', '{pg}')
 -- engine: bypass
 WITH tagged AS (SELECT id FROM posts WHERE 'pg' = ANY(tags))
 UPDATE posts SET views = views + 1 WHERE id IN (SELECT id FROM tagged)
@@ -552,6 +583,7 @@ FROM u;
 
 -- name: c16_move_to_audit :many
 -- expect: NN NN NN
+-- witness: INSERT INTO orders (user_id, status, total) VALUES (1, 'cancelled', 5)
 -- note: row_id is orders.id; payload is to_jsonb(total) of a total the WHERE keeps not NULL
 -- engine: bypass
 WITH moved AS (
@@ -607,6 +639,7 @@ UPDATE post_titles SET title = upper(title) WHERE id = :p1 RETURNING id, title, 
 
 -- name: v03_delete_from_view :many
 -- expect: NN NN NN ⊤
+-- witness: INSERT INTO users (id, name, email, age, bio) VALUES (1, 'n', 'a@x', 40, 'b'), (2, 'm', NULL, 40, 'b')
 -- engine: bypass
 DELETE FROM active_users WHERE age > 30 RETURNING id, bio, age, email;
 
@@ -804,6 +837,7 @@ INSERT INTO tags (label) SELECT 'x' FROM generate_series(1, 2) RETURNING id, lab
 
 -- name: e11_recursive_with_dml :many
 -- expect: NN
+-- witness: INSERT INTO users (id, name) VALUES (1, 'n'); INSERT INTO sessions (user_id, expires_at) VALUES (1, now())
 -- engine: bypass
 WITH RECURSIVE r AS (SELECT 1 AS n) DELETE FROM sessions RETURNING token;
 
@@ -929,6 +963,8 @@ RETURNING p.id, x.stock;
 
 -- name: p05_batch_insert_unnest :many
 -- expect: NN NN ⊤
+-- witness:
+-- witness_params: '{1,2}', '{a,b}', '{n,m}', '{NULL,5}'
 -- engine: bypass
 INSERT INTO products (id, sku, name, price)
 SELECT * FROM unnest(:p1::int[], :p2::text[], :p3::text[], :p4::numeric[])
@@ -1134,6 +1170,8 @@ RETURNING a.bio, p.title;
 
 -- name: q27_delete_not_valid_not_null :many
 -- expect: NN ⊤
+-- witness: INSERT INTO legacy VALUES (5, 'c')
+-- witness_params: 5
 -- engine: bypass
 -- requires: pg18
 DELETE FROM legacy WHERE id = :p1 RETURNING id, code;

@@ -57,6 +57,8 @@ ORDER BY g.pub_date DESC;
 
 -- name: game_state :one
 -- expect: NN ⊤ ⊤
+-- witness: INSERT INTO game (id, game_id, clock) VALUES (1, 'g1', NULL)
+-- witness_params: 'g1'
 SELECT g.status, g.moves, g.clock FROM game g WHERE g.game_id = :game_id;
 
 -- name: most_active :many

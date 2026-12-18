@@ -24,6 +24,7 @@ SELECT id, t1.k, t2.k FROM t1 FULL JOIN t2 USING (id);
 
 -- name: using_two_columns :many
 -- expect: NN NN NN ⊤ NN ⊤ NN ⊤ NN ⊤ NN ⊤ NN ⊤ NN ⊤ NN ⊤
+-- witness: INSERT INTO t1 VALUES (1, 1, 1, NULL, true, NULL, 'a', NULL, '2024-01-01', NULL); INSERT INTO t2 VALUES (1, 1, 1, NULL, true, NULL, 'a', NULL, '2024-01-01', NULL)
 SELECT * FROM t1 JOIN t2 USING (id, k);
 
 -- name: using_chain :many
@@ -37,6 +38,7 @@ SELECT * FROM t1 JOIN (SELECT id, s1 AS name FROM t2) AS s USING (id);
 
 -- name: natural_join :many
 -- expect: NN NN NN NN ⊤ NN ⊤ NN NN ⊤
+-- witness: INSERT INTO t1 VALUES (1, 1, 1, NULL, true, NULL, 'a', 'x', '2024-01-01', NULL); INSERT INTO t1 VALUES (2, 1, 1, 5, true, false, 'a', 'x', '2024-01-01', '2024-01-01'); INSERT INTO t2 VALUES (1, 1, 1, NULL, true, NULL, 'a', 'x', '2024-01-01', NULL); INSERT INTO t2 VALUES (2, 1, 1, NULL, true, NULL, 'a', 'x', '2024-01-01', NULL)
 -- note: the common columns id, k and s2 are equal, so not NULL
 -- note: NATURAL: the columns both sides have, in the left side's order
 SELECT * FROM t1 NATURAL JOIN (SELECT id, k, s2 FROM t2) AS s;

@@ -139,6 +139,7 @@ SELECT ROW(t1.a, t1.b) = (SELECT t2.a, t2.b FROM pz.t2 WHERE t2.id = t1.id) AS c
 
 -- name: probe_034 :many
 -- expect: NN
+-- witness: INSERT INTO pz.t1 (id, a, b, d) VALUES (1, 1, 1, 'd'); INSERT INTO pz.t2 (id, a, b, n) VALUES (1, 1, 1, 1)
 SELECT t1.id FROM pz.t1 WHERE ROW(t1.a, t1.b) = (SELECT t2.a, t2.b FROM pz.t2 WHERE t2.id = t1.id);
 
 -- name: probe_035 :many
@@ -233,6 +234,7 @@ SELECT t1.a FROM pz.t1 WHERE ROW(t1.a, t1.b)::pz.pair IN (SELECT t2.a, t2.b FROM
 
 -- name: probe_057 :many
 -- expect: ⊤
+-- witness: INSERT INTO pz.t1 (id, a, b, d, p) VALUES (1, NULL, 2, 'd', ROW(1, 2))
 SELECT t1.a FROM pz.t1 WHERE t1.p IN (ROW(t1.a, t1.b)::pz.pair, ROW(1, 2)::pz.pair);
 
 -- name: probe_058 :many
@@ -253,6 +255,7 @@ SELECT t2.m::text AS c FROM pz.t2 WHERE t2.m > 'sad'::pz.mood;
 
 -- name: probe_062 :many
 -- expect: ⊤
+-- witness: INSERT INTO pz.t1 (id, b, d, ts) VALUES (1, 1, 'd', now())
 SELECT t1.ts::date AS d FROM pz.t1 WHERE t1.ts::date = CURRENT_DATE OR t1.ts IS NULL;
 
 -- name: probe_063 :many

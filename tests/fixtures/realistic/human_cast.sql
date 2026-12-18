@@ -171,6 +171,8 @@ SELECT o.id, o.coupon FROM app.orders o WHERE o.coupon = ANY(:p1::text[]);
 
 -- name: cast_042 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.orders (id, user_id, status, total, created_at) VALUES (1, 1, 'new', 10, now())
+-- witness_params: '{1}', 5
 SELECT o.id, o.total FROM app.orders o WHERE o.id = ANY(:p1::bigint[]) AND o.total >= :p2::numeric;
 
 -- name: cast_043 :many
@@ -191,10 +193,14 @@ SELECT u.id, u.deleted_at FROM app.users u WHERE u.deleted_at > now() - (:p1::in
 
 -- name: cast_047 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.events (kind, happened_at, state) VALUES ('k', now(), 'new')
+-- witness_params: 'new'
 SELECT e.id, e.state FROM app.events e WHERE e.state = :p1::app.order_state;
 
 -- name: cast_048 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.events (kind, happened_at, state) VALUES ('k', now(), 'new')
+-- witness_params: '{new}'
 SELECT e.id, e.state FROM app.events e WHERE e.state::text = ANY(:p1::text[]);
 
 -- name: cast_049 :many
@@ -203,18 +209,23 @@ SELECT e.id, e.user_id FROM app.events e WHERE e.user_id = COALESCE(:p1::bigint,
 
 -- name: cast_050 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.events (kind, happened_at, amount_txt) VALUES ('k', now(), '150')
 SELECT e.id, e.amount_txt FROM app.events e WHERE e.amount_txt::numeric > 100;
 
 -- name: cast_051 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.events (kind, happened_at, amount_txt) VALUES ('k', now(), '5')
+-- witness_params: 1, 10
 SELECT e.id, e.amount_txt::numeric AS amount FROM app.events e WHERE e.amount_txt::numeric BETWEEN :p1 AND :p2;
 
 -- name: cast_052 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.events (kind, happened_at, day_txt) VALUES ('k', now(), CURRENT_DATE::text)
 SELECT e.id, e.day_txt::date AS day FROM app.events e WHERE e.day_txt::date >= CURRENT_DATE - 30;
 
 -- name: cast_053 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.events (kind, happened_at, day_txt) VALUES ('k', now(), '2026-01-01')
 SELECT e.id, e.day_txt FROM app.events e WHERE e.day_txt::date IN ('2026-01-01', '2026-06-01');
 
 -- name: cast_054 :many
@@ -223,14 +234,17 @@ SELECT e.id, e.score::int AS score FROM app.events e WHERE e.score::int <> 0;
 
 -- name: cast_055 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.addresses (user_id, zip, country) VALUES (1, '75001', 'fr')
 SELECT u.id, a.zip::int AS zip FROM app.users u JOIN app.addresses a ON a.user_id = u.id WHERE a.zip ~ '^[0-9]{5}$';
 
 -- name: cast_056 :many
 -- expect: NN ⊤
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.addresses (user_id, city, zip, country) VALUES (1, 'Paris', '75001', 'fr')
 SELECT u.id, a.city FROM app.users u LEFT JOIN app.addresses a ON a.user_id = u.id AND a.zip::text LIKE '75%';
 
 -- name: cast_057 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.addresses (user_id, zip, country) VALUES (1, '75001', 'fr')
 SELECT u.id, a.zip FROM app.users u JOIN app.addresses a ON a.user_id::text = u.id::text WHERE a.zip::text LIKE '75%';
 
 -- name: cast_058 :many
@@ -251,10 +265,12 @@ SELECT e.id, e.payload FROM app.events e WHERE e.payload::text <> '{}';
 
 -- name: cast_062 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.events (kind, happened_at, payload) VALUES ('k', now(), '{"age": 20}')
 SELECT e.id, e.payload FROM app.events e WHERE e.payload::jsonb ? 'age';
 
 -- name: cast_063 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.events (kind, happened_at, payload) VALUES ('k', now(), '{"active": true}')
 SELECT e.id, e.payload FROM app.events e WHERE e.payload @> '{"active": true}'::jsonb;
 
 -- name: cast_064 :many
@@ -271,6 +287,7 @@ SELECT u.id, u.tags FROM app.users u WHERE u.tags::text[] @> ARRAY[:p1]::text[];
 
 -- name: cast_067 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x')
 SELECT u.id, u.created_at FROM app.users u WHERE u.created_at::date = CURRENT_DATE;
 
 -- name: cast_068 :many
@@ -279,18 +296,22 @@ SELECT o.id, o.total FROM app.orders o WHERE o.total::int % 2 = 0;
 
 -- name: cast_069 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.orders (user_id, status, created_at, coupon) VALUES (1, 'new', now(), 'welcome')
 SELECT o.id, o.coupon FROM app.orders o WHERE upper(o.coupon::text) = 'WELCOME';
 
 -- name: cast_070 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.events (kind, happened_at, amount_txt) VALUES ('k', now(), '150')
 SELECT e.id, CASE WHEN e.amount_txt::numeric >= 100 THEN 'big' WHEN e.amount_txt::numeric < 100 THEN 'small' END AS size FROM app.events e WHERE e.amount_txt IS NOT NULL;
 
 -- name: cast_071 :many
 -- expect: NN ⊤
+-- witness: INSERT INTO app.events (kind, happened_at, amount_txt) VALUES ('k', now(), '150')
 SELECT e.id, CASE WHEN e.amount_txt::numeric >= 100 THEN 'big' WHEN e.amount_txt::numeric < 100 THEN 'small' END AS size FROM app.events e;
 
 -- name: cast_072 :many
 -- expect: NN ⊤
+-- witness: INSERT INTO app.events (kind, happened_at, amount_txt) VALUES ('k', now(), '5')
 SELECT e.id, NULLIF(e.amount_txt, '')::numeric AS amount FROM app.events e;
 
 -- name: cast_073 :many
@@ -327,6 +348,7 @@ SELECT e.id, e.day_txt::date IS NULL AS no_day FROM app.events e;
 
 -- name: cast_081 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.events (kind, happened_at, day_txt) VALUES ('k', now(), '2026-01-01')
 SELECT e.id, e.day_txt FROM app.events e WHERE e.day_txt::date IS NOT NULL;
 
 -- name: cast_082 :many
@@ -335,6 +357,7 @@ SELECT e.id, e.day_txt FROM app.events e WHERE e.day_txt::date IS NULL;
 
 -- name: cast_083 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.events (kind, happened_at, day_txt) VALUES ('k', now(), '2026-01-01')
 SELECT d.id, d.day FROM (SELECT e.id, e.day_txt::date AS day FROM app.events e) d WHERE d.day IS NOT NULL;
 
 -- name: cast_084 :many
@@ -343,10 +366,12 @@ SELECT d.id, d.day FROM (SELECT e.id, e.day_txt::date AS day FROM app.events e) 
 
 -- name: cast_085 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.events (kind, happened_at, amount_txt) VALUES ('k', now(), '5')
 WITH amounts AS (SELECT e.id, e.amount_txt::numeric AS amount FROM app.events e) SELECT a.id, a.amount FROM amounts a WHERE a.amount > 0;
 
 -- name: cast_086 :many
 -- expect: NN ⊤
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.events (kind, happened_at, user_id, amount_txt) VALUES ('k', now(), 1, '5')
 WITH amounts AS (SELECT e.user_id, sum(e.amount_txt::numeric) AS total FROM app.events e GROUP BY e.user_id) SELECT u.id, a.total FROM app.users u LEFT JOIN amounts a ON a.user_id = u.id;
 
 -- name: cast_087 :many
@@ -391,6 +416,7 @@ SELECT e.id, e.price = ROW(10, 'USD')::app.money_amount AS is_ten FROM app.event
 
 -- name: cast_097 :many
 -- expect: NN
+-- witness: INSERT INTO app.events (kind, happened_at, price) VALUES ('k', now(), ROW(10, 'USD'))
 SELECT e.id FROM app.events e WHERE e.price IN (ROW(10, 'USD')::app.money_amount, ROW(5, 'EUR')::app.money_amount);
 
 -- name: cast_098 :many
@@ -407,14 +433,17 @@ SELECT e.id, e.payload::text AS raw FROM app.events e WHERE e.payload IS NOT NUL
 
 -- name: cast_101 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.events (kind, happened_at, payload) VALUES ('k', now(), '{"age": 20}')
 SELECT e.id, (e.payload->>'age')::int AS age FROM app.events e WHERE (e.payload->>'age')::int >= 18;
 
 -- name: cast_102 :many
 -- expect: NN ⊤
+-- witness: INSERT INTO app.events (kind, happened_at, payload) VALUES ('k', now(), '{"active": true}')
 SELECT e.id, (e.payload->>'active')::boolean AS active FROM app.events e;
 
 -- name: cast_103 :many
 -- expect: NN
+-- witness: INSERT INTO app.events (kind, happened_at, payload) VALUES ('k', now(), '{"active": true}')
 SELECT e.id FROM app.events e WHERE (e.payload->>'active')::boolean;
 
 -- name: cast_104 :many
@@ -456,6 +485,7 @@ SELECT 'app.users'::regclass::oid AS oid;
 
 -- name: cast_113 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x')
 SELECT u.id, u.email::app.email_addr AS email FROM app.users u;
 
 -- name: cast_114 :many

@@ -18,6 +18,7 @@ SELECT o.id, a.city FROM app.orders o JOIN app.users u ON u.id = o.user_id LEFT 
 
 -- name: general_004 :many
 -- expect: NN NN NN
+-- witness: INSERT INTO app.products (id, sku, title) VALUES (1, 's', 't'); INSERT INTO app.reviews (product_id, rating) VALUES (1, 5)
 SELECT p.id, p.title, r.rating FROM app.products p LEFT JOIN app.reviews r ON r.product_id = p.id WHERE r.rating >= 4;
 
 -- name: general_005 :many
@@ -33,7 +34,9 @@ SELECT p.id, p.title FROM app.products p WHERE NOT EXISTS (SELECT 1 FROM app.rev
 SELECT r.id, p.title FROM app.reviews r RIGHT JOIN app.products p ON p.id = r.product_id;
 
 -- name: general_008 :many
--- expect: ⊤ ⊤
+-- expect: NN ⊤
+-- note: orders.user_id is a NOT NULL foreign key to users: every order meets its user, so the join never pads the user side (corrected 2026-12-17, was ⊤ ⊤)
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'), (2, 'b@x'); INSERT INTO app.orders (user_id, status, created_at) VALUES (1, 'new', now())
 SELECT u.id AS uid, o.id AS oid FROM app.users u FULL JOIN app.orders o ON o.user_id = u.id;
 
 -- name: general_009 :many
@@ -78,10 +81,12 @@ SELECT o.id, sum(o.total) OVER (PARTITION BY o.user_id) AS user_total FROM app.o
 
 -- name: general_019 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.orders (user_id, status, created_at) SELECT 1, 'new', now() FROM generate_series(1, 6)
 SELECT x.user_id, x.n FROM (SELECT o.user_id, count(*) AS n FROM app.orders o GROUP BY o.user_id) x WHERE x.n > 5;
 
 -- name: general_020 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.orders (user_id, status, total, created_at) VALUES (1, 'paid', 10, now())
 WITH paid AS (SELECT o.* FROM app.orders o WHERE o.status = 'paid') SELECT p.id, p.total FROM paid p WHERE p.total IS NOT NULL;
 
 -- name: general_021 :many
@@ -109,7 +114,9 @@ SELECT p.id, p.price FROM app.products p WHERE p.price >= ALL (SELECT p2.price F
 SELECT p.id, p.price FROM app.products p WHERE p.price > ANY (SELECT i.unit_price FROM app.order_items i);
 
 -- name: general_027 :many
--- expect: NN ⊤
+-- expect: NN NN
+-- note: orders.user_id is a NOT NULL foreign key to users: the subquery always finds its user, whose email is NOT NULL (corrected 2026-12-17, was NN ⊤)
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.orders (user_id, status, created_at) VALUES (1, 'new', now())
 SELECT o.id, (SELECT u.email FROM app.users u WHERE u.id = o.user_id) AS email FROM app.orders o;
 
 -- name: general_028 :many
@@ -122,6 +129,7 @@ SELECT u.id, CASE WHEN u.deleted_at IS NOT NULL THEN 'deleted' WHEN u.is_admin T
 
 -- name: general_030 :many
 -- expect: NN ⊤
+-- witness: INSERT INTO app.products (id, sku, title, category) VALUES (1, 's', 't', 'books')
 SELECT p.id, CASE p.category WHEN 'books' THEN 0.05 WHEN 'food' THEN 0.1 END AS tax FROM app.products p;
 
 -- name: general_031 :many
@@ -162,6 +170,7 @@ SELECT r.id, r.rating FROM app.reviews r WHERE r.rating BETWEEN SYMMETRIC 5 AND 
 
 -- name: general_040 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.reviews (product_id, body) VALUES (1, 'great')
 SELECT r.id, r.body FROM app.reviews r WHERE r.body ILIKE '%great%' OR r.body ILIKE '%good%';
 
 -- name: general_041 :many
@@ -170,6 +179,7 @@ SELECT r.id, r.body FROM app.reviews r WHERE r.body NOT LIKE '%spam%';
 
 -- name: general_042 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'ADMIN@x')
 SELECT u.id, u.email FROM app.users u WHERE u.email ~* '^admin@';
 
 -- name: general_043 :many
@@ -178,6 +188,7 @@ SELECT u.id, u.tags FROM app.users u WHERE u.tags && :p1::text[];
 
 -- name: general_044 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.users (id, email, settings) VALUES (1, 'a@x', '{"beta": true}')
 SELECT u.id, u.settings FROM app.users u WHERE u.settings @> '{"beta": true}';
 
 -- name: general_045 :many
@@ -222,6 +233,8 @@ SELECT o.id, o.shipped_at FROM app.orders o WHERE (o.shipped_at, o.id) > (:p1, :
 
 -- name: general_055 :many
 -- expect: NN NN NN
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.addresses (user_id, city, zip, country) VALUES (1, 'Paris', '75001', 'FR')
+-- witness_params: 'Paris', '75001'
 SELECT a.user_id, a.city, a.zip FROM app.addresses a WHERE (a.city, a.zip) = (:p1, :p2);
 
 -- name: general_056 :many
@@ -282,6 +295,7 @@ SELECT o.id, o.total + 5 AS with_fee FROM app.orders o;
 
 -- name: general_070 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.orders (user_id, status, total, created_at) VALUES (1, 'refunded', 10, now())
 SELECT o.id, -o.total AS refund FROM app.orders o WHERE o.status = 'refunded' AND o.total IS NOT NULL;
 
 -- name: general_071 :many
@@ -310,6 +324,7 @@ SELECT o.id, o.total FROM app.orders o WHERE o.total > (SELECT avg(o2.total) FRO
 
 -- name: general_077 :many
 -- expect: NN
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.orders (id, user_id, status, created_at) VALUES (1, 1, 'new', now()); INSERT INTO app.products (id, sku, title) VALUES (1, 's', 't'); INSERT INTO app.order_items (order_id, product_id, qty, unit_price) VALUES (1, 1, 6, 1)
 SELECT o.id FROM app.orders o WHERE EXISTS (SELECT 1 FROM app.order_items i WHERE i.order_id = o.id AND i.qty > 5) AND o.coupon IS NULL;
 
 -- name: general_078 :many

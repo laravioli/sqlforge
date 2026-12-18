@@ -99,6 +99,7 @@ SELECT t.j FROM pz.t t WHERE t.j IS NULL;
 
 -- name: isnotnull_jsonb_key :many
 -- expect: ⊤
+-- witness: INSERT INTO pz.t (id, c, s2, g, rn, j) VALUES (1, 1, 'x', true, ROW(1, 'a'), '{"k": 1}')
 SELECT t.j ->> 'k' AS k FROM pz.t t WHERE t.j IS NOT NULL;
 
 -- name: isnotnull_enum :many
@@ -465,6 +466,7 @@ SELECT t.s FROM pz.t t WHERE ROW(t.a, t.s) IN (SELECT u.a, u.s FROM pz.u u);
 
 -- name: in_sub_correlated :many
 -- expect: NN
+-- witness: INSERT INTO pz.t (id, c, s2, g, rn, a) VALUES (1, 1, 'x', true, ROW(1, 'a'), 5); INSERT INTO pz.u (id, a) VALUES (101, 5)
 SELECT t.a FROM pz.t t WHERE t.a IN (SELECT u.a FROM pz.u u WHERE u.id = t.id + 100);
 
 -- name: any_array :many
@@ -577,6 +579,7 @@ SELECT t.arr FROM pz.t t WHERE t.arr && ARRAY[1, 2];
 
 -- name: contains_jsonb :many
 -- expect: NN
+-- witness: INSERT INTO pz.t (id, c, s2, g, rn, j) VALUES (1, 1, 'x', true, ROW(1, 'a'), '{"k": 1}')
 SELECT t.j FROM pz.t t WHERE t.j @> '{"k": 1}';
 
 -- name: contains_out :many

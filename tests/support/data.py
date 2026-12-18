@@ -178,10 +178,8 @@ class Generator:
                 return self.rng.choice(POOLS.get(t.name, ["NULL"])) + f"::{t.name}"
 
 
-def load(
-    db: Db, tables: list[Table], types: dict[int, Type], seed: int
-) -> dict[str, int]:
-    p_null = random.Random(seed).choice([0.1, 0.3, 0.6])
+def clear(db: Db, tables: list[Table]) -> None:
+    """the empty data set: every table emptied, but the FIXED ones"""
     names = ", ".join(t.qname for t in tables if (t.schema, t.name) not in FIXED)
     truncate = f"TRUNCATE {names} RESTART IDENTITY CASCADE"
     # autovacuum's ANALYZE of a table may deadlock with it: run it again
@@ -192,6 +190,13 @@ def load(
         except asyncpg.DeadlockDetectedError:
             if attempt == 2:
                 raise
+
+
+def load(
+    db: Db, tables: list[Table], types: dict[int, Type], seed: int
+) -> dict[str, int]:
+    p_null = random.Random(seed).choice([0.1, 0.3, 0.6])
+    clear(db, tables)
     keys: dict[tuple[str, str, str], list[str]] = {}
     counts = {}
     for t in tables:

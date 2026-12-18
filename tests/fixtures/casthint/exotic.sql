@@ -6,6 +6,7 @@ SELECT t.s IS JSON AS p FROM pz.t t;
 
 -- name: x_is_json_filter :many
 -- expect: NN
+-- witness: INSERT INTO pz.t (id, c, s2, g, rn, s) VALUES (1, 1, 'x', true, ROW(1, 'a'), '1')
 SELECT t.s FROM pz.t t WHERE t.s IS JSON;
 
 -- name: x_is_not_json_filter :many
@@ -62,14 +63,17 @@ SELECT t.s FROM pz.t t WHERE to_tsvector('simple', t.s) @@ to_tsquery('simple', 
 
 -- name: x_jsonpath_exists :many
 -- expect: NN
+-- witness: INSERT INTO pz.t (id, c, s2, g, rn, j) VALUES (1, 1, 'x', true, ROW(1, 'a'), '{"k": 1}')
 SELECT t.j FROM pz.t t WHERE t.j @? '$.k';
 
 -- name: x_jsonpath_match :many
 -- expect: NN
+-- witness: INSERT INTO pz.t (id, c, s2, g, rn, j) VALUES (1, 1, 'x', true, ROW(1, 'a'), '{"k": 1}')
 SELECT t.j FROM pz.t t WHERE t.j @@ '$.k == 1';
 
 -- name: x_jsonb_any_keys :many
 -- expect: NN
+-- witness: INSERT INTO pz.t (id, c, s2, g, rn, j) VALUES (1, 1, 'x', true, ROW(1, 'a'), '{"k": 1}')
 SELECT t.j FROM pz.t t WHERE t.j ?| ARRAY['k', 'z'];
 
 -- name: x_jsonb_all_keys_value :many

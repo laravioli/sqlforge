@@ -80,6 +80,7 @@ SELECT SUM(a) AS a FROM x HAVING SUM(a) > 3;
 
 -- name: qc_63 :many
 -- expect: ⊤
+-- witness: INSERT INTO x VALUES (NULL, 5)
 -- note: sum(a) is NULL on a group where every a is NULL
 -- note: sqlglot's qualify: SELECT SUM(x.a) AS c FROM x AS x HAVING SUM(x.b) > 3;
 SELECT SUM(a) AS c FROM x HAVING SUM(b) > 3;
@@ -705,6 +706,7 @@ SELECT * FROM y JOIN z USING(b, c);
 
 -- name: qc_1165 :many
 -- expect: NN NN
+-- witness: INSERT INTO y VALUES (2, 3); INSERT INTO z VALUES (2, 3)
 -- note: sqlglot's qualify: SELECT COALESCE(y.b, z.b) AS b, COALESCE(y.c, z.c) AS c FROM y AS y JOIN z AS z ON y.b = z.b AND y.c = z.c WHERE COALESCE(y.b, z.b) = 2 AND COALESCE(y.c, z.c) = 3;
 SELECT * FROM y JOIN z USING(b, c) WHERE b = 2 AND c = 3;
 

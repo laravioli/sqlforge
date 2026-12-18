@@ -9,6 +9,7 @@ SELECT nvl(t.id, t.id) AS c FROM t;
 
 -- name: repro_018 :many
 -- expect: ⊤
+-- witness: INSERT INTO ext.t (id, i2, s2, nr) VALUES (1, 0, '00000000-0000-0000-0000-000000000001', '[1,2)')
 -- note: uuid(x) is a function-style cast (4.2.9): PostgreSQL calls ext.uuid(text) first, which may give NULL
 SELECT uuid(t.s2) AS c FROM t;
 

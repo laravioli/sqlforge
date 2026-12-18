@@ -7,11 +7,14 @@
 SELECT u.id, (SELECT count(*) FROM orders o WHERE o.user_id = u.id) FROM users u;
 
 -- name: l_count_sub_offset :many
--- expect: ⊤
+-- expect: NUL
+-- note: count(*) without GROUP BY gives one row, which OFFSET 1 skips: the subquery has no row, so it is NULL (corrected 2026-12-17, was ⊤)
 SELECT (SELECT count(*) FROM orders o WHERE o.user_id = u.id OFFSET 1) FROM users u;
 
 -- name: l_count_sub_limit_param :many
 -- expect: ⊤
+-- witness:
+-- witness_params: 1
 -- params: 0
 SELECT (SELECT count(*) FROM orders o LIMIT :p1);
 

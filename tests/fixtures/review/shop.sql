@@ -185,7 +185,9 @@ SELECT (w.sub_row).user_row, ((w.sub_row).user_row).name FROM (SELECT s AS sub_r
 SELECT (z.q).id FROM (SELECT y AS q FROM (SELECT (w.r).id FROM (SELECT s AS r FROM (SELECT u.id FROM shop.users u) s) w) y) z;
 
 -- name: f_scalar_sub_row :many
--- expect: ⊤ NN
+-- expect: NN NN
+-- witness: INSERT INTO shop.users (id, name) VALUES (1, 'n')
+-- note: the WHERE keeps the row only when shop.users has a row, so the first subquery finds one too (same snapshot), whose name is NOT NULL (corrected 2026-12-17, was ⊤ NN)
 SELECT ((SELECT u FROM shop.users u LIMIT 1)).name, (q.r).name FROM (SELECT (SELECT u FROM shop.users u LIMIT 1) AS r) q WHERE NOT (q.r IS NULL);
 
 -- name: f_union_rows :many

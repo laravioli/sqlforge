@@ -28,6 +28,7 @@ SELECT u FROM fz.acct u WHERE u.email IS NULL;
 
 -- name: q06 :many
 -- expect: NN@fz.acct
+-- witness: INSERT INTO fz.acct VALUES (1, 'n', 'b@x', 1)
 -- note: Acct+email
 SELECT u FROM fz.acct u WHERE u.email = 'b@x';
 
@@ -302,6 +303,8 @@ SELECT ROW(1, 'y')::fz.pair AS p;
 
 -- name: q47 :many
 -- expect: ⊤
+-- witness:
+-- witness_params: NULL
 -- note: NULL when :p1 is NULL; fields missing from the JSON are NULL
 -- params: '{"name": "x"}'
 -- note: AcctUnchecked
@@ -351,6 +354,7 @@ SELECT coalesce(u2, u1) AS u FROM fz.acct u1 LEFT JOIN fz.acct u2 ON u2.id = u1.
 
 -- name: q56 :many
 -- expect: ⊤@fz.acct
+-- witness: INSERT INTO fz.acct VALUES (1, 'n', NULL, 5)
 -- note: Acct
 SELECT CASE WHEN u.score > 3 THEN u END AS u FROM fz.acct u;
 
@@ -559,11 +563,13 @@ SELECT u, o FROM fz.acct u LEFT JOIN fz.orders o ON o.acct_id = u.id WHERE o.not
 
 -- name: q104 :many
 -- expect: NN@fz.acct
+-- witness: INSERT INTO fz.acct VALUES (1, 'n', 'b@x', 5)
 -- note: Acct+email+score
 SELECT u FROM fz.acct u WHERE (u.email, u.score) = ('b@x', 5);
 
 -- name: q105 :many
 -- expect: NN@fz.acct
+-- witness: INSERT INTO fz.acct VALUES (1, 'n', 'b@x', 1)
 -- params: '{b@x}'
 -- note: Acct+email
 SELECT u FROM fz.acct u WHERE u.email = ANY(:p1);

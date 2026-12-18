@@ -151,7 +151,8 @@ SELECT t.members, t.tags, t.ids, t.members[1], t.tags[1], t.ids[2] FROM teams t;
 SELECT t.tags[1:2], t.tags[:1], t.tags[2:], t.tags[t.id:], (t.tags[1:2])[1] FROM teams t;
 
 -- name: arr_037 :many
--- expect: ⊤ ⊤ ⊤
+-- expect: NN NUL NUL
+-- note: constants: PostgreSQL's array_get_element gives NULL when the subscripts are not as many as the dimensions (ndim != nSubscripts), so [1] of a 2-D array and [1][1] of a 1-D one are NULL, [2][1] of the 2x2 one is 3; PostgreSQL 18 returns (3, NULL, NULL) (corrected 2026-12-17, was ⊤ ⊤ ⊤)
 SELECT (ARRAY[ARRAY[1, 2], ARRAY[3, 4]])[2][1], (ARRAY[ARRAY[1, 2]])[1], (ARRAY[1, 2])[1][1];
 
 -- name: arr_038 :many
@@ -159,7 +160,8 @@ SELECT (ARRAY[ARRAY[1, 2], ARRAY[3, 4]])[2][1], (ARRAY[ARRAY[1, 2]])[1], (ARRAY[
 SELECT l.everyone[1] FROM user_lists l;
 
 -- name: arr_039 :many
--- expect: NN ⊤
+-- expect: NN NN
+-- note: (ARRAY[email, name])[2] is name, NOT NULL (corrected 2026-12-17, was NN ⊤)
 SELECT u.id, (ARRAY[u.email, u.name])[2] FROM users u;
 
 -- name: arr_040 :many
@@ -168,7 +170,8 @@ SELECT u.id, (ARRAY[u.email, u.name])[2] FROM users u;
 SELECT ARRAY[u, NULL], ARRAY[u.id, 1], ARRAY[ARRAY[u]], ARRAY[u.email] FROM users u;
 
 -- name: arr_041 :many
--- expect: NN[NN@public.users] NN[NN] NUL[⊥] NN[NN]
+-- expect: NN[⊥] NN[⊥] NUL[⊥] NN[⊥]
+-- note: constants: the arrays are empty or NULL, so no element ever comes (corrected 2026-12-17, was NN[NN@public.users] NN[NN] NUL[⊥] NN[NN])
 SELECT '{}'::users[], ARRAY[]::int[], NULL::int[], '{}'::int[][];
 
 -- name: arr_042 :many
@@ -282,7 +285,8 @@ SELECT (s.c).codes FROM (SELECT ROW('n', ARRAY[1, NULL])::badge AS c) s;
 SELECT (s.c).codes FROM (SELECT ROW('n', NULL)::badge AS c) s;
 
 -- name: arr_069 :many
--- expect: ⊤
+-- expect: NN
+-- note: constants: codes[1] of ROW('n', ARRAY[1, 2]) is 1 (corrected 2026-12-17, was ⊤)
 SELECT (s.c).codes[1] FROM (SELECT ROW('n', ARRAY[1, 2])::badge AS c) s;
 
 -- name: arr_070 :many
@@ -319,7 +323,8 @@ SELECT (c.badges[1]).codes, ((c.badges[1]).codes)[1] FROM crews c;
 SELECT s.b FROM (SELECT ARRAY[ROW('x', ARRAY[1])::badge] AS b) s;
 
 -- name: arr_078 :many
--- expect: ⊤[NN]
+-- expect: NN[NN]
+-- note: constants: the field codes of the one element is ARRAY[1] (corrected 2026-12-17, was ⊤[NN])
 SELECT (s.b[1]).codes FROM (SELECT ARRAY[ROW('x', ARRAY[1])::badge] AS b) s;
 
 -- name: arr_079 :many
@@ -371,7 +376,8 @@ SELECT x.a FROM (SELECT array_agg(u) AS a FROM users u WHERE u.email IS NOT NULL
 WITH c AS (SELECT array_agg(u) AS a FROM users u WHERE u.email IS NOT NULL) SELECT (c.a[1]).email FROM c WHERE NOT (c.a[1] IS NULL);
 
 -- name: arr_091 :many
--- expect: NN ⊤
+-- expect: NN NN
+-- note: x and y read the one row of c: the WHERE keeps it when a[1] is a row, and every element has an email (WHERE u.email IS NOT NULL) (corrected 2026-12-17, was NN ⊤)
 WITH c AS (SELECT array_agg(u) AS a FROM users u WHERE u.email IS NOT NULL) SELECT (x.a[1]).email, (y.a[1]).email FROM c x, c y WHERE NOT (x.a[1] IS NULL);
 
 -- name: arr_092 :many
@@ -408,6 +414,7 @@ SELECT ((s.a[1:2])[1]).name FROM (SELECT array_agg(u) AS a FROM users u) s WHERE
 
 -- name: arr_100 :many
 -- expect: ⊤
+-- witness: INSERT INTO users (id, name, email) VALUES (1, 'a', 'a@x'), (2, 'b', 'b@x')
 SELECT (s.a[2]).email FROM (SELECT array_agg(u ORDER BY u.id) AS a FROM users u) s WHERE (s.a[1]).email IS NOT NULL;
 
 -- name: arr_101 :many
@@ -416,6 +423,7 @@ SELECT (s.a[1]).email FROM (SELECT array_agg(u ORDER BY u.id) AS a FROM users u)
 
 -- name: arr_102 :many
 -- expect: ⊤
+-- witness: INSERT INTO users (id, name, email) VALUES (1, 'a', 'a@x'), (2, 'b', 'b@x')
 SELECT s.a[2] FROM (SELECT array_agg(u.email ORDER BY u.id) AS a FROM users u) s WHERE s.a[1] IS NOT NULL;
 
 -- name: arr_103 :many
@@ -424,6 +432,7 @@ SELECT t.ids FROM teams t WHERE t.ids[1] IS NOT NULL;
 
 -- name: arr_104 :many
 -- expect: ⊤
+-- witness: INSERT INTO users (id, name, email) VALUES (1, 'a', 'a@x'), (2, 'b', 'b@x'), (3, 'c', NULL); INSERT INTO teams (id, members, tags) SELECT k.id, ARRAY[u1, u2], '{}' FROM (VALUES (1, 1), (2, 3)) AS k(id, first), users u1, users u2 WHERE u1.id = k.first AND u2.id = 2
 SELECT (t.members[1]).email FROM teams t WHERE (t.members[1]).id IS NOT NULL AND (t.members[2]).email IS NOT NULL;
 
 -- name: arrp_000 :many

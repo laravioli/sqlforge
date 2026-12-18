@@ -67,6 +67,7 @@ SELECT id, CASE WHEN published_at IS NULL THEN 'draft' ELSE 'live' END AS state 
 
 -- name: s17_case_no_else :many
 -- expect: NN ⊤
+-- witness: INSERT INTO users (id, name) VALUES (1, 'a'); INSERT INTO posts (author_id, title, views) VALUES (1, 't', 11)
 SELECT id, CASE WHEN views > 10 THEN 'hot' END AS hot FROM posts;
 
 -- name: s18_nullif :many
@@ -140,6 +141,7 @@ SELECT id, tags[1] AS first_tag, array_length(tags, 1) AS n FROM posts;
 
 -- name: s34_jsonb_text :many
 -- expect: NN ⊤
+-- witness: INSERT INTO users (id, name) VALUES (1, 'a'); INSERT INTO profiles (user_id, settings) VALUES (1, '{"theme": "dark"}')
 SELECT user_id, settings ->> 'theme' AS theme FROM profiles;
 
 -- name: s35_greatest :many
@@ -152,10 +154,12 @@ SELECT id FROM users WHERE email IS DISTINCT FROM :p1;
 
 -- name: s37_between :many
 -- expect: NN NN
+-- witness: INSERT INTO users (id, name, age) VALUES (1, 'a', 30)
 SELECT id, age FROM users WHERE age BETWEEN 18 AND 65;
 
 -- name: s38_like :many
 -- expect: NN NN
+-- witness: INSERT INTO users (id, name, email) VALUES (1, 'a', 'x@example.com')
 SELECT id, email FROM users WHERE email LIKE '%@example.com';
 
 -- name: s39_any_param :many
@@ -204,6 +208,7 @@ FROM users u LEFT JOIN profiles p ON p.user_id = u.id WHERE p.user_id IS NULL;
 
 -- name: s49_left_join_strict_where :many
 -- expect: NN NN
+-- witness: INSERT INTO users (id, name) VALUES (1, 'a'); INSERT INTO profiles (user_id, display_name) VALUES (1, 'x')
 SELECT u.id, p.settings
 FROM users u LEFT JOIN profiles p ON p.user_id = u.id WHERE p.display_name = 'x';
 
@@ -318,10 +323,12 @@ FROM users u;
 
 -- name: s76_partitioned :many
 -- expect: NN NN ⊤
+-- witness: INSERT INTO events (kind, at, data) VALUES ('k', now(), NULL), ('k', now(), '{}')
 SELECT id, kind, data FROM events WHERE at > now() - interval '1 day';
 
 -- name: s77_domain_table :many
 -- expect: NN ⊤ ⊤
+-- witness: INSERT INTO tags (label) VALUES ((SELECT label FROM tags WHERE false))
 SELECT id, label, color FROM tags;
 
 -- name: s78_enum_filter :many

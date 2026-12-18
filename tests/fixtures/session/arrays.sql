@@ -48,7 +48,8 @@ SELECT o.id, array_agg(o.id) OVER (PARTITION BY o.user_id) FROM orders o;
 SELECT ARRAY[u, NULL], ARRAY[u.id, 1], ARRAY[u.email] FROM users u;
 
 -- name: r_arr_041 :many
--- expect: NN[NN@public.users] NN[NN] NUL[⊥]
+-- expect: NN[⊥] NN[⊥] NUL[⊥]
+-- note: constants: the arrays are empty or NULL, so no element ever comes (corrected 2026-12-17, was NN[NN@public.users] NN[NN] NUL[⊥])
 SELECT '{}'::users[], ARRAY[]::int[], NULL::int[];
 
 -- name: r_arr_042 :many

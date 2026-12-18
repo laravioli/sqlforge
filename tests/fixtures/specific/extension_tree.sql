@@ -4,11 +4,16 @@
 
 -- name: select_param :many
 -- expect: NN ⊤
+-- witness: INSERT INTO tree_ext.item (id, label) OVERRIDING SYSTEM VALUE VALUES (1, NULL), (2, 'x')
+-- witness_params: 1
+-- witness: INSERT INTO tree_ext.item (id, label) OVERRIDING SYSTEM VALUE VALUES (1, NULL), (2, 'x')
+-- witness_params: 2
 -- note: the parameter's type is analysis's, as the prepare's
 SELECT i.id, i.label FROM tree_ext.item i WHERE i.id = :id;
 
 -- name: select_view :many
 -- expect: NN NN
+-- witness: INSERT INTO tree_ext.item (label) VALUES ('x')
 -- note: the view comes inline, its filter with it
 SELECT l.id, l.label FROM tree_ext.labelled l;
 

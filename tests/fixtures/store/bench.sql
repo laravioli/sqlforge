@@ -2,10 +2,14 @@
 
 -- name: bshop_000 :many
 -- expect: NN NN NN ⊤
+-- witness: INSERT INTO store.users (id, email, name, nickname) VALUES (1, 'a@x', 'n', NULL)
+-- witness_params: 1
 SELECT id, email, name, nickname FROM store.users WHERE id = :p1;
 
 -- name: bshop_001 :many
 -- expect: NN NN ⊤ ⊤
+-- witness: INSERT INTO store.users (id, email, name) VALUES (1, 'a@x', 'n')
+-- witness_params: 5
 SELECT u.id, u.name, a.city, a.zip FROM store.users u LEFT JOIN store.addresses a ON a.user_id = u.id AND a.is_default WHERE u.deleted_at IS NULL ORDER BY u.id LIMIT :p1;
 
 -- name: bshop_002 :many
@@ -34,6 +38,8 @@ SELECT c.id, c.name, parent.name AS parent_name FROM store.categories c LEFT JOI
 
 -- name: bshop_008 :many
 -- expect: NN NN NN ⊤ ⊤
+-- witness: INSERT INTO store.products (id, sku, title, price) VALUES (1, 's', 't', 1); INSERT INTO store.reviews (product_id, user_id, rating, title) VALUES (1, NULL, 5, NULL)
+-- witness_params: 1
 SELECT p.id, p.title, r.rating, r.title AS review_title, ru.name AS reviewer FROM store.products p JOIN store.reviews r ON r.product_id = p.id LEFT JOIN store.users ru ON ru.id = r.user_id WHERE p.id = :p1 ORDER BY r.created_at DESC LIMIT 20;
 
 -- name: bshop_009 :many
@@ -54,6 +60,8 @@ SELECT u.email FROM store.users u WHERE NOT EXISTS (SELECT 1 FROM store.orders o
 
 -- name: bshop_013 :many
 -- expect: NN NN ⊤ NN ⊤ NN
+-- witness: INSERT INTO store.users (id, email, name) VALUES (1, 'a@x', 'n'); INSERT INTO store.addresses (user_id, line1, city, zip, country) VALUES (1, 'l', 'c', NULL, 'fr')
+-- witness_params: 1
 SELECT a.id, a.line1, a.line2, a.city, a.zip, a.country FROM store.addresses a WHERE a.user_id = :p1 ORDER BY a.is_default DESC, a.id;
 
 -- name: bshop_014 :many
@@ -62,6 +70,7 @@ SELECT p.id, p.title FROM store.products p WHERE p.price BETWEEN :p1 AND :p2 AND
 
 -- name: bshop_015 :many
 -- expect: NN NN NN
+-- witness: INSERT INTO store.users (id, email, name) VALUES (1, 'a@x', 'n'); INSERT INTO store.users (id, email, name, referrer_id) VALUES (2, 'b@x', 'm', 1)
 -- note: u.referrer_id is not NULL and its foreign key finds the referrer
 SELECT u.id, u.name, ref.name AS referrer FROM store.users u LEFT JOIN store.users ref ON ref.id = u.referrer_id WHERE u.referrer_id IS NOT NULL;
 
@@ -71,6 +80,8 @@ SELECT date_trunc('day', o.placed_at) AS day, count(*) AS n, count(o.shipped_at)
 
 -- name: bshop_017 :many
 -- expect: NN NN NN NN ⊤
+-- witness: INSERT INTO store.categories (id, name, slug) VALUES (1, 'c', 's'); INSERT INTO store.products (id, sku, title, price, category_id) VALUES (1, 's', 't', 1, 1)
+-- witness_params: 'c'
 SELECT pc.id, pc.title, pc.effective_price, pc.in_stock, pc.avg_rating FROM store.product_cards pc WHERE pc.category = :p1;
 
 -- name: bshop_018 :many
@@ -83,6 +94,8 @@ SELECT o.id, o.coupon_code, c.percent_off, c.amount_off FROM store.orders o LEFT
 
 -- name: bshop_020 :many
 -- expect: NN NN NN[⊤] ⊤
+-- witness: INSERT INTO store.products (id, sku, title, price, tags, attrs) VALUES (1, 's', 't', 1, '{sale}', '{"color": "red"}')
+-- witness_params: 'sale'
 SELECT p.id, p.title, p.tags, p.attrs ->> 'color' AS color FROM store.products p WHERE :p1 = ANY (p.tags);
 
 -- name: bshop_021 :many
@@ -91,10 +104,12 @@ SELECT r.product_id, avg(r.rating) AS avg_rating, count(*) AS n FROM store.revie
 
 -- name: bshop_022 :many
 -- expect: NN NN ⊤
+-- witness: INSERT INTO store.users (id, email, name) VALUES (1, 'a@x', 'n'); INSERT INTO store.addresses (id, user_id, line1, city, country) VALUES (1, 1, 'l', 'c', 'fr'); INSERT INTO store.orders (user_id, address_id, status, placed_at, shipped_at) VALUES (1, 1, 'shipped', '2024-01-01', '2024-02-01')
 SELECT o.id, u.email, a.city FROM store.orders o JOIN store.users u ON u.id = o.user_id LEFT JOIN store.addresses a ON a.id = o.address_id WHERE o.status = 'shipped' AND o.shipped_at > o.placed_at + interval '7 days';
 
 -- name: bshop_023 :many
 -- expect: NN NN ⊤
+-- witness: INSERT INTO store.users (id, email, name, phone) VALUES (1, 'x@example.com', 'n', NULL)
 SELECT u.id, u.email, u.phone FROM store.users u WHERE (u.phone IS NOT NULL OR u.email LIKE '%@example.com') AND u.deleted_at IS NULL;
 
 -- name: bshop_024 :many
@@ -107,6 +122,8 @@ SELECT p.id, p.title, COALESCE(c.name, 'Uncategorized') AS category, NULLIF(p.de
 
 -- name: bshop_026 :many
 -- expect: NN NN ⊤ ⊤
+-- witness: INSERT INTO store.users (id, email, name) VALUES (1, 'a@x', 'n')
+-- witness_params: '{1}'
 SELECT u.id, u.name, o.id AS order_id, o.status FROM store.users u LEFT JOIN store.orders o ON o.user_id = u.id AND o.status <> 'cancelled' WHERE u.id = ANY (:p1::bigint[]);
 
 -- name: bshop_027 :many
@@ -147,6 +164,8 @@ SELECT o.id, o.placed_at, EXISTS (SELECT 1 FROM store.payments p WHERE p.order_i
 
 -- name: bshop_036 :many
 -- expect: NN NN NN
+-- witness: INSERT INTO store.categories (id, parent_id, name, slug) VALUES (1, NULL, 'a', 'a'), (2, 1, 'b', 'b'); INSERT INTO store.products (id, sku, title, price, category_id, stock) VALUES (1, 's', 't', 1, 2, 0)
+-- witness_params: 5, 1
 SELECT p.id, p.title, p.stock FROM store.products p WHERE p.stock <= :p1 AND p.active AND p.category_id IN (SELECT id FROM store.categories WHERE parent_id = :p2);
 
 -- name: bshop_037 :many
@@ -163,6 +182,8 @@ SELECT o.id, o.status, u.name, COALESCE(a.city, 'n/a') AS city, pay.amount, pay.
 
 -- name: bshop_040 :many
 -- expect: NN NN ⊤
+-- witness: INSERT INTO store.users (id, email, name) VALUES (2, 'a@x', 'n')
+-- witness_params: 1
 SELECT u.id, u.email, CASE WHEN u.deleted_at IS NULL AND NOT u.is_admin THEN 'user' WHEN u.is_admin THEN 'admin' END AS role FROM store.users u WHERE u.id > :p1 ORDER BY u.id LIMIT 100;
 
 -- name: bshop_041 :many

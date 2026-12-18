@@ -21,6 +21,9 @@ FIXTURES = TESTS / "fixtures"
 CATALOG = TESTS / "support" / "catalog.sql"
 NOT_QUERIES = frozenset({"db"})
 _DIRECTIVE = re.compile(r"--\s*([a-z_]+):\s?(.*)$")
+# the directives a query may write more than once (README.md): a witness run each, an
+# outcome no run can show each
+REPEATED = frozenset({"witness", "witness_params", "unwitnessable"})
 
 # the functions group: user operators and user casts of fixtures/db/schema.sql
 OPERATOR_SCHEMAS = frozenset({"ext_ops", "ext_shadow"})
@@ -63,9 +66,49 @@ class Query:
         values = self.meta.get("params")
         if values is None or self.transformed is None:
             return None
-        by_name = {f"p{k}": v.strip() for k, v in enumerate(values.split(","), 1)}
+        return self._numbered(values)
+
+    @property
+    def witnesses(self) -> list[tuple[str, list[str]]]:
+        """each `-- witness:` run (README.md): its statements, none for the parameters
+        alone, and its parameters in the order of the rewritten $n: the
+        `-- witness_params:` line of its rank, or the only one, else `-- params:`, else
+        NULL each"""
+        lines = self.meta.get("witness")
+        if lines is None:
+            return []
+        params = self.meta.get("witness_params")
+        ranked = params.split("\n") if params is not None else []
+        out = []
+        for i, statements in enumerate(lines.split("\n")):
+            values = ranked[i] if len(ranked) > 1 else next(iter(ranked), None)
+            values = values or self.meta.get("params")
+            if values is not None:
+                out.append((statements, self._numbered(values)))
+            else:
+                count = len(self.transformed.params if self.transformed else ())
+                out.append((statements, ["NULL"] * count))
+        return out
+
+    @property
+    def unwitnessable(self) -> list[str]:
+        """the outcomes no run of the suite can show, as the report writes them
+        ('column 2: ⊤ without a NULL'): a concurrent transaction, another setting"""
+        lines = self.meta.get("unwitnessable")
+        return lines.split("\n") if lines is not None else []
+
+    def _numbered(self, values: str) -> list[str]:
+        """'1, 'a'' (the values of :p1, :p2..., or of parameters named otherwise in the
+        order of their first use) in the order of the rewritten $n; a comma between
+        quotes is the value's own"""
+        assert self.transformed is not None
+        split = [v.strip() for v in re.findall(r"(?:'(?:[^']|'')*'|[^,'])+", values)]
         numbers = self.transformed.params
-        return [by_name[name] for name in sorted(numbers, key=numbers.__getitem__)]
+        names = sorted(numbers, key=numbers.__getitem__)
+        if not all(re.fullmatch(r"p\d+", name) for name in names):
+            return split
+        by_name = {f"p{k}": v for k, v in enumerate(split, 1)}
+        return [by_name[name] for name in names]
 
     @property
     def functions(self) -> bool:
@@ -134,7 +177,9 @@ def skip_unless(query: Query, features: set[str]) -> None:
 
 
 def _directives(sql: SQL) -> tuple[dict[str, str], dict[str, str]]:
-    """(the file's directives, the query's): before and after its name line"""
+    """(the file's directives, the query's): before and after its name line; a
+    `-- witness:` and a `-- witness_params:` may repeat, their lines joined by a line
+    break"""
     head: dict[str, str] = {}
     own: dict[str, str] = {}
     named = False
@@ -143,7 +188,11 @@ def _directives(sql: SQL) -> tuple[dict[str, str], dict[str, str]]:
         if text.startswith("--") and META_PATTERN.fullmatch(text[2:].strip()):
             named = True
         elif m := _DIRECTIVE.match(text):
-            (own if named else head)[m[1]] = m[2].strip()
+            found = own if named else head
+            value = m[2].strip()
+            if m[1] in REPEATED and m[1] in found:
+                value = f"{found[m[1]]}\n{value}"
+            found[m[1]] = value
     return head, own
 
 

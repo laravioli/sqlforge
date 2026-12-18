@@ -60,6 +60,7 @@ SELECT (COALESCE(t.r, t.rn)).x FROM pz.t WHERE (t.rn).x IS NOT NULL AND ((t.r).x
 
 -- name: pick_014 :many
 -- expect: ⊤
+-- witness: INSERT INTO pz.t (id, c, s2, g, rn, r) VALUES (1, 1, 'x', true, ROW(1, 'a'), ROW(1, 'a'))
 -- note: NULLIF gives NULL when t.rn equals t.r
 SELECT (NULLIF(t.rn, t.r)).x FROM pz.t WHERE (t.rn).x IS NOT NULL;
 

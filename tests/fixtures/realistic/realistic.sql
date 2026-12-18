@@ -18,6 +18,8 @@ SELECT u.id, o.id AS oid FROM app.users u LEFT JOIN app.orders o ON o.user_id = 
 
 -- name: realistic_004 :many
 -- expect: NN ⊤ NN
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.orders (user_id, status, total, created_at) VALUES (1, 'new', NULL, now())
+-- witness_params: '{new}'
 SELECT o.id, o.total, u.email FROM app.orders o JOIN app.users u ON u.id = o.user_id WHERE o.status = ANY(:p1::text[]);
 
 -- name: realistic_005 :many
@@ -62,6 +64,8 @@ SELECT u.name FROM app.users u WHERE u.name ILIKE '%' || :p1 || '%';
 
 -- name: realistic_015 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.orders (user_id, status, created_at, shipped_at) VALUES (1, 'shipped', now(), '2024-01-01 10:00+00')
+-- witness_params: '2023-01-01', '2025-01-01'
 SELECT o.id, o.shipped_at FROM app.orders o WHERE o.shipped_at >= :p1 AND o.shipped_at < :p2;
 
 -- name: realistic_016 :many
@@ -74,10 +78,12 @@ SELECT o.coupon FROM app.orders o WHERE o.coupon IS DISTINCT FROM :p1;
 
 -- name: realistic_018 :many
 -- expect: NN
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.orders (user_id, status, created_at, coupon) VALUES (1, 'new', now(), 'WELCOME')
 SELECT o.coupon FROM app.orders o WHERE o.coupon IS NOT DISTINCT FROM 'WELCOME';
 
 -- name: realistic_019 :many
 -- expect: NN
+-- witness: INSERT INTO app.reviews (product_id, rating) VALUES (1, 5)
 SELECT r.rating FROM app.reviews r WHERE r.rating IN (4, 5);
 
 -- name: realistic_020 :many
@@ -106,6 +112,7 @@ SELECT u.id, COALESCE(m.name, 'none') AS manager FROM app.users u LEFT JOIN app.
 
 -- name: realistic_026 :many
 -- expect: NN ⊤
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.orders (user_id, status, total, created_at) VALUES (1, 'paid', NULL, now())
 SELECT o.id, CASE o.status WHEN 'paid' THEN o.total ELSE 0 END AS paid_total FROM app.orders o;
 
 -- name: realistic_027 :many
@@ -118,6 +125,7 @@ SELECT p.id, GREATEST(p.stock, 0) AS stock FROM app.products p;
 
 -- name: realistic_029 :many
 -- expect: NN ⊤
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.addresses (user_id, city, zip, country) VALUES (1, NULL, '1', 'fr'), (1, 'Paris', '2', 'fr')
 SELECT u.id, a.city FROM app.users u JOIN app.addresses a ON a.user_id = u.id WHERE a.zip ~ '^[0-9]+$';
 
 -- name: realistic_030 :many
@@ -146,6 +154,7 @@ SELECT u.id, u.tags FROM app.users u WHERE u.tags @> ARRAY[:p1::text];
 
 -- name: realistic_036 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.users (id, email, settings) VALUES (1, 'a@x', '{"theme": "dark"}')
 SELECT u.id, u.settings FROM app.users u WHERE u.settings ? 'theme';
 
 -- name: realistic_037 :many
@@ -202,6 +211,7 @@ SELECT u.id, upper(u.name) AS uname FROM app.users u WHERE u.name IS NOT NULL;
 
 -- name: realistic_050 :many
 -- expect: NN ⊤ NN
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.addresses (user_id, city, country) VALUES (1, NULL, 'FR'), (1, 'Paris', 'FR')
 SELECT u.email, a.city, a.country FROM app.users u LEFT JOIN app.addresses a ON a.user_id = u.id WHERE a.country = 'FR';
 
 -- name: realistic_051 :many
@@ -222,6 +232,7 @@ SELECT p.id, CASE WHEN p.stock > 0 THEN true WHEN p.stock <= 0 THEN false END AS
 
 -- name: realistic_055 :many
 -- expect: NN
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.orders (user_id, status, created_at) VALUES (1, 'paid', now())
 SELECT u.id FROM app.users u WHERE EXISTS (SELECT 1 FROM app.orders o WHERE o.user_id = u.id AND o.status = 'paid');
 
 -- name: realistic_056 :many
@@ -234,6 +245,7 @@ SELECT r.product_id, avg(r.rating) AS avg_rating, count(r.rating) AS n FROM app.
 
 -- name: realistic_058 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.orders (id, user_id, status, created_at) VALUES (1, 1, 'paid', now()); INSERT INTO app.products (id, sku, title) VALUES (1, 's', 't'); INSERT INTO app.order_items (order_id, product_id, qty, unit_price) VALUES (1, 1, 11, 1)
 SELECT p.id, p.title FROM app.products p WHERE p.id IN (SELECT i.product_id FROM app.order_items i WHERE i.qty > 10);
 
 -- name: realistic_059 :many
@@ -270,6 +282,7 @@ SELECT a.city FROM app.addresses a WHERE a.city IS NOT NULL UNION SELECT 'Paris'
 
 -- name: realistic_067 :many
 -- expect: NN NN NUL
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.orders (user_id, status, created_at) VALUES (1, 'paid', now())
 SELECT o.id, o.status, o.shipped_at FROM app.orders o WHERE o.status IN ('paid', 'shipped') AND o.shipped_at IS NULL;
 
 -- name: realistic_068 :many
@@ -310,10 +323,12 @@ SELECT o.id, o.shipped_at::date AS d FROM app.orders o WHERE o.shipped_at IS NOT
 
 -- name: realistic_077 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.users (id, email, settings) VALUES (1, 'a@x', '{"age": 20}')
 SELECT u.id, (u.settings->>'age')::int AS age FROM app.users u WHERE (u.settings->>'age')::int > 18;
 
 -- name: realistic_078 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.users (id, email, settings) VALUES (1, 'a@x', '{"theme": "dark"}')
 SELECT u.id, u.settings->>'theme' AS theme FROM app.users u WHERE u.settings->>'theme' IS NOT NULL;
 
 -- name: realistic_079 :many
@@ -322,6 +337,8 @@ SELECT u.id, u.name FROM app.users u WHERE u.name <> '';
 
 -- name: realistic_080 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.orders (user_id, status, total, created_at) VALUES (1, 'paid', 10, now())
+-- witness_params: 5
 SELECT o.id, o.total FROM app.orders o JOIN app.users u ON u.id = o.user_id AND u.deleted_at IS NULL WHERE o.total > :p1;
 
 -- name: realistic_081 :many
@@ -350,10 +367,12 @@ SELECT u.id, a.id AS aid FROM app.users u LEFT JOIN app.addresses a ON a.user_id
 
 -- name: realistic_087 :many
 -- expect: NN
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.orders (user_id, status, total, created_at) VALUES (1, 'paid', 10, now())
 SELECT o.id FROM app.orders o WHERE o.status = 'paid' AND o.total > 0 AND o.coupon IS NULL;
 
 -- name: realistic_088 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.users (id, email, manager_id) VALUES (1, 'a@x', 1)
 SELECT u.id, u.manager_id FROM app.users u WHERE u.manager_id = u.id;
 
 -- name: realistic_089 :many
@@ -378,10 +397,12 @@ SELECT u.id, u.name FROM app.users u WHERE lower(u.name) = lower(:p1);
 
 -- name: realistic_094 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.addresses (user_id, city, country) VALUES (1, 'Paris', 'FR')
 SELECT a.user_id, a.city FROM app.addresses a WHERE a.city IN (SELECT a2.city FROM app.addresses a2 WHERE a2.country = 'FR');
 
 -- name: realistic_095 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.reviews (product_id, rating, body) VALUES (1, 5, 'a review longer than twenty characters')
 SELECT r.id, r.body FROM app.reviews r WHERE r.rating >= 4 AND length(r.body) > 20;
 
 -- name: realistic_096 :many
@@ -418,10 +439,12 @@ SELECT o.id, COALESCE(o.shipped_at, o.created_at) AS d FROM app.orders o;
 
 -- name: realistic_104 :many
 -- expect: NN ⊤ ⊤
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.addresses (user_id, city, zip, country) VALUES (1, 'Paris', '75001', 'FR')
 SELECT u.id, a.city, a.zip FROM app.users u LEFT JOIN app.addresses a ON a.user_id = u.id AND a.city = 'Paris';
 
 -- name: realistic_105 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.addresses (user_id, city, country) VALUES (1, 'Paris', 'FR')
 SELECT u.id, a.city FROM app.users u LEFT JOIN app.addresses a ON a.user_id = u.id AND a.city = 'Paris' WHERE a.id IS NOT NULL;
 
 -- name: realistic_106 :many

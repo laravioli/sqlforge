@@ -14,6 +14,7 @@ SELECT x.b, y.c, z.c FROM x, y JOIN z USING (b);
 
 -- name: is_9426_natural_then_on_star :many
 -- expect: NN ⊤ ⊤ NN ⊤
+-- witness: INSERT INTO x VALUES (NULL, 1); INSERT INTO y VALUES (1, NULL); INSERT INTO z VALUES (1, 1)
 -- note: z joins with ON and keeps its own b: five columns
 SELECT * FROM x NATURAL JOIN y JOIN z ON x.b = z.b;
 
@@ -100,6 +101,7 @@ SELECT * FROM x LEFT JOIN y JOIN z ON y.c = z.c ON x.b = y.b;
 
 -- name: is_9000_parenthesized_joins_both_sides :many
 -- expect: NN ⊤ ⊤ ⊤
+-- witness: INSERT INTO x VALUES (1, 1); INSERT INTO z VALUES (1, 1); INSERT INTO w VALUES ('1', NULL)
 SELECT x.a, y.c, z.c AS zc, w.d FROM (x LEFT JOIN y ON x.b = y.b) INNER JOIN (z LEFT JOIN w ON z.c::text = w.d) ON x.a = z.b;
 
 -- name: is_2683_self_join_star :many
@@ -121,6 +123,7 @@ SELECT x FROM x;
 
 -- name: is_222_chain_of_using :many
 -- expect: NN ⊤ ⊤ ⊤ NN
+-- witness: INSERT INTO y VALUES (1, NULL); INSERT INTO z VALUES (1, NULL); INSERT INTO x VALUES (NULL, 1); INSERT INTO nn VALUES (1, 1)
 SELECT * FROM y JOIN z USING (b) JOIN x USING (b) JOIN nn USING (b);
 
 -- name: is_4572_cte_name_case_folded :many

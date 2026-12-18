@@ -92,6 +92,7 @@ SELECT o.status, count(*) AS n FROM app.orders o WHERE o.created_at > now() - in
 
 -- name: h14_018 :many
 -- expect: NN
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.orders (user_id, status, created_at) VALUES (1, 'paid', now())
 -- note: in subquery
 SELECT u.email FROM app.users u WHERE u.id IN (SELECT o.user_id FROM app.orders o WHERE o.status = 'paid');
 
@@ -177,6 +178,7 @@ SELECT o.id, o.total FROM app.orders o WHERE o.total > 100;
 
 -- name: h14_035 :many
 -- expect: NN ⊤
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.orders (user_id, status, total, created_at) VALUES (1, 'vip', NULL, now())
 -- note: filter
 SELECT o.id, o.total FROM app.orders o WHERE o.total > 100 OR o.status = 'vip';
 
@@ -192,6 +194,7 @@ SELECT u.id, string_agg(o.status, ',') AS statuses FROM app.users u JOIN app.ord
 
 -- name: h14_038 :many
 -- expect: NN NN
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.orders (user_id, status, created_at) VALUES (1, 'paid', now())
 -- note: in list
 SELECT o.id, o.status FROM app.orders o WHERE o.status IN ('paid', 'shipped');
 
@@ -226,8 +229,9 @@ SELECT o.id, extract(year FROM o.created_at) AS y FROM app.orders o;
 SELECT c.id, c.name, p.name AS parent FROM app.categories c LEFT JOIN app.categories p ON p.id = c.parent_id;
 
 -- name: h14_045 :many
--- expect: ⊤ ⊤
--- note: full join
+-- expect: NN ⊤
+-- note: full join; orders.user_id is a NOT NULL foreign key to users: every order meets its user, so the join never pads the user side (corrected 2026-12-17, was ⊤ ⊤)
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'), (2, 'b@x'); INSERT INTO app.orders (user_id, status, created_at) VALUES (1, 'new', now())
 SELECT u.id AS uid, o.id AS oid FROM app.users u FULL JOIN app.orders o ON o.user_id = u.id;
 
 -- name: h14_046 :many
@@ -262,6 +266,7 @@ SELECT o.id, (o.total IS NULL) AS missing FROM app.orders o;
 
 -- name: h14_052 :many
 -- expect: NN ⊤
+-- witness: INSERT INTO app.users (id, email) VALUES (1, 'a@x'); INSERT INTO app.orders (user_id, status, total, created_at) VALUES (1, 'paid', 10, now())
 -- note: aggregate
 SELECT count(DISTINCT o.user_id) AS buyers, sum(o.total) AS revenue FROM app.orders o WHERE o.status = 'paid';
 
@@ -327,6 +332,7 @@ SELECT u.id, greatest(u.created_at, u.deleted_at) AS last_change FROM app.users 
 
 -- name: h14_065 :many
 -- expect: NN ⊤
+-- witness: INSERT INTO app.users (id, email, manager_id) VALUES (1, 'a@x', 1)
 -- note: filter
 SELECT u.id, u.manager_id FROM app.users u WHERE u.manager_id = u.id OR u.manager_id IS NULL;
 

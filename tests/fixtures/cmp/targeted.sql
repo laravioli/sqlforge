@@ -112,7 +112,8 @@ SELECT x.id FROM cmp.t1 x WHERE 'a' < 'B';
 
 -- name: D2 :many
 -- expect: ⊤
--- note: 'a' < 'B' depends on the database's collation, which the schema doesn't fix: false under C (c always NULL), true under en_US.utf8, the test database's (c = x.id)
+-- note: 'a' < 'B' depends on the database's collation, which the schema doesn't fix: false under C (c always NULL), true under en_US.utf8, the test database's (c = x.id): no run on it shows the NULL
+-- unwitnessable: column 1: ⊤ without a NULL
 SELECT CASE WHEN 'a' < 'B' THEN x.id END AS c FROM cmp.t1 x;
 
 -- name: E1 :many

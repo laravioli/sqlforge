@@ -24,11 +24,13 @@ SELECT t.i2 BETWEEN t.s2 AND t.s2 FROM t;
 
 -- name: o_case_when :many
 -- expect: ⊤
+-- witness: INSERT INTO ext.t (id, i2, s2, nr) VALUES (1, 0, '0', '[1,2)')
 -- note: CASE x WHEN v runs x = v: a NULL comparison takes the ELSE
 SELECT CASE t.i2 WHEN t.s2 THEN NULL ELSE 1 END FROM t;
 
 -- name: o_nullif :many
 -- expect: ⊤
+-- witness: INSERT INTO ext.t (id, i2, s2, nr) VALUES (1, 0, '0', '[1,2)')
 SELECT NULLIF(t.i2, t.s2) FROM t;
 
 -- name: o_explicit :many
@@ -42,5 +44,6 @@ SELECT t.i2 IN (1, 2), CASE t.i2 WHEN 1 THEN 1 ELSE 2 END, t.i2 BETWEEN 1 AND 2 
 
 -- name: o_where_in :many
 -- expect: NN
+-- witness: INSERT INTO ext.t (id, i2, s, s2, nr) VALUES (1, 0, '0', 'x', '[1,2)')
 -- note: IN (t.s) runs ext_ops.=(int, text), true only when t.s = t.i2::text: t.s is never NULL on a row kept
 SELECT t.s FROM t WHERE t.i2 IN (t.s);

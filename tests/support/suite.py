@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 import re
+from dataclasses import dataclass, field
 
 import asyncpg
 import pytest
@@ -25,6 +26,10 @@ SCHEMAS = [
     "parser_tables", "intro", "tree_map",
 ]  # fmt: skip
 _DIRECTIVE = re.compile(r"--\s*([a-z_]+):\s?(.*)$")
+# the data sets an expectation runs on while it allows an outcome no run showed: 30
+# left 406 of the 755 such queries 6 leave (2026-12-17; sets built with every nullable
+# column NULL, or none, or one row, witnessed 10 more)
+WITNESS_SETS = 30
 
 
 class Suite:
@@ -90,34 +95,124 @@ class Suite:
         self,
         todo: dict[str, tuple[str, tuple[str, ...], list[str] | None]],
         claims: dict[str, list[Claim]] | None = None,
+        witnesses: dict[str, list[tuple[str, list[str]]]] | None = None,
     ) -> dict[str, oracle.Observed]:
         """id -> (statement, search path, given parameters), after run(). Without
         `claims`, only the statements the engine read; with them, every statement
-        PostgreSQL prepares, checked against those claims"""
+        PostgreSQL prepares, checked against those claims, and the outcomes they allow
+        looked for (README.md, "How the expectations are written"): on `witnesses`
+        (id -> each run's statements and parameters), then on more data sets"""
         seen = self.seen if claims is None else self.seen_claims
         pending = {
-            sid: s
-            for sid, s in todo.items()
+            sid: _Pending(
+                sql,
+                path,
+                given,
+                run,
+                run.claims if claims is None else claims[sid],
+                oracle.modifies(sql),
+            )
+            for sid, (sql, path, given) in todo.items()
             if sid not in seen
-            and self.runs[sid].pg_error is None
-            and (claims is not None or self.runs[sid].status == "ok")
+            and (run := self.runs[sid]).pg_error is None
+            and (claims is not None or run.status == "ok")
         }
+        seen.update({sid: p.seen for sid, p in pending.items()})
         for k in range(self.datasets):
             if not pending:
                 break
             data.load(self.db, self.tables, self.types, self.seed * 1000 + k)
-            for sid, (sql, path, given) in pending.items():
-                run = self.runs[sid]
-                if path:
-                    self.db.execute(f"SET search_path = {', '.join(path)}")
-                rng = random.Random(f"{self.seed}:{k}:{sid}")
-                bound = oracle.bind(sql, run.params, rng, given)
-                checked = run.claims if claims is None else claims[sid]
-                obs = seen.setdefault(sid, oracle.Observed())
-                oracle.observe(self.db, bound, checked, run.arrays, self.notnull, obs)
-                if path:
-                    self.db.execute(statements(CATALOG)["reset_search_path"])
+            self._probe(pending, k)
+        if claims is not None:
+            self._witness(pending, witnesses or {})
+            # more data sets, for the claims that still allow an outcome no run showed
+            for k in range(self.datasets, WITNESS_SETS):
+                pending = {
+                    sid: p
+                    for sid, p in pending.items()
+                    if oracle.unwitnessed(p.claims, p.seen)
+                }
+                if not pending:
+                    break
+                data.load(self.db, self.tables, self.types, self.seed * 1000 + k)
+                self._probe(pending, k)
         return {sid: seen.get(sid, oracle.Observed()) for sid in todo}
+
+    def _probe(self, pending: dict[str, _Pending], k: int) -> None:
+        """each statement on the k-th data set, loaded"""
+        for sid, p in pending.items():
+            if p.path:
+                self.db.execute(f"SET search_path = {', '.join(p.path)}")
+            rng = random.Random(f"{self.seed}:{k}:{sid}")
+            # a data-modifying statement leaves the data set as it was
+            if p.dml:
+                self.db.execute("BEGIN")
+            try:
+                p.observe(self.db, self.notnull, rng, p.given)
+            finally:
+                if p.dml:
+                    self.db.execute("ROLLBACK")
+            if p.path:
+                self.db.execute(statements(CATALOG)["reset_search_path"])
+
+    def _witness(
+        self,
+        pending: dict[str, _Pending],
+        witnesses: dict[str, list[tuple[str, list[str]]]],
+    ) -> None:
+        """each witness on the empty data set, in a transaction rolled back: its
+        statements, then its query, on the query's search path"""
+        todo = {sid: w for sid, w in witnesses.items() if sid in pending}
+        if not todo:
+            return
+        data.clear(self.db, self.tables)
+        for sid, runs in todo.items():
+            p = pending[sid]
+            for i, (statements_, given) in enumerate(runs, 1):
+                self.db.execute("BEGIN")
+                try:
+                    if p.path:
+                        # a SET in a transaction rolled back ends with it
+                        self.db.execute(f"SET search_path = {', '.join(p.path)}")
+                    # none: the parameters alone are the witness
+                    if statements_:
+                        self.db.execute(statements_)
+                    failed = p.observe(self.db, self.notnull, random.Random(0), given)
+                    error = failed and f"the query fails: {failed}"
+                except asyncpg.PostgresError as e:
+                    error = f"its statements fail: {str(e).splitlines()[0]}"
+                finally:
+                    self.db.execute("ROLLBACK")
+                if error:
+                    p.seen.witness_errors.append(f"witness {i}: {error}")
+
+
+@dataclass
+class _Pending:
+    """a statement observe() runs: its text, search path, given parameters and run, the
+    claims checked, whether it modifies data, and what its runs showed"""
+
+    sql: str
+    path: tuple[str, ...]
+    given: list[str] | None
+    run: Run
+    claims: list[Claim]
+    dml: bool
+    seen: oracle.Observed = field(default_factory=oracle.Observed)
+
+    def observe(
+        self,
+        db: Db,
+        notnull: oracle.NotNullColumns,
+        rng: random.Random,
+        given: list[str] | None,
+    ) -> str | None:
+        """one run on the data loaded, its parameters bound; PostgreSQL's error if it
+        fails"""
+        bound = oracle.bind(self.sql, self.run.params, rng, given)
+        return oracle.observe(
+            db, bound, self.claims, self.run.arrays, notnull, self.seen, self.dml
+        )
 
 
 def _directives(text: str) -> dict[str, str]:

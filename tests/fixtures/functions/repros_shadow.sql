@@ -74,6 +74,7 @@ SELECT int_to_pair(t.i) AS c FROM t WHERE int_to_pair(t.i) IS NULL;
 
 -- name: repro_031 :many
 -- expect: ⊤
+-- witness: INSERT INTO ext.t (id, i2, s2, nr) VALUES (1, 0, 'x', '[1,2)')
 -- note: concat(text, unknown) is ext_shadow.concat, nullif(a, b): NULL when t.s2 = 'x'
 -- note: concat(text, text) in the database: concat loses its rule
 SELECT concat(t.s2, 'x') AS c FROM t;

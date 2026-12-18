@@ -43,6 +43,7 @@ SELECT v.* FROM users u, LATERAL (VALUES (u.id, u.bio)) AS v;
 
 -- name: vl_lateral_left_join :many
 -- expect: NN ⊤
+-- witness: INSERT INTO users (id, name, age) VALUES (1, 'a', 40)
 -- note: the LEFT JOIN pads v when its ON fails
 SELECT u.id, v.x FROM users u LEFT JOIN LATERAL (VALUES (u.id)) AS v(x) ON u.age > 30;
 

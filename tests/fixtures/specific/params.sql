@@ -337,6 +337,8 @@ SELECT * FROM (VALUES (1)) AS t(id) WHERE id = :id;
 /* about loaded_after_comments */
 -- name: loaded_after_comments :many
 -- expect: NN ⊤
+-- witness:
+-- witness_params: 'a', NULL
 -- note: x = :p1 holds: :p1 is 'a'
 -- rewrite: SELECT $1, $2 FROM (VALUES ('a')) AS t(x) WHERE x = $1
 SELECT :a, :b FROM (VALUES ('a')) AS t(x) WHERE x = :a;

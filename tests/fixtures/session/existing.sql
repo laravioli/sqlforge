@@ -12,6 +12,7 @@ SELECT u.email FROM users u WHERE u.email IS NOT NULL;
 
 -- name: x_where_cmp :many
 -- expect: NN
+-- witness: INSERT INTO users (id, name, age) VALUES (1, 'a', 30)
 SELECT u.age FROM users u WHERE u.age > 18;
 
 -- name: x_where_or :many
@@ -52,6 +53,7 @@ SELECT u.name, p.sku FROM users u CROSS JOIN products p;
 
 -- name: x_case_no_else :many
 -- expect: ⊤
+-- witness: INSERT INTO users (id, name, age) VALUES (1, 'a', 30)
 SELECT CASE WHEN u.age > 18 THEN 'adult' END FROM users u;
 
 -- name: x_case_else :many
@@ -100,6 +102,8 @@ WITH c AS (SELECT u.email AS e FROM users u) SELECT c.e FROM c WHERE c.e IS NOT 
 
 -- name: x_param_text :many
 -- expect: ⊤
+-- witness:
+-- witness_params: 'a'
 -- params: NULL
 SELECT :p1::text;
 
@@ -387,6 +391,8 @@ SELECT COALESCE(:p1::text, 'x');
 
 -- name: x_param_guarded :many
 -- expect: NN
+-- witness:
+-- witness_params: 1
 -- params: NULL
 SELECT :p1::int + 1 WHERE :p1::int IS NOT NULL;
 

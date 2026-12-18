@@ -23,8 +23,8 @@ SELECT 1 AS c FROM tree_map.names n WHERE n.id IS NULL HAVING true;
 SELECT 1 AS c FROM tree_map.names n WHERE n.id IS NULL GROUP BY ();
 
 -- name: aggregate_without_input :many
--- expect: ⊤
--- note: max of no row is NULL, in the one row
+-- expect: NUL
+-- note: max of no row is NULL, in the one row; names.id is NOT NULL: no row passes the WHERE, and max of no row is NULL (corrected 2026-12-17, was ⊤)
 SELECT max(n.id) FROM tree_map.names n WHERE n.id IS NULL;
 
 -- name: aggregate_of_a_subquery :many

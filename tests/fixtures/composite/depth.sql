@@ -84,6 +84,7 @@ SELECT n.p FROM fz.nest n WHERE n.p IS DISTINCT FROM NULL;
 
 -- name: d08 :many
 -- expect: ⊤
+-- witness: INSERT INTO fz.audit (id, r) VALUES (1, ROW(NULL, NULL, NULL, NULL))
 -- note: a stored fz.acct value may be ROW(NULL, NULL, NULL, NULL), which IS NULL
 -- note: AcctUnchecked
 SELECT a.r FROM fz.audit a WHERE a.r IS NULL;

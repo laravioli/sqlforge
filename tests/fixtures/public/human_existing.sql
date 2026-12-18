@@ -50,6 +50,7 @@ SELECT u.bio FROM users u WHERE u.bio NOT IN (SELECT po.body FROM posts po);
 
 -- name: he_between :many
 -- expect: NN
+-- witness: INSERT INTO users (id, name, age) VALUES (1, 'a', 30)
 SELECT u.age FROM users u WHERE u.age BETWEEN 18 AND 65;
 
 -- name: he_not_greater :many
@@ -169,7 +170,8 @@ SELECT u.id FROM users u WHERE u.bio = 'a' AND u.bio IS NULL;
 SELECT u.bio FROM users u WHERE coalesce(u.bio, 'x') <> 'x';
 
 -- name: he_coalesce_equal_empty :many
--- expect: ⊤
+-- expect: NUL
+-- note: the trigger users_touch stores nullif(btrim(bio), ''), so no stored bio is '': only a NULL bio passes the WHERE (corrected 2026-12-17, was ⊤)
 SELECT u.bio FROM users u WHERE coalesce(u.bio, '') = '';
 
 -- name: he_nullif_where_greater :many
@@ -235,6 +237,7 @@ SELECT o.status, count(*) FROM orders o GROUP BY ROLLUP (o.status);
 
 -- name: he_row_equal :many
 -- expect: NN NN
+-- witness: INSERT INTO users (id, name, bio, age) VALUES (1, 'n', 'a', 1)
 SELECT u.bio, u.age FROM users u WHERE (u.bio, u.age) = ('a', 1);
 
 -- name: he_row_is_not_null :many
@@ -275,7 +278,8 @@ SELECT u.id FROM users u WHERE u.id = (SELECT max(o.user_id) FROM orders o);
 SELECT (SELECT u.bio FROM users u WHERE u.id = o.buyer_id) FROM orders o;
 
 -- name: he_not_exists :many
--- expect: NN NN
+-- expect: ⊥ ⊥
+-- note: buyer_id is a foreign key to users (ON DELETE SET NULL): a buyer_id that is not NULL always has its user, so NOT EXISTS never holds (corrected 2026-12-17, was NN NN)
 SELECT o.id, o.buyer_id FROM orders o WHERE o.buyer_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = o.buyer_id);
 
 -- name: he_row_value :many

@@ -4,6 +4,7 @@
 
 -- name: aggregates :many
 -- expect: NN ⊤ ⊤[⊤] NN
+-- witness:
 -- note: no GROUP BY: one row, array_agg NULL when t is empty
 SELECT count(*), sum(n) FILTER (WHERE n > 0), array_agg(n ORDER BY n DESC), count(DISTINCT s) FROM t;
 
@@ -22,6 +23,7 @@ SELECT CASE n WHEN 1 THEN 'a' ELSE 'b' END, CASE WHEN n > 0 THEN 1 END, COALESCE
 
 -- name: casts_and_collate :many
 -- expect: NN ⊤ ⊤ ⊤ NN@parser_tables.t
+-- witness: INSERT INTO t (id, s) VALUES (1, '12'); INSERT INTO child (id, s, idc) VALUES (2, NULL, 2)
 -- note: child inherits t's NOT NULL columns (id, idc): c::t is a row of t
 SELECT 5::posint, t.s::int, t.s::varchar, t.s COLLATE "C", c::t FROM t, child c;
 
@@ -47,35 +49,42 @@ SELECT row_number() OVER w, sum(n) FILTER (WHERE n > 0) OVER (PARTITION BY s ORD
 
 -- name: from_items :many
 -- expect: NN ⊤ ⊤ ⊤[⊤] ⊤ ⊤ ⊤ ⊤ ⊤ NN ⊤ ⊤ ⊤[⊤] ⊤ ⊤ ⊤ ⊤ ⊤ NN ⊤ NN NN ⊤ NN NN NN
+-- witness: INSERT INTO t (id, x) VALUES (1, '<a/>')
 -- note: ROWS FROM pads the shorter series with NULL
 SELECT * FROM t JOIN t t2 USING (id) LEFT JOIN LATERAL (SELECT t.n) l ON true, generate_series(1, 2) WITH ORDINALITY g, ROWS FROM (generate_series(1, 2), generate_series(1, 3)) r, (VALUES (1, 'a')) v(a, b);
 
 -- name: tablesample :many
 -- expect: NN ⊤ ⊤ ⊤[⊤] ⊤ ⊤ ⊤ ⊤ ⊤ NN
+-- witness: INSERT INTO t (id, x) VALUES (1, '<a/>')
 SELECT * FROM t TABLESAMPLE SYSTEM (10) REPEATABLE (1);
 
 -- name: xml :many
 -- expect: NN ⊤ ⊤ NN ⊤ ⊤ ⊤ ⊤
+-- witness: INSERT INTO t (id, x, s) VALUES (1, '<a/>', 'a')
 -- note: XMLELEMENT and XMLPI without an argument are never NULL; XMLCONCAT and XMLFOREST are NULL when all their arguments are
 SELECT XMLELEMENT(NAME e, XMLATTRIBUTES(n AS a), n), XMLCONCAT(x, x), XMLFOREST(n), XMLPI(NAME p), XMLROOT(x, VERSION '1.0'), XMLSERIALIZE(CONTENT x AS text), x IS DOCUMENT, XMLPARSE(CONTENT s) FROM t;
 
 -- name: xmltable :many
 -- expect: NN ⊤ ⊤ ⊤[⊤] ⊤ ⊤ ⊤ NN ⊤ NN ⊤ NN
+-- witness: INSERT INTO t (id, x) VALUES (1, '<r><a>1</a></r>'); INSERT INTO t (id, n, s, arr, j, p, d, x) VALUES (2, 1, 's', ARRAY[1, NULL], '{}', ROW(1, 'b'), 1, '<r/>')
 -- note: XMLTABLE gives no row on a NULL document: x is not NULL on every row
 SELECT * FROM t, XMLTABLE('/r' PASSING x COLUMNS a int PATH 'a', o FOR ORDINALITY) xt;
 
 -- name: json_constructors :many
--- expect: NN NN ⊤ NN NN NN
--- note: each group has a row: the aggregates are not NULL (JSON_ARRAYAGG of NULLs only is [])
+-- expect: NN NN NN NN NN NN
+-- witness: INSERT INTO t (id, n, s) VALUES (1, 1, '1'), (2, NULL, '"x"')
+-- note: each group has a row: the aggregates are not NULL (JSON_ARRAYAGG of NULLs only is []); JSON_OBJECTAGG(s: n) raises on a NULL key (null value not allowed for object key), so every row returned has s not NULL and s IS JSON is not NULL (corrected 2026-12-17, was NN NN ⊤ NN NN NN)
 SELECT JSON_OBJECT('a': n RETURNING jsonb), JSON_ARRAY(n), s IS JSON, JSON_OBJECTAGG(s: n), JSON_ARRAYAGG(n ORDER BY n), JSON_OBJECT('b': s FORMAT JSON) FROM t GROUP BY s, n;
 
 -- name: json_query_functions :many
 -- expect: ⊤ ⊤ ⊤ ⊤ ⊤ ⊤
+-- witness: INSERT INTO t (id, j, s, n) VALUES (1, '{"a": 1, "b": 1}', '1', 1)
 -- requires: pg17
 SELECT JSON_VALUE(j, '$.a' RETURNING int DEFAULT 0 ON EMPTY ERROR ON ERROR), JSON_QUERY(j, '$.b' WITH WRAPPER), JSON_EXISTS(j, '$.c'), JSON(s), JSON_SCALAR(n), JSON_SERIALIZE(j) FROM t;
 
 -- name: json_table :many
 -- expect: NN ⊤ ⊤ ⊤[⊤] NN ⊤ ⊤ ⊤ ⊤ NN ⊤ ⊤ ⊤
+-- witness: INSERT INTO t (id, x, j) VALUES (1, '<a/>', '{"a": 1, "b": [2], "d": [3]}')
 -- note: JSON_TABLE gives no row on a NULL document: j is not NULL on every row
 -- requires: pg17
 SELECT * FROM t, JSON_TABLE(j, '$' COLUMNS (a int PATH '$.a', NESTED PATH '$.b[*]' COLUMNS (c int PATH '$'), NESTED PATH '$.d[*]' COLUMNS (e int PATH '$'))) jt;
@@ -94,6 +103,7 @@ SELECT n FROM t UNION SELECT 1 INTERSECT SELECT 2 EXCEPT ALL SELECT 3 ORDER BY 1
 
 -- name: locking :many
 -- expect: NN ⊤ ⊤ ⊤[⊤] ⊤ ⊤ ⊤ ⊤ ⊤ NN
+-- witness: INSERT INTO t (id, x) VALUES (1, '<a/>')
 SELECT * FROM t FOR UPDATE SKIP LOCKED;
 
 -- name: distinct_on_with_ties :many

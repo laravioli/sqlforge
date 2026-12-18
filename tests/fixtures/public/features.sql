@@ -198,6 +198,7 @@ SELECT o.user_id, max(o.total) AS m FROM orders o GROUP BY o.user_id HAVING max(
 
 -- name: fn_049 :many
 -- expect: NN ⊤
+-- witness: INSERT INTO orders (user_id, total) VALUES (1, NULL), (1, NULL), (1, NULL)
 SELECT o.user_id, max(o.total) FROM orders o GROUP BY o.user_id HAVING count(*) > 2;
 
 -- name: fn_050 :many
@@ -262,6 +263,7 @@ SELECT u.email FROM users u ORDER BY u.id LIMIT 10;
 
 -- name: fn_065 :many
 -- expect: NN
+-- witness: INSERT INTO users (id, name, email) VALUES (1, 'a', 'a@x'), (2, 'b', 'b@x'), (3, 'c', 'c@x')
 SELECT u.email FROM users u WHERE u.email IS NOT NULL ORDER BY u.id LIMIT 5 OFFSET 2;
 
 -- name: fn_066 :many
@@ -337,7 +339,8 @@ SELECT s.v FROM unnest(ARRAY[1, 2, 3]) AS s(v);
 SELECT s.v FROM unnest(ARRAY[1, NULL]) AS s(v);
 
 -- name: fn_084 :many
--- expect: ⊤ ⊤
+-- expect: NN ⊤
+-- note: constants: unnest pads the shorter array with NULL, so a is 1 then 2, b 'x' then NULL (corrected 2026-12-17, was ⊤ ⊤)
 SELECT s.a, s.b FROM unnest(ARRAY[1, 2], ARRAY['x']) AS s(a, b);
 
 -- name: fn_085 :many
@@ -346,6 +349,7 @@ SELECT po.id, e.v FROM posts po, jsonb_array_elements(po.links) AS e(v);
 
 -- name: fn_086 :many
 -- expect: NN ⊤
+-- witness: INSERT INTO users (id, name) VALUES (1, 'a'); INSERT INTO posts (author_id, title, links) VALUES (1, 't', '[null, "a"]')
 SELECT po.id, e.v FROM posts po, jsonb_array_elements_text(po.links) AS e(v);
 
 -- name: fn_087 :many
@@ -399,6 +403,7 @@ SELECT po.id, e.value FROM posts po, jsonb_array_elements(po.links) AS e;
 
 -- name: fn_099 :many
 -- expect: NN ⊤
+-- witness: INSERT INTO users (id, name) VALUES (1, 'a'); INSERT INTO posts (author_id, title, links) VALUES (1, 't', '[null, "a"]')
 SELECT po.id, value FROM posts po, jsonb_array_elements_text(po.links) AS e;
 
 -- name: fn_100 :many
@@ -479,6 +484,7 @@ SELECT jsonb_array_elements(po.links) AS e FROM posts po;
 
 -- name: fn_119 :many
 -- expect: ⊤
+-- witness: INSERT INTO users (id, name) VALUES (1, 'a'); INSERT INTO posts (author_id, title, links) VALUES (1, 't', '[null, "a"]')
 SELECT jsonb_array_elements_text(po.links) AS e FROM posts po;
 
 -- name: fn_120 :many
@@ -531,6 +537,7 @@ SELECT array_to_string(p.tags, ','), string_to_array(p.title, ' ') FROM products
 
 -- name: fn_132 :many
 -- expect: NN
+-- witness: INSERT INTO products (id, sku, name, tags) VALUES (1, 's', 'n', '{sale}')
 SELECT p.id FROM products p WHERE 'sale' = ANY(p.tags);
 
 -- name: fn_133 :many
@@ -766,6 +773,7 @@ SELECT regexp_replace(u.name, 'u', 'x'), split_part(u.name, 'u', 2) FROM users u
 
 -- name: fn_190 :many
 -- expect: ⊤
+-- witness: INSERT INTO users (id, name) VALUES (1, 'ux')
 SELECT substring(u.name from 'u(.)') FROM users u;
 
 -- name: fn_191 :many
@@ -778,6 +786,7 @@ SELECT coalesce(lower(u.email), 'none') FROM users u;
 
 -- name: fn_193 :many
 -- expect: NN
+-- witness: INSERT INTO users (id, name, email) VALUES (1, 'a', 'u@x')
 SELECT lower(u.email) FROM users u WHERE lower(u.email) LIKE 'u%';
 
 -- name: fn_194 :many
@@ -797,7 +806,8 @@ SELECT u.email FROM users u WHERE u.email IS NOT NULL;
 SELECT u.email FROM users u WHERE u.email LIKE '%@x';
 
 -- name: fo_003 :many
--- expect: NN
+-- expect: ⊥
+-- note: email is the domain email_t, CHECK (VALUE LIKE '%@%'): no stored email is 'a' or 'b', so no row comes (corrected 2026-12-17, was NN)
 SELECT u.email FROM users u WHERE u.email = 'a' OR u.email = 'b';
 
 -- name: fo_004 :many
@@ -809,7 +819,8 @@ SELECT u.email FROM users u WHERE NOT (u.email IS NULL);
 SELECT u.email FROM users u WHERE u.email IS NULL;
 
 -- name: fo_006 :many
--- expect: NN
+-- expect: ⊥
+-- note: email is the domain email_t, CHECK (VALUE LIKE '%@%'): no stored email is 'a' or 'b', so no row comes (corrected 2026-12-17, was NN)
 SELECT u.email FROM users u WHERE u.email IN ('a', 'b');
 
 -- name: fo_007 :many
@@ -841,7 +852,8 @@ SELECT u.email FROM users u WHERE u.email = :p1::text;
 SELECT u.email FROM users u WHERE u.email IS DISTINCT FROM 'a';
 
 -- name: fo_014 :many
--- expect: NN
+-- expect: ⊥
+-- note: email is the domain email_t, CHECK (VALUE LIKE '%@%'): no stored email is 'a', so no row comes (corrected 2026-12-17, was NN)
 SELECT u.email FROM users u WHERE u.email IS NOT DISTINCT FROM 'a';
 
 -- name: fo_015 :many
@@ -943,6 +955,7 @@ SELECT COALESCE(u.manager_id, u.id, 0) FROM users u;
 
 -- name: fo_039 :many
 -- expect: ⊤
+-- witness: INSERT INTO users (id, name) VALUES (1, 'u1')
 SELECT NULLIF(u.name, 'u1') FROM users u;
 
 -- name: fo_040 :many

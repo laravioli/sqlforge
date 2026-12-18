@@ -14,7 +14,8 @@ SELECT CASE WHEN max(t1.a) OVER (PARTITION BY t1.c) IS NULL THEN 1 ELSE min(t1.a
 
 -- name: win_order_apart :many
 -- note: ORDER BY sets the default frame to the rows up to the current one: not the whole partition
--- expect: ⊤
+-- expect: NN
+-- note: the ELSE is taken when max(a) up to the current row is not NULL: some row of the partition has an a, so min(a) over the whole partition is not NULL (corrected 2026-12-17, was ⊤)
 SELECT CASE WHEN max(t1.a) OVER (ORDER BY t1.id) IS NULL THEN 1 ELSE min(t1.a) OVER () END FROM pz.t1;
 
 -- name: win_order_apart_2 :many

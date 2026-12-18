@@ -71,6 +71,8 @@ AND n.read = false;
 
 --name: list_friendship:many
 -- expect: NN NN NN NN
+-- witness: INSERT INTO user_account (id, username, email, hashed_password) VALUES ('00000000-0000-0000-0000-000000000001', 'a', 'a@x', '\x00'), ('00000000-0000-0000-0000-000000000002', 'b', 'b@x', '\x00'); INSERT INTO friendship (id, sender_id, receiver_id, status) VALUES (1, '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002', 'accepted')
+-- witness_params: '00000000-0000-0000-0000-000000000001', 'accepted'
 SELECT ua.id, ua.username, uf.last_update, uf.direction
 FROM user_account ua
 JOIN (

@@ -7,6 +7,7 @@ from collections.abc import Callable
 import pytest
 from support.claims import UNSOUND, parse, precision, show
 from support.corpus import Query, corpus, skip_unless
+from support.oracle import refutes
 from support.pipeline import Run
 from support.suite import Suite
 
@@ -48,6 +49,8 @@ def test_claims(
     record_property("precision", kind)
     record_property("claims", show(run.claims))
     error = f" ({run.error})" if run.status == "unsupported" else ""
+    # test_expect.py's runs of the query, when this session ran it, tell which is wrong
     assert kind != UNSOUND, (
-        f"unsound: engine says {show(run.claims)}{error}\n   expect      {want}"
+        f"unsound: engine says {show(run.claims)}{error}\n   expect      {want}\n"
+        f"   the data:   {refutes(run.claims, suite.seen_claims.get(query.id))}"
     )

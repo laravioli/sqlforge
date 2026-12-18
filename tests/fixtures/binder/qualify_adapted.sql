@@ -87,5 +87,6 @@ SELECT a, c FROM x TABLESAMPLE SYSTEM (50) REPEATABLE (1) CROSS JOIN y TABLESAMP
 
 -- name: ad_tpch_3 :many
 -- expect: NN NN NN NN
+-- witness: INSERT INTO region VALUES (1, 'r', 'c'); INSERT INTO nation VALUES (1, 'n', 1, 'c'); INSERT INTO customer VALUES (1, 'c', 'a', 1, '13-1', 10, 'BUILDING', 'c'); INSERT INTO orders VALUES (1, 1, 'F', 1, '1995-03-01', '1-URGENT', 'c', 0, 'c'); INSERT INTO part VALUES (1, 'p', 'm', 'Brand#12', 'PROMO BRASS', 15, 'SM BOX', 1, 'c'); INSERT INTO supplier VALUES (1, 's1', 'a', 1, '13-1', 10, 'c'); INSERT INTO lineitem VALUES (1, 1, 1, 1, 5, 100, 0.06, 0, 'R', 'F', '1995-04-01', '1994-01-02', '1994-01-03', 'DELIVER IN PERSON', 'AIR', 'c')
 -- note: the output o_orderdate is the text cast; GROUP BY o_orderdate reads the input column
 select l_orderkey, sum(l_extendedprice * (1 - l_discount)) as revenue, CAST(o_orderdate AS TEXT) AS o_orderdate, o_shippriority from customer, orders, lineitem where c_mktsegment = 'BUILDING' and c_custkey = o_custkey and l_orderkey = o_orderkey and o_orderdate < '1995-03-15' and l_shipdate > '1995-03-15' group by l_orderkey, o_orderdate, o_shippriority order by revenue desc, o_orderdate limit 10;

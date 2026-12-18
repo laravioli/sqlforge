@@ -13,7 +13,8 @@ SELECT lower(t.s2) FROM t;
 SELECT count(t.s2), t.id FROM t;
 
 -- name: u_shadow_plus :many
--- expect: ⊤
+-- expect: NUL
+-- note: ext_shadow.+ is nullif(a, b): s2 + s2 is nullif(s2, s2), NULL for every s2 (NOT NULL) (corrected 2026-12-17, was ⊤)
 SELECT t.s2 + t.s2 FROM t;
 
 -- name: u_shadow_cast :many

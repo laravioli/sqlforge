@@ -18,10 +18,12 @@ SELECT coalesce(lower(u.bio), '') FROM public.users u;
 
 -- name: hf_where_lower_sets :many
 -- expect: NN
+-- witness: INSERT INTO public.users (id, name, bio) VALUES (1, 'n', 'x')
 SELECT u.bio FROM public.users u WHERE lower(u.bio) = 'x';
 
 -- name: hf_where_length_sets :many
 -- expect: NN
+-- witness: INSERT INTO public.users (id, name, bio) VALUES (1, 'n', 'abcd')
 SELECT u.bio FROM public.users u WHERE length(u.bio) > 3;
 
 -- name: hf_concat_never :many
@@ -83,6 +85,7 @@ SELECT regexp_replace(u.name, 'a', 'b'), split_part(u.name, ' ', 2) FROM public.
 -- name: hf_substring_forms :many
 -- note: substring FROM a pattern is NULL without a match
 -- expect: NN ⊤
+-- witness: INSERT INTO public.users (id, name) VALUES (1, 'a12')
 SELECT substring(u.name FROM 2 FOR 3), substring(u.name FROM '[0-9]+') FROM public.users u;
 
 -- name: hf_regexp_match_groups :many
@@ -111,6 +114,7 @@ SELECT jsonb_build_object('id', u.id, 'bio', u.bio) FROM public.users u;
 
 -- name: hf_json_arrow :many
 -- expect: ⊤
+-- witness: INSERT INTO app.users (id, email, settings) VALUES (1, 'a@x', '{"theme": "dark"}')
 SELECT u.settings -> 'theme' FROM app.users u;
 
 -- name: hf_to_jsonb_row :many
@@ -247,6 +251,7 @@ SELECT sum(o.total) FROM public.orders o GROUP BY o.user_id HAVING min(o.total) 
 
 -- name: ha_having_filter_not_shared :many
 -- expect: ⊤ NN
+-- witness: INSERT INTO public.orders (user_id, status, total) VALUES (1, 'paid', 5)
 SELECT max(o.total) FILTER (WHERE o.status = 'paid'), min(o.total) FROM public.orders o GROUP BY o.user_id HAVING max(o.total) IS NOT NULL;
 
 -- name: ha_user_aggregate :many
@@ -503,6 +508,7 @@ SELECT uf_poly(t.i2) FROM t;
 
 -- name: hc_casts :many
 -- expect: ⊤ NN
+-- witness: INSERT INTO ext.t (id, i2, s2, nr, i, s) VALUES (1, 0, 'x', '[1,2)', NULL, '12'), (2, 0, 'x', '[1,2)', 5, '34')
 SELECT t.i::text, t.s::int FROM t WHERE t.s ~ '^[0-9]{1,6}$';
 
 -- name: hc_literals :many

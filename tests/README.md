@@ -102,7 +102,10 @@ comments under a query's name line are its directives:
 | `-- engine: bypass` | the pipeline doesn't analyse it yet (DML, WITH RECURSIVE, grouping sets) |
 | `-- refused: rewrite` / `prepare` | wrong on purpose: the stage that must refuse it; it runs the general tests up to there |
 | `-- requires: pg18` | skipped unless the server has it (pg17, pg18, fdw) |
-| `-- params: 1, 'a'` | the values of :p1, :p2... in the data runs (default: drawn by type) |
+| `-- params: 1, 'a'` | the values of :p1, :p2... in the data runs (default: drawn by type); parameters named otherwise take them in their order of first use; a comma between quotes is the value's own |
+| `-- witness: INSERT ...` | rows that show what the expectation allows and random data miss: one run of the query on the empty data set, after these statements, rolled back (section "How the expectations are written"); may repeat, one run each; empty, the parameters alone |
+| `-- witness_params: 1, NULL` | the values of the parameters in the witness runs, as `-- params:` (default: `-- params:`'s, else NULL each); one per `-- witness:`, or one for all |
+| `-- unwitnessable: column 2: ⊤ without a NULL` | an outcome the expectation allows that no run of the suite can show (a concurrent transaction, another collation), the note saying why; may repeat |
 | `-- note:` | free text |
 
 A query without `-- expect:` is skipped by the precision test: its expectation is still to
@@ -157,8 +160,11 @@ Some topic folders hold queries written in a special form:
    contradicted by PostgreSQL's rows on the random data sets: NN with a NULL returned, NUL
    with a value, ⊥ with a row, `@table` with a value that is no row of the table (one of its
    NOT NULL columns NULL), and the same on array elements.
-6. **expectations** (`test_expect.py`): the same check on each `-- expect:` itself, whatever
-   the engine answers: an expectation the data contradicts is wrong.
+6. **expectations** (`test_expect.py`): each `-- expect:` itself, whatever the engine
+   answers, on both sides (section "How the expectations are written"): an expectation the
+   data contradicts is wrong, and so is one that allows an outcome no run shows (with the
+   default seed), unless the query declares it `-- unwitnessable:`. A witness that fails,
+   or makes its query fail, fails too.
 7. **the tree** (`test_tree_nodes.py`): the `sqlforge_tree` extension's tree of every query
    reads into `sqlforge/tree`'s nodes (msgspec refuses a field a class lacks, and a field
    without a default that the text lacks). Over all the trees, each node class declares the
@@ -171,7 +177,10 @@ PostgreSQL is the judge in 5 and 6 (`support/oracle.py`). Each query runs on eve
 inside one probe query that reads each output column once (NULL seen, a value seen, a value
 that is no row of the claimed table, and the same on an array's elements). Its `$n` are bound
 to literals of their types, NULL one time in four, the same literal at every occurrence of a
-parameter. A query that fails on a data set (a cast, a division) teaches nothing there.
+parameter. A query that fails on a data set (a cast, a division) teaches nothing there. A
+statement that modifies data (INSERT, UPDATE, DELETE, MERGE, or one in a WITH) is read as the
+probe's own WITH query, its WITH queries before it (PostgreSQL runs those at a statement's top
+only), in a transaction rolled back: the data set stays as loaded.
 
 ## Precision
 
@@ -252,23 +261,32 @@ To write one:
    sharper one;
 3. for each outcome it excludes, say why nothing gives it (a constraint, an operator, a
    default, a trigger), in a `-- note:` when it isn't obvious;
-4. run `test_expect.py`: its data sets look for what step 3 missed.
+4. run `test_expect.py`: its data sets look for what step 3 missed, and it names each
+   outcome of step 2 no run showed. Write the database of step 2 as a `-- witness:` (the
+   rows, inserted into the empty data set; `-- witness_params:` for the parameters), or
+   correct the claim.
 
-A claim has two sides, and the suite checks one of them:
+A claim has two sides, and `test_expect.py` checks both:
 
 - what it excludes (NN: a NULL; NUL: a value; ⊥: a row; `@schema.table`: a NULL in a NOT NULL
   column; `[...]`: such an element) is refuted by a single example. `test_expect.py` looks
   for one on the random data sets, as Guagliardo and Libkin validated a semantics of SQL
   against PostgreSQL (VLDB 2017), and fails when it finds one; it finds one only if the data
-  hold it (6 data sets of 0 to 6 rows a table, by default).
-- what it allows is checked by nothing. An expectation too loose (⊤ where NN is right) passes
-  every test, turns a better engine's right claim into an "unsound" failure, and counts a
-  loose engine as perfect. Only a witness of each allowed outcome (step 2) closes it, the way
-  a static analysis is measured against what its program does when run (Sui et al., ICSE
-  2020).
-- DML is never run on the data: the probe reads a statement as a subquery (`FROM (...)`),
-  which PostgreSQL refuses for INSERT, UPDATE, DELETE and MERGE, and a failing run teaches
-  nothing. The 136 expectations of `public/dml_statements.sql` are reasoning only.
+  hold it (6 data sets of 0 to 6 rows a table, by default). This side is never proved: it
+  rests on the reasoning of step 3.
+- what it allows (⊤: a NULL and a value; NN, NUL: a row; the same on elements) is proved by
+  a single run that shows it, the way a static analysis is measured against what its program
+  does when run (Sui et al., ICSE 2020). An expectation too loose (⊤ where NN is right) would
+  turn a better engine's right claim into an "unsound" failure, and count a loose engine as
+  perfect. `test_expect.py` records each allowed outcome no run showed: on the data sets
+  every query runs on, then on its witnesses, then on more random data sets (up to 30 in
+  all, for the queries still missing one). With the default seed it fails on any left, but
+  those the query declares `-- unwitnessable:` (an outcome only a concurrent transaction or
+  another setting gives: no run of the suite can show it); another seed draws other rows,
+  and there the end of the run only lists them ("expectations without a witness").
+- DML runs on the data too, as the probe's WITH query in a transaction rolled back (section
+  "How the general tests check a query"). A data-modifying WITH inside a WITH query is
+  refused by PostgreSQL; none of the corpus has one.
 
 How accurate they are, after the review of 2026-12-17. Two random samples of the
 hand-written expectations were drawn; each expectation was hidden, derived again from the
@@ -306,6 +324,17 @@ DML. The review's annotator was of the same kind as the expectations' (an LLM): 
 slips, not a misconception both share. PostgreSQL alone is an independent judge, and it
 judges one side.
 
+Then every allowed outcome was looked for (2026-12-17). Of the 5,485 expectations run on
+data, 755 allowed an outcome the 6 default data sets never showed; 30 data sets left 406,
+running DML 294. Each of those got a witness, or a proof that the outcome can't happen:
+23 expectations were too loose and are corrected, their proof in their note (a NOT NULL
+foreign key in a FULL JOIN or a scalar subquery, a domain's CHECK, a trigger, constant
+arrays, `count(*) ... OFFSET 1`, a user operator's body, `JSON_OBJECTAGG`'s NULL key, an
+aggregate of NULLs only). 6 outcomes in 5 queries are declared unwitnessable: four need a
+concurrent transaction (READ COMMITTED's re-check, a foreign-key check's newer snapshot),
+one a database collated C. So both sides are now checked by PostgreSQL, but for those six,
+and the excluded side only as far as the data reach.
+
 ## The test database
 
 `support/suite.py` loads `fixtures/db/` once per session, statement by statement:
@@ -342,7 +371,10 @@ empty strings and arrays, arrays holding NULL, composites with every field NULL,
 empty ranges, infinity, -infinity and NaN. Foreign keys point at rows that exist; a row
 PostgreSQL rejects is drawn again, then dropped. Each table draws from a generator of its
 own, so adding a table leaves the other tables' data as it was. The harness's own catalog
-reads are `support/catalog.sql`.
+reads are `support/catalog.sql`. A witness runs on the empty data set: every one of those
+tables emptied, the others (`cm`, `tree_ext`, `data.FIXED`'s) as `fixtures/db/` loads them.
+Built data sets (every nullable column NULL, or none, one row a table, eight) were tried
+for the witnesses on 2026-12-17: 30 random ones witnessed more, they were left out.
 
 ## The specific tests
 

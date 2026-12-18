@@ -8,6 +8,7 @@ SELECT o.user_id, max(o.shipped_at) FROM app.orders o GROUP BY o.user_id HAVING 
 
 -- name: a_fn_049 :many
 -- expect: NN ⊤
+-- witness: INSERT INTO orders (user_id, total) VALUES (1, NULL), (1, NULL), (1, NULL)
 SELECT o.user_id, max(o.total) FROM orders o GROUP BY o.user_id HAVING count(*) > 2;
 
 -- name: a_fn_051 :many

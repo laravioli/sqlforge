@@ -6,6 +6,9 @@ import random
 import re
 from dataclasses import dataclass, field
 
+from pglast import ast, parse_sql
+from pglast.stream import RawStream
+
 from .claims import Claim
 from .corpus import CATALOG, statements
 from .db import Db
@@ -46,6 +49,8 @@ class Observed:
     elements: dict[int, Seen] = field(default_factory=dict)
     runs: int = 0
     errors: list[str] = field(default_factory=list)
+    # a `-- witness:` that fails, or makes the query fail, witnesses nothing
+    witness_errors: list[str] = field(default_factory=list)
 
 
 def bind(
@@ -88,8 +93,49 @@ class NotNullColumns:
         return self.cols.get(stored or "", [])
 
 
+_DML = (ast.InsertStmt, ast.UpdateStmt, ast.DeleteStmt, ast.MergeStmt)
+# the probe's own name for the statement read: a statement's WITH query may be named q
+Q = "sqlforge_probe"
+
+
+type _Top = (
+    ast.SelectStmt | ast.InsertStmt | ast.UpdateStmt | ast.DeleteStmt | ast.MergeStmt
+)
+
+
+def _top(sql: str) -> _Top | None:
+    """sql's statement, of a kind that may have a WITH clause"""
+    match stmt := parse_sql(sql)[0].stmt:
+        case (
+            ast.SelectStmt()
+            | ast.InsertStmt()
+            | ast.UpdateStmt()
+            | ast.DeleteStmt()
+            | ast.MergeStmt()
+        ):
+            return stmt
+    return None
+
+
+def modifies(sql: str) -> bool:
+    """an INSERT, UPDATE, DELETE or MERGE, or a statement whose WITH query is one: PostgreSQL
+    runs those at a statement's top only, never in a subquery"""
+    stmt = _top(sql)
+    if stmt is None:
+        return False
+    ctes = stmt.withClause.ctes if stmt.withClause is not None else None
+    return isinstance(stmt, _DML) or any(
+        isinstance(c, ast.CommonTableExpr) and isinstance(c.ctequery, _DML)
+        for c in ctes or ()
+    )
+
+
 def probe(
-    sql: str, claims: list[Claim], arrays: list[bool], notnull: NotNullColumns
+    sql: str,
+    claims: list[Claim],
+    arrays: list[bool],
+    notnull: NotNullColumns,
+    dml: bool,
 ) -> str:
     """one query reading every column of sql once; unnest runs in the select list, where a
     NULL element of a composite array stays NULL"""
@@ -97,7 +143,7 @@ def probe(
     parts = []
     for i, is_array in enumerate(arrays):
         c = claims[i] if i < len(claims) else Claim("⊤")
-        x = f"q.c{i}"
+        x = f"{Q}.c{i}"
         row = f"bool_or({_not_row(x, notnull(c.stored))})" if c.stored else "false"
         parts += [
             f"bool_or(num_nonnulls({x}) = 0)",
@@ -113,8 +159,19 @@ def probe(
                 f"bool_or((SELECT bool_or(num_nonnulls(z.e) = 1) {elems}))",
                 f"bool_or((SELECT bool_or({inner}) {elems}))",
             ]
+    reads = f"count(*), {', '.join(parts) or 'true'}"
     # the newline ends a -- comment the query may end with, which would swallow the )
-    return f"SELECT count(*), {', '.join(parts) or 'true'} FROM ({sql}\n) AS q({cols})"
+    if not dml:
+        return f"SELECT {reads} FROM ({sql}\n) AS {Q}({cols})"
+    # its RETURNING rows, in the probe's own WITH, its WITH queries before it (the caller
+    # runs it in a transaction rolled back)
+    stmt, ctes = _top(sql), ""
+    if stmt is not None and (w := stmt.withClause) is not None:
+        # pglast writes the list without WITH, with RECURSIVE when it is
+        ctes = f"{RawStream()(w)}, "
+        stmt.withClause = None
+        sql = RawStream()(stmt)
+    return f"WITH {ctes}{Q}({cols}) AS ({sql}\n) SELECT {reads} FROM {Q}"
 
 
 def observe(
@@ -124,15 +181,17 @@ def observe(
     arrays: list[bool],
     notnull: NotNullColumns,
     obs: Observed,
-) -> None:
+    dml: bool = False,
+) -> str | None:
+    """sql's columns on the data loaded, added to obs; PostgreSQL's error if it fails"""
     if not obs.columns:
         obs.columns = [Seen() for _ in arrays]
         obs.elements = {i: Seen() for i, a in enumerate(arrays) if a}
     try:
-        row = db.fetchrow(probe(sql, claims, arrays, notnull))
+        row = db.fetchrow(probe(sql, claims, arrays, notnull, dml))
     except Exception as e:  # noqa: BLE001 - fails on this data: nothing to learn
         obs.errors.append(str(e).splitlines()[0])
-        return
+        return obs.errors[-1]
     assert row is not None
     obs.runs += 1
     flags, k = list(row)[1:], 0
@@ -148,6 +207,7 @@ def observe(
             e.value |= bool(flags[k + 1])
             e.not_row |= bool(flags[k + 2])
             k += 3
+    return None
 
 
 def contradictions(claims: list[Claim], obs: Observed) -> list[str]:
@@ -175,3 +235,39 @@ def _check(c: Claim, s: Seen) -> list[str]:
             "column NULL"
         )
     return out
+
+
+def refutes(claims: list[Claim], obs: Observed | None) -> str:
+    """what the runs say of claims sharper than their expectation: one that shows what
+    they exclude proves them wrong; none, and the expectation may allow too much"""
+    if obs is None or not obs.runs:
+        return "no run of test_expect.py to tell"
+    if refuted := contradictions(claims, obs):
+        return "; ".join(refuted) + ": the engine is wrong"
+    return "no run shows what the engine excludes: the expectation may be too loose"
+
+
+def unwitnessed(claims: list[Claim], obs: Observed) -> list[str]:
+    """the outcomes the claims allow that no run showed, 'column 2: ⊤ without a NULL'
+    (README.md, "How the expectations are written")"""
+    out = []
+    for i, c in enumerate(claims):
+        s = obs.columns[i] if i < len(obs.columns) else Seen()
+        out += [f"column {i + 1}: {m}" for m in _unshown(c, s)]
+        if c.elem is not None:
+            e = obs.elements.get(i, Seen())
+            out += [f"column {i + 1}: elements {m}" for m in _unshown(c.elem, e)]
+    return out
+
+
+def _unshown(c: Claim, s: Seen) -> list[str]:
+    """⊤ allows a NULL and a value, NN and NUL a row (else ⊥ is sharper), ⊥ nothing"""
+    match c.null:
+        case "⊤":
+            outcomes = (("NULL", s.null), ("value", s.value))
+            return [f"⊤ without a {what}" for what, shown in outcomes if not shown]
+        case "NN" if not s.value:
+            return ["NN without a row"]
+        case "NUL" if not s.null:
+            return ["NUL without a row"]
+    return []

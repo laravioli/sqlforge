@@ -76,6 +76,7 @@ SELECT (SELECT max(c.x) FROM c WHERE c.k = k) AS r FROM a JOIN b USING (k);
 
 -- name: using_after_a_comma :many
 -- expect: NN ⊤ ⊤ ⊤ NN NN ⊤ ⊤ NN ⊤ ⊤
+-- witness: INSERT INTO a (id) VALUES (1); INSERT INTO b (id, k) VALUES (1, 1); INSERT INTO c (id, k, x) VALUES (1, 1, NULL)
 -- note: USING joins b and c only (JOIN binds tighter than the comma): a's columns, then k, b's, c's
 SELECT * FROM a, b JOIN c USING (k);
 
@@ -91,6 +92,7 @@ SELECT k FROM a FULL JOIN b USING (k) FULL JOIN c USING (k);
 
 -- name: using_two_columns_star :many
 -- expect: NN NN ⊤ ⊤ ⊤ ⊤
+-- witness: INSERT INTO a (id, k, x, v) VALUES (1, NULL, 1, NULL); INSERT INTO c (id, k, x, y) VALUES (1, NULL, 1, 1)
 -- note: id, x merged first, then a's k, v and c's k, y
 SELECT * FROM a JOIN c USING (id, x);
 
@@ -101,6 +103,7 @@ SELECT * FROM a AS p(i1, k1, x1, v1) NATURAL JOIN t AS q(t1, i2, k2);
 
 -- name: natural_after_a_column_list :many
 -- expect: NN NN ⊤ ⊤ ⊤ ⊤
+-- witness: INSERT INTO a (id, k, x, v) VALUES (1, NULL, 1, 'v'); INSERT INTO b (id, k, y, v) VALUES (1, 1, NULL, 'v')
 -- note: k renamed kk: the common names are id and v
 SELECT * FROM a AS p(id, kk) NATURAL JOIN b;
 
@@ -211,6 +214,7 @@ SELECT (SELECT max(y) FROM b), (SELECT count(*) FROM c);
 
 -- name: three_levels :many
 -- expect: ⊤
+-- witness: INSERT INTO a (id) VALUES (1); INSERT INTO b (id, k) VALUES (1, 1); INSERT INTO t (t, id, k) VALUES (5, 1, 1)
 -- note: b one level up, a two
 SELECT (SELECT (SELECT max(t.t) FROM t WHERE t.k = b.k AND t.id = a.id) FROM b WHERE b.id = a.id) AS r FROM a;
 
@@ -246,6 +250,7 @@ SELECT * FROM b NATURAL FULL JOIN x AS c;
 
 -- name: natural_left_then_using_star :many
 -- expect: NN NN NN ⊤ ⊤ NN ⊤
+-- witness: INSERT INTO t (t, id, k) VALUES (NULL, 1, 1), (5, 2, 1); INSERT INTO a (id, k, x, v) VALUES (1, 1, NULL, 'v'), (2, 1, 3, 'v'); INSERT INTO b (id, k, y, v) VALUES (3, 1, NULL, 'v'), (4, 1, 2, 'v')
 -- note: the NATURAL join's merged k and a's v are joined with b's
 SELECT * FROM t NATURAL LEFT JOIN a JOIN b USING (k, v);
 
@@ -276,6 +281,7 @@ SELECT count(*) FILTER (WHERE x > 101) AS n, max(y) FILTER (WHERE b.k = 1) AS m 
 
 -- name: any_subquery :many
 -- expect: NN
+-- witness: INSERT INTO a (id, x) VALUES (1, -199); INSERT INTO c (id, x) VALUES (1, 1)
 -- note: the test is a.x, the subquery's x c.x
 SELECT id FROM a WHERE x = ANY (SELECT x - 200 FROM c);
 

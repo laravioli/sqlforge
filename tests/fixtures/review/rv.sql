@@ -102,10 +102,12 @@ SELECT t.s FROM rv.t t WHERE ROW(t.s, 1) = ROW('a', 1);
 
 -- name: e_comp_eq_other :many
 -- expect: ⊤
+-- witness: INSERT INTO rv.t (id, r, s) VALUES (1, ROW(1, 'x'), NULL), (2, ROW(1, 'x'), 'v')
 SELECT t.s FROM rv.t t WHERE t.r = ROW(1, 'x')::rv.pr;
 
 -- name: e_comp_eq_self :many
 -- expect: NN
+-- witness: INSERT INTO rv.t (id, r) VALUES (1, ROW(1, 'x'))
 SELECT t.r FROM rv.t t WHERE t.r = ROW(1, 'x')::rv.pr;
 
 -- name: e_in_subquery :many
@@ -203,6 +205,7 @@ SELECT o2.id FROM rv.acc a LEFT JOIN rv.opt o2 ON o2.id = a.id WHERE o2 IS NULL;
 
 -- name: e_case_simple_row :many
 -- expect: ⊤
+-- witness: INSERT INTO rv.t (id, r, s) VALUES (1, ROW(1, 'x'), 'v')
 SELECT CASE t.r WHEN ROW(1, 'x')::rv.pr THEN t.s END FROM rv.t t;
 
 -- name: e_exists :many
@@ -662,10 +665,12 @@ SELECT 1 AS k WHERE (SELECT x FROM rv.acc x ORDER BY x.id LIMIT 1) IS NULL;
 
 -- name: r_in_rows :many
 -- expect: NN
+-- witness: INSERT INTO rv.t (id, r) VALUES (1, ROW(1, 'x'))
 SELECT t.id FROM rv.t t WHERE t.r IN (ROW(1, 'x')::rv.pr, ROW(2, 'y')::rv.pr);
 
 -- name: r_any_array_rows :many
 -- expect: NN
+-- witness: INSERT INTO rv.t (id, r) VALUES (1, ROW(1, 'x'))
 SELECT t.id FROM rv.t t WHERE t.r = ANY (ARRAY[ROW(1, 'x')::rv.pr]);
 
 -- name: r_array_of_rows_sub :many
@@ -686,6 +691,7 @@ SELECT s.v FROM (SELECT a AS v FROM rv.acc a UNION ALL SELECT ROW(1, 'z', NULL, 
 
 -- name: r_exists_rows :many
 -- expect: NN
+-- witness: INSERT INTO rv.acc VALUES (1, 'n', 'o', 2); INSERT INTO rv.t (id, ar) VALUES (1, ROW(1, 'n', 'o', 2))
 SELECT a.id FROM rv.acc a WHERE EXISTS (SELECT 1 FROM rv.t t WHERE t.ar = a);
 
 -- name: r_row_compare :many
@@ -948,6 +954,7 @@ SELECT a AS k FROM rv.acc a UNION ALL SELECT '(,,,)';
 
 -- name: t_stored_nullif :many
 -- expect: ⊤
+-- witness: INSERT INTO rv.acc VALUES (1, 'a', NULL, NULL)
 SELECT NULLIF(a, ROW(1, 'a', NULL, NULL)::rv.acc) AS k FROM rv.acc a;
 
 -- name: t_stored_except :many

@@ -7,6 +7,7 @@
 
 -- name: star_using_list_order :many
 -- expect: NN NN NN ⊤ NN ⊤ NN ⊤ NN ⊤ NN ⊤ NN ⊤ NN ⊤ NN ⊤
+-- witness: INSERT INTO t1 VALUES (1, 1, 1, NULL, true, NULL, 'a', NULL, '2024-01-01', NULL); INSERT INTO t2 VALUES (1, 1, 1, NULL, true, NULL, 'a', NULL, '2024-01-01', NULL)
 -- note: the merged columns follow the USING list (k, id), not the table's order (id, k)
 SELECT * FROM t1 JOIN t2 USING (k, id);
 
@@ -22,11 +23,13 @@ SELECT * FROM (SELECT k, id, s1 FROM t1) AS a NATURAL JOIN (SELECT id, k, s2 FRO
 
 -- name: star_using_chain_moves_column :many
 -- expect: NN NN ⊤ NN ⊤ NN ⊤ NN ⊤ NN ⊤ ⊤
+-- witness: INSERT INTO t1 VALUES (1, 1, 1, NULL, true, NULL, 'a', NULL, '2024-01-01', NULL); INSERT INTO t2 VALUES (1, 1, 1, NULL, true, NULL, 'a', 'x', '2024-01-01', NULL); INSERT INTO t3 VALUES (7, 1, 1, NULL, true, NULL, 'x', NULL, '2024-01-01', NULL)
 -- note: the second USING moves x, the last column of the first join, to the front
 SELECT * FROM t1 JOIN (SELECT id, s2 AS x FROM t2) AS a USING (id) JOIN (SELECT s1 AS x, d2 AS y FROM t3) AS b USING (x);
 
 -- name: star_using_right_side_a_join :many
 -- expect: NN NN NN ⊤ NN ⊤ NN ⊤ NN ⊤ NN NN ⊤ NN ⊤ NN ⊤ NN ⊤ NN
+-- witness: INSERT INTO t3 VALUES (1, 1, 1, NULL, true, NULL, 'a', NULL, '2024-01-01', NULL); INSERT INTO t1 VALUES (1, 1, 1, NULL, true, NULL, 'a', NULL, '2024-01-01', NULL); INSERT INTO t2 VALUES (1, 1, 1, NULL, true, NULL, 'a', NULL, '2024-01-01', NULL)
 -- note: the right side is a join: its own merged id first, then k is pulled out of its middle
 SELECT * FROM t3 JOIN (t1 JOIN (SELECT id, s1 AS x FROM t2) AS a USING (id)) USING (k);
 
