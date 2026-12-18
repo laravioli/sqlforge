@@ -80,8 +80,7 @@ type Expr = (
 
 
 class Alias(Node, frozen=True):
-    """a name a FROM item goes by, and its columns' names: `users AS u (a, b)`; the
-    range table's eref holds every item's, aliased or not"""
+    """a name a FROM item goes by, and its columns' names: `users AS u (a, b)`"""
 
     aliasname: str | None
     colnames: tuple[str, ...] | None
@@ -105,7 +104,7 @@ class TableFunc(Node, frozen=True):
     colvalexprs: tuple[Expr, ...] | None
     passingvalexprs: tuple[Expr, ...] | None
     notnulls: frozenset[int]
-    plan: JsonTablePlan | None  # a JSON_TABLE's; an XMLTABLE has none
+    plan: JsonTablePlan | None  # a JSON_TABLE's, an XMLTABLE has none
     ordinalitycol: int
     location: int
 
@@ -114,18 +113,15 @@ class Var(Node, frozen=True):
     """
     a column of a FROM item, or the item's whole row. `u.name` in `SELECT u.name FROM users
     u` is varno 1 (u is the range table's item 1) and varattno 2 (name is users' column 2,
-    by attnum: a dropped column keeps its number); varattno 0 is the whole row, below 0 a
-    system column. varlevelsup counts the queries up to the one whose item it reads: 0
-    this one, 1 the query around (a correlated subquery)
-    """
+    by attnum: a dropped column keeps its number)"""
 
     varno: int
-    varattno: int
+    varattno: int  # 0 is the whole row, below 0 a system column
     vartype: Oid
     vartypmod: int
     varcollid: Oid
     varnullingrels: frozenset[int]  # the outer joins (their rtindex) that may null it
-    varlevelsup: int
+    varlevelsup: int  # counts the queries up to the one whose item it reads: 0 this one, 1 the query around (a correlated subquery)
     varreturningtype: int  # RETURNING old.x or new.x (18)
     varnosyn: int  # where it was written: the item and column as named in the text
     varattnosyn: int
@@ -133,26 +129,23 @@ class Var(Node, frozen=True):
 
 
 class Const(Node, frozen=True):
-    """
-    a constant of type consttype: `1`, `'a'::text`, `NULL::int`; a string PostgreSQL left
-    untyped ('a' where nothing decides its type) is of type unknown. constvalue is its
-    value's bytes as PostgreSQL holds it (a by-value type's 8 bytes of a Datum), None when
-    constisnull
-    """
+    """a constant of type consttype: `1`, `'a'::text`, `NULL::int`"""
 
-    consttype: Oid
+    consttype: Oid  # unknown for untyped string
     consttypmod: int
     constcollid: Oid
     constlen: int
     constbyval: bool
     constisnull: bool
     location: int
-    constvalue: bytes | None
+    constvalue: (
+        bytes | None
+    )  # value's bytes as PostgreSQL holds it (a by-value type's 8 bytes of a Datum), None when constisnull
 
 
 class Param(Node, frozen=True):
     """a parameter: the statement's $1 (PARAM_EXTERN), or in x op ANY (SELECT ...)'s test
-    the subquery's column (PARAM_SUBLINK); its type is analysis's, as the prepare's"""
+    the subquery's column (PARAM_SUBLINK)"""
 
     paramkind: ParamKind
     paramid: int
@@ -163,8 +156,7 @@ class Param(Node, frozen=True):
 
 
 class Aggref(Node, frozen=True):
-    """an aggregate's call: `count(*)`, `sum(x) FILTER (WHERE ...)`; agglevelsup is the
-    query it aggregates over, counted up as a Var's levels"""
+    """an aggregate's call: `count(*)`, `sum(x) FILTER (WHERE ...)`"""
 
     aggfnoid: Oid
     aggtype: Oid
@@ -181,7 +173,7 @@ class Aggref(Node, frozen=True):
     aggvariadic: bool
     aggkind: str | None
     aggpresorted: bool
-    agglevelsup: int
+    agglevelsup: int  # the query it aggregates over, counted up as a Var's levels
     aggsplit: int
     aggno: int
     aggtransno: int
@@ -223,8 +215,7 @@ class MergeSupportFunc(Node, frozen=True):
 
 
 class SubscriptingRef(Node, frozen=True):
-    """a subscript: `a[1]`, `a[1:2]`, `j['key']`; with refassgnexpr, an assignment to it
-    (UPDATE ... SET a[1] = ...)"""
+    """a subscript: `a[1]`, `a[1:2]`, `j['key']`"""
 
     refcontainertype: Oid
     refelemtype: Oid
@@ -234,7 +225,7 @@ class SubscriptingRef(Node, frozen=True):
     refupperindexpr: tuple[Expr | None, ...] | None
     reflowerindexpr: tuple[Expr | None, ...] | None
     refexpr: Expr
-    refassgnexpr: Expr | None
+    refassgnexpr: Expr | None  # an assignment to it(UPDATE ... SET a[1] = ...)
 
 
 class FuncExpr(Node, frozen=True):
@@ -276,8 +267,8 @@ class OpExpr(Node, frozen=True):
 
 
 class DistinctExpr(Node, frozen=True):
-    """`a IS DISTINCT FROM b`, an OpExpr of its = operator (IS NOT DISTINCT FROM is a NOT
-    of it; against a NULL constant, a NullTest)"""
+    """a IS DISTINCT FROM b`: PostgreSQL's OpExpr of the `=` operator for a and b, under
+    another tag, NULLs are decided without calling `=`"""
 
     opno: Oid
     opfuncid: Oid
@@ -290,7 +281,8 @@ class DistinctExpr(Node, frozen=True):
 
 
 class NullIfExpr(Node, frozen=True):
-    """`NULLIF(a, b)`, an OpExpr of its = operator"""
+    """`NULLIF(a, b)`: PostgreSQL's OpExpr of the `=` operator for a and b, under another
+    tag, NULL when a = b, else a. opresulttype is a's type, not boolean"""
 
     opno: Oid
     opfuncid: Oid
@@ -303,8 +295,7 @@ class NullIfExpr(Node, frozen=True):
 
 
 class ScalarArrayOpExpr(Node, frozen=True):
-    """`x op ANY (array)` (useOr) or `x op ALL (array)`; `x IN (1, 2)` is `x = ANY
-    (ARRAY[1, 2])`, `x NOT IN (1, 2)` is `x <> ALL (...)`"""
+    """`x op ANY (array)` (useOr) or `x op ALL (array)`"""
 
     opno: Oid
     opfuncid: Oid
@@ -317,8 +308,8 @@ class ScalarArrayOpExpr(Node, frozen=True):
 
 
 class BoolExpr(Node, frozen=True):
-    """AND, OR (any number of arguments) and NOT (one), written as the words and, or,
-    not; `a BETWEEN x AND y` is an AND of two comparisons"""
+    """AND, OR (any number of arguments) and NOT (one),
+    `a BETWEEN x AND y` is an AND of two comparisons"""
 
     boolop: Literal["and", "or", "not"]
     args: tuple[Expr, ...] | None
@@ -413,8 +404,8 @@ class CollateExpr(Node, frozen=True):
 
 class CaseExpr(Node, frozen=True):
     """
-    `CASE WHEN c THEN r ... ELSE d END`; defresult is always there (a NULL constant
-    without ELSE). `CASE x WHEN v THEN r` has arg x, and each WHEN's expr compares it to v
+    `CASE WHEN c THEN r ... ELSE d END`
+    `CASE x WHEN v THEN r` has arg x, and each WHEN's expr compares it to v
     with =, x read there as a CaseTestExpr: `CaseTestExpr = v`
     """
 
@@ -422,7 +413,7 @@ class CaseExpr(Node, frozen=True):
     casecollid: Oid
     arg: Expr | None
     args: tuple[CaseWhen, ...] | None
-    defresult: Expr
+    defresult: Expr  # a NULL constant without ELSE
     location: int
 
 
@@ -444,25 +435,24 @@ class CaseTestExpr(Node, frozen=True):
 
 
 class ArrayExpr(Node, frozen=True):
-    """`ARRAY[a, b]`; multidims when its elements are arrays themselves (ARRAY[[1], [2]])"""
+    """`ARRAY[a, b]`"""
 
     array_typeid: Oid
     array_collid: Oid
     element_typeid: Oid
     elements: tuple[Expr, ...] | None
-    multidims: bool
+    multidims: bool  # when its elements are arrays themselves (ARRAY[[1], [2]])
     list_start: int
     list_end: int
     location: int
 
 
 class RowExpr(Node, frozen=True):
-    """`ROW(a, b)`, `(a, b)`, or a whole row expanded; row_typeid is RECORD unless it is of
-    a composite type (`ROW(a, b)::pair`): then a dropped attribute of the type has a NULL
-    constant in args, and colnames is set"""
+    """`ROW(a, b)`, `(a, b)`, or a whole row expanded"""
 
     args: tuple[Expr, ...] | None
-    row_typeid: Oid
+    row_typeid: Oid  # RECORD unless it is of a composite type : ROW(a, b)::pair,
+    # then a dropped attribute of the type has a NULL constant in args, and colnames is set
     row_format: int
     colnames: tuple[str, ...] | None
     location: int
@@ -501,7 +491,7 @@ class MinMaxExpr(Node, frozen=True):
 
 
 class SQLValueFunction(Node, frozen=True):
-    """`CURRENT_DATE`, `CURRENT_TIMESTAMP(3)`, `CURRENT_USER`... (op), of type type"""
+    """`CURRENT_DATE`, `CURRENT_TIMESTAMP(3)`, `CURRENT_USER`... (op)"""
 
     op: SQLValueFunctionOp
     type: Oid
@@ -631,12 +621,11 @@ class JsonTableSiblingJoin(Node, frozen=True):
 
 
 class NullTest(Node, frozen=True):
-    """`x IS [NOT] NULL` (nulltesttype); argisrow when x is a row, its fields tested then:
-    ROW(1, NULL) is neither NULL nor NOT NULL"""
+    """`x IS [NOT] NULL` (nulltesttype)"""
 
     arg: Expr
     nulltesttype: NullTestType
-    argisrow: bool
+    argisrow: bool  # when x is a row, its fields tested then:ROW(1, NULL) is neither NULL nor NOT NULL
     location: int
 
 
@@ -705,8 +694,7 @@ class ReturningExpr(Node, frozen=True):
 class TargetEntry(Node, frozen=True):
     """
     one entry of a select list, or of an INSERT's or UPDATE's target list: the expression,
-    its position (resno), its name; resjunk for the entries PostgreSQL adds and the
-    statement doesn't return (an ORDER BY's expression not in the select list)
+    its position (resno), its name
     """
 
     expr: Expr
@@ -715,7 +703,7 @@ class TargetEntry(Node, frozen=True):
     ressortgroupref: int
     resorigtbl: Oid
     resorigcol: int
-    resjunk: bool
+    resjunk: bool  # entries PostgreSQL adds and the statement doesn't return (an ORDER BY's expression not in the select list)
 
 
 class RangeTblRef(Node, frozen=True):
@@ -725,11 +713,7 @@ class RangeTblRef(Node, frozen=True):
 
 
 class JoinExpr(Node, frozen=True):
-    """
-    `l JOIN r ON quals` (jointype), `l JOIN r USING (...)`, `l NATURAL JOIN r`; the join
-    is a FROM item of its own (rtindex: an RTE_JOIN, whose columns are the join's). JOIN
-    binds tighter than the comma: `a, b JOIN c` is a, then (b JOIN c)
-    """
+    """`l JOIN r ON quals` (jointype), `l JOIN r USING (...)`, `l NATURAL JOIN r`"""
 
     jointype: JoinType
     isNatural: bool
@@ -772,7 +756,7 @@ class Query(Node, frozen=True):
     a query: a SELECT, an INSERT, an UPDATE, a DELETE, a MERGE (commandType), at the top or
     in a subquery, a WITH query, a view the rewriter expanded. Its FROM items are its range
     table (rtable, numbered from 1), how they join is its jointree, its result its
-    targetList; a set operation's arms are subqueries of its range table, setOperations
+    targetList, a set operation's arms are subqueries of its range table, setOperations
     says how they combine
     """
 
@@ -828,11 +812,11 @@ class RangeTblEntry(Node, frozen=True):
     a FROM item of a query's range table: a table, a subquery, a join's columns, VALUES, a
     WITH query, a function... (rtekind). PostgreSQL writes the fields of its kind only:
     the others are None. A view the rewriter expanded is an RTE_SUBQUERY whose relid is
-    the view's; eref names the item and its columns (an RTE_JOIN's: the join's columns)
+    the view's
     """
 
     alias: Alias | None
-    eref: Alias
+    eref: Alias  # names the item and its columns (an RTE_JOIN's: the join's columns)
     rtekind: RTEKind
     lateral: bool
     inFromCl: bool
@@ -932,10 +916,10 @@ class SortGroupClause(Node, frozen=True):
 
 
 class GroupingSet(Node, frozen=True):
-    """`ROLLUP (...)`, `CUBE (...)`, `GROUPING SETS (...)`; `()` is GROUPING_SET_EMPTY"""
+    """`ROLLUP (...)`, `CUBE (...)`, `GROUPING SETS (...)`, `()` is GROUPING_SET_EMPTY"""
 
     kind: GroupingSetKind
-    # a simple set's ressortgrouprefs, (i 1 2); a ROLLUP's, CUBE's or SETS' sets
+    # a simple set's ressortgrouprefs, (i 1 2), a ROLLUP's, CUBE's or SETS' sets
     content: tuple[int | GroupingSet, ...] | None
     location: int
 
@@ -1013,15 +997,16 @@ class CommonTableExpr(Node, frozen=True):
 class SetOperationStmt(Node, frozen=True):
     """
     `l UNION [ALL] r`, INTERSECT, EXCEPT (op, all): each arm another set operation or a
-    subquery of the query's range table (a RangeTblRef); colTypes are the result's column
-    types, each arm's cast to them
+    subquery of the query's range table (a RangeTblRef)
     """
 
     op: SetOperation
     all: bool
     larg: SetOperationStmt | RangeTblRef
     rarg: SetOperationStmt | RangeTblRef
-    colTypes: tuple[Oid, ...] | None
+    colTypes: (
+        tuple[Oid, ...] | None
+    )  # the result's column types, each arm's cast to them
     colTypmods: tuple[int, ...] | None
     colCollations: tuple[Oid, ...] | None
     groupClauses: tuple[SortGroupClause, ...] | None
