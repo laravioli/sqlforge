@@ -13,3 +13,15 @@ CREATE TABLE tree_map.pairs (id int NOT NULL, p tree_map.pair, sure tree_map.pai
 CREATE TABLE tree_map.names (id int NOT NULL, nick varchar(20) NOT NULL, full_name varchar(80));
 -- a primary key: grouped by it, the other columns may be read as they are (group_by.sql)
 CREATE TABLE tree_map.keyed (id int PRIMARY KEY, label text NOT NULL, note text);
+-- inheritance, then a column added to the parent: child is (a, b, c, d), parent (a, b, d),
+-- so parent's d is attribute 3 and child's 3 is c (a set operation's sides,
+-- types_and_rows.sql)
+CREATE TABLE tree_map.parent (a int NOT NULL, b int);
+CREATE TABLE tree_map.child (c int NOT NULL) INHERITS (tree_map.parent);
+ALTER TABLE tree_map.parent ADD COLUMN d int;
+-- a dropped last column (no hole in the numbers) and a dropped middle one: ROW(...)::t holds
+-- a NULL constant there (types_and_rows.sql)
+CREATE TABLE tree_map.last_gone (a int NOT NULL, b int NOT NULL, c int);
+ALTER TABLE tree_map.last_gone DROP COLUMN c;
+CREATE TABLE tree_map.mid_gone (a int NOT NULL, x int, b int NOT NULL);
+ALTER TABLE tree_map.mid_gone DROP COLUMN x;

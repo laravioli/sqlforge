@@ -63,6 +63,7 @@ fixtures/
   test_inference_engine.py           general: the claims against the expectations (precision)
   test_support_claims.py             specific: a claim's verdict against the perfect one (no SQL)
   test_support_precision.py          specific: the precision file's comparison and update (no SQL)
+  test_support_witnesses.py          specific: the expectations' witness check and its report (no SQL)
   test_inference_soundness.py        general: the claims hold on the data
   test_tree_nodes.py                 general: every tree reads, each node class as PostgreSQL writes it
   test_expect.py                     general: every expectation against the data
@@ -72,6 +73,7 @@ fixtures/
   test_introspection_stmt.py         specific: introspection's catalog statements
   test_introspection_tree.py         specific: the Fetcher's trees, its stops (no extension, another major)
   test_introspection_catalog.py      specific: the catalog's NULL sources
+  test_introspection_types.py        specific: every type a statement's tree names is fetched
   test_inference_names.py            specific: name resolution on its own data
   test_inference_four_part_names.py  specific: db.schema.table.column
   test_inference_context.py          specific: Context.substitute (no SQL)
@@ -359,10 +361,12 @@ try every way to store a NULL).
 - `rewritten_nodes.sql`: schema `tree_nodes`, the views of `grammar/rewritten_nodes.sql` (one
   WITH CHECK OPTION, one with a computed column), whose statements get nodes only the
   rewriter adds;
-- `tree_mapping.sql`: schema `tree_map`, the tables of `expressions/tree_mapping.sql`, where
-  PostgreSQL's tree numbers or casts in ways the engine must follow: a dropped column and a
-  composite type's dropped attribute (the next ones keep their numbers), varchar columns
-  (relabelled text).
+- `tree_mapping.sql`: schema `tree_map`, the tables of `expressions/tree_mapping.sql` and
+  `expressions/types_and_rows.sql`, where PostgreSQL's tree numbers or casts in ways the
+  engine must follow: a dropped column and a composite type's dropped attribute (the next
+  ones keep their numbers), varchar columns (relabelled text), a child table whose parent
+  gained a column after it (their attributes numbered apart), a dropped last column and a
+  dropped middle one (`ROW(...)::t` holds a NULL constant there).
 
 The random data sets (`support/data.py`, `--datasets`, `--seed`) fill the base tables of the
 schemas `support/suite.py` lists (not `cm`: its rows are what its queries read). Each table
@@ -411,6 +415,10 @@ for the witnesses on 2026-12-17: 30 random ones witnessed more, they were left o
   without values has no row, `pg_prepared_statements` keeps a result's declared (domain)
   types where the protocol sends their bases, and on PostgreSQL 18 a NOT NULL that is NOT
   VALID or NO INHERIT leaves the column nullable.
+- `test_introspection_types.py`: every type a corpus statement names, its tree's included
+  (each expression's type, as PostgreSQL's `exprType` reads it: `sqlforge/tree/nodefuncs.py`),
+  is in the Fetcher's register, so the engine finds each value's shape; `tree_types` and
+  `expr_type` on a tree of the server.
 - `test_introspection_tree.py`: the Fetcher on `specific/extension_tree.sql`: each statement
   gets the extension's tree, in order, none for a statement that is no query; a database
   without the extension (created from `template1` on the throwaway container) stops sqlforge

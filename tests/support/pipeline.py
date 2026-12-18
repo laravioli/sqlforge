@@ -28,6 +28,8 @@ class Run:
     claims: list[Claim] = field(default_factory=list)
     params: list[str] = field(default_factory=list)
     arrays: list[bool] = field(default_factory=list)
+    # the types the statement names (its tree's too) that the Fetcher didn't fetch
+    unfetched: frozenset[int] = frozenset()
 
     @property
     def status(self) -> str:
@@ -96,6 +98,7 @@ async def _analyze(
     for p in prepared:
         analysis = engine.analyze_one(p)
         runs[p.name].analysis = analysis
+        runs[p.name].unfetched = frozenset(p.oids - pg_types.keys())
         runs[p.name].claims = [of(c, pg_types) for c in analysis.columns]
     return runs
 
