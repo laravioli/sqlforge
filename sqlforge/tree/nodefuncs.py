@@ -99,24 +99,3 @@ def expr_type(e: Node) -> Oid | None:
         ):
             return expr_type(arg)
     return None
-
-
-def tree_types(tree: Node) -> set[Oid]:
-    """every type a tree names"""
-    out: set[Oid] = set()
-    stack: list[object] = [tree]
-    while stack:
-        match stack.pop():
-            case tuple() as items:
-                stack.extend(items)
-            case Node() as node:
-                match node:
-                    case SetOperationStmt(colTypes=tuple() as oids):
-                        out.update(oids)
-                    case RangeTblEntry(coltypes=tuple() as oids):
-                        out.update(oids)
-                    case _:
-                        if (oid := expr_type(node)) is not None:  # type: ignore
-                            out.add(oid)
-                stack.extend(getattr(node, f) for f in node.__struct_fields__)
-    return out

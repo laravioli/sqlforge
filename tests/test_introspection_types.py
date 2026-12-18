@@ -5,11 +5,11 @@ from __future__ import annotations
 
 import pytest
 from support.corpus import Query, corpus, skip_unless
-from support.pipeline import Run
+from support.pipeline import Run, tree_types
 from support.suite import Suite
 
 from sqlforge.tree import decode
-from sqlforge.tree.nodefuncs import expr_type, tree_types
+from sqlforge.tree.nodefuncs import expr_type
 
 QUERIES = [q for q in corpus().queries if q.refused is None]
 

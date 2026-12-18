@@ -411,7 +411,8 @@ for the witnesses on 2026-12-17: 30 random ones witnessed more, they were left o
   own print of what the prepare keeps (`debug_print_rewritten`, on the throwaway database
   only: it writes the server log): the extension's text must be found there as is.
 - `test_introspection_stmt.py`: each catalog statement of `introspection/stmt.py` on schema
-  `intro`: a domain over a domain is read down to its first non-domain base, an array of a
+  `intro`: `TYPES` gives every type of the database once (the Fetcher fetches them all), a
+  domain over a domain is read down to its first non-domain base, an array of a
   domain brings its element, ranges carry their subtype, a relation's row type its
   relation's OID (the tree's `relid`), a dropped column is gone, an enum
   without values has no row, `pg_prepared_statements` keeps a result's declared (domain)
@@ -419,8 +420,9 @@ for the witnesses on 2026-12-17: 30 random ones witnessed more, they were left o
   VALID or NO INHERIT leaves the column nullable.
 - `test_introspection_types.py`: every type a corpus statement names, its tree's included
   (each expression's type, as PostgreSQL's `exprType` reads it: `sqlforge/tree/nodefuncs.py`),
-  is in the Fetcher's register, so the engine finds each value's shape; `tree_types` and
-  `expr_type` on a tree of the server.
+  is in the Fetcher's register, so the engine finds each value's shape (the Fetcher
+  fetches every type: this guards that, should it fetch fewer); `tree_types` (the
+  harness's, `support/pipeline.py`) and `expr_type` on a tree of the server.
 - `test_introspection_tree.py`: the Fetcher on `specific/extension_tree.sql`: each statement
   gets the extension's tree, in order, none for a statement that is no query; a database
   without the extension (created from `template1` on the throwaway container) stops sqlforge

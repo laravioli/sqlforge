@@ -9,6 +9,11 @@
 -- note: a type's oid, by its name
 SELECT :name::regtype::oid::int;
 
+-- name: all_type_oids :many
+-- expect: NN
+-- note: every type's oid (test_types_every_type: TYPES gives them all)
+SELECT t.oid::int FROM pg_type t;
+
 -- name: types_by_oid :many
 -- expect: NN NN NN NN
 -- witness:

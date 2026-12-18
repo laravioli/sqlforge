@@ -27,9 +27,7 @@ class TypeRecord(TypedDict):
     elemtype: int
     category: str
     range_subtype: int | None
-    attrtypoids: list[int] | None
     attributes: str | None
-    depth: int
 
 
 class TypeKind(StrEnum):
@@ -130,10 +128,6 @@ class PreparedSQL:
     @property
     def is_empty(self):
         return len(self.results) == 0
-
-    @cached_property
-    def oids(self):
-        return set(self.param_oids) | {r.oid for r in self.results}
 
     @cached_property
     def name(self):

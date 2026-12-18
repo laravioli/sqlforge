@@ -10,10 +10,9 @@ from support.db import Db
 from support.suite import Suite
 
 from sqlforge.introspection.stmt import (
-    LOOKUP_TYPES,
     PREPARED_RESULT_TYPES,
     TYPE_ENUM,
-    USER_TYPE_OIDS,
+    TYPES,
 )
 
 SQL = {q.name: q.text for q in specific("introspection_stmt")}
@@ -27,46 +26,32 @@ def db(suite: Suite) -> Db:
 
 @pytest.fixture(scope="module")
 def types(db: Db) -> dict[int, dict]:
-    oids = db.fetchval(USER_TYPE_OIDS)
-    return {r["oid"]: dict(r) for r in db.fetch(LOOKUP_TYPES, oids)}
+    return {r["oid"]: dict(r) for r in db.fetch(TYPES)}
 
 
 def oid(db: Db, regtype: str) -> int:
     return db.fetchval(SQL["type_oid"], regtype)
 
 
-def test_user_type_oids(db: Db) -> None:
-    oids = set(db.fetchval(USER_TYPE_OIDS))
-    rows = db.fetch(SQL["types_by_oid"], list(oids))
-    kinds: dict[str, int] = {}
-    for r in rows:
-        kinds[r["typtype"]] = kinds.get(r["typtype"], 0) + 1
-    schemas = sorted({r["nspname"] for r in rows})
-    print(
-        f"\nUSER_TYPE_OIDS: {len(oids)} types, by kind {dict(sorted(kinds.items()))}, "
-        f"schemas {schemas}"
-    )
+def test_types_every_type(db: Db, types: dict[int, dict]) -> None:
+    """every type of the database, the user's among them, arrays and pg_catalog's too"""
+    every = {r["oid"] for r in db.fetch(SQL["all_type_oids"])}
+    print(f"\nTYPES: {len(types)} types")
+    assert set(types) == every
     want = [
         "intro.pos", "intro.small_pos", "intro.tiny_pos", "intro.ints", "intro.pos_list",
         "intro.pair", "intro.dpair", "intro.ddpair", "intro.floatrange",
         "intro.floatmultirange", "intro.drange", "intro.mood", "intro.blank", "intro.t",
-        "intro.v", "intro.mv",
+        "intro.v", "intro.mv", "intro.pair[]", "integer[]",
     ]  # fmt: skip
-    assert {oid(db, w) for w in want} <= oids, "a user type is missing"
-    # array types come through their element
-    assert oid(db, "intro.pair[]") not in oids
-    assert {r["nspname"] for r in rows}.isdisjoint({"pg_catalog", "information_schema"})
+    assert {oid(db, w) for w in want} <= set(types), "a type is missing"
 
 
 def test_lookup_types_each_oid_once(db: Db, types: dict[int, dict]) -> None:
-    oids = db.fetchval(USER_TYPE_OIDS)
-    rows = db.fetch(LOOKUP_TYPES, oids)
-    print(
-        f"\nLOOKUP_TYPES on the user types: {len(rows)} rows ({len(oids)} asked, the rest "
-        "reached through elements, attributes, subtypes, bases)"
-    )
+    rows = db.fetch(TYPES)
+    print(f"\nTYPES: {len(rows)} rows")
     assert len(rows) == len({r["oid"] for r in rows}), "a type comes back twice"
-    assert set(oids) <= {r["oid"] for r in rows}, "an asked type is missing"
+    assert set(types) <= {r["oid"] for r in rows}, "an asked type is missing"
 
 
 @pytest.mark.parametrize(
@@ -148,9 +133,7 @@ def test_lookup_types_relid_none(db: Db, types: dict[int, dict]) -> None:
 
 def test_lookup_types_sequence(db: Db, types: dict[int, dict]) -> None:
     seq = db.fetchval(SQL["row_type"], "intro.seq")
-    print(
-        f"\nintro.seq: reltype {seq}, {'in' if seq in types else 'not in'} LOOKUP_TYPES"
-    )
+    print(f"\nintro.seq: reltype {seq}, {'in' if seq in types else 'not in'} TYPES")
     if seq:
         assert seq in types and types[seq]["comp_kind"] == b"S"
 

@@ -13,12 +13,41 @@ from pglast.parser import scan
 from sqlforge.inference.engine import Engine
 from sqlforge.inference.structures.result import Analysis
 from sqlforge.introspection.fetch import Fetcher
+from sqlforge.introspection.structures import PreparedSQL
 from sqlforge.structures import SQL, Origin, QueryKind, TransformedSQL
+from sqlforge.tree import TreeError, decode
+from sqlforge.tree.nodefuncs import expr_type, walk
+from sqlforge.tree.nodes import Node, RangeTblEntry, SetOperationStmt
 
 from .claims import Claim, of
 from .corpus import CATALOG, statements
 
 FUZZER = Path("fuzzer")
+
+
+def tree_types(tree: Node) -> set[int]:
+    """every type a tree names: each expression's, a set operation's and VALUES' columns'"""
+    out: set[int] = set()
+    for node in walk(tree):
+        match node:
+            case (
+                SetOperationStmt(colTypes=tuple() as oids)
+                | RangeTblEntry(coltypes=tuple() as oids)
+            ):
+                out.update(oids)
+            case _:
+                if (oid := expr_type(node)) is not None:
+                    out.add(oid)
+    return out
+
+
+def named_types(p: PreparedSQL) -> set[int]:
+    """the types a prepared statement names: its parameters', its results', its tree's"""
+    try:
+        tree = set() if p.tree is None else tree_types(decode(p.tree))
+    except TreeError:  # the engine reports it
+        tree = set()
+    return set(p.param_oids) | {r.oid for r in p.results} | tree
 
 
 @dataclass
@@ -98,7 +127,7 @@ async def _analyze(
     for p in prepared:
         analysis = engine.analyze_one(p)
         runs[p.name].analysis = analysis
-        runs[p.name].unfetched = frozenset(p.oids - pg_types.keys())
+        runs[p.name].unfetched = frozenset(named_types(p) - pg_types.keys())
         runs[p.name].claims = [of(c, pg_types) for c in analysis.columns]
     return runs
 

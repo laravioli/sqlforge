@@ -10,12 +10,11 @@ from sqlforge.structures import QueryKind, TransformedSQL
 from sqlforge.tree import SUPPORTED_MAJORS
 
 from .stmt import (
-    LOOKUP_TYPES,
     PREPARED_RESULT_TYPES,
     STATEMENT_TREES,
     TREE_EXTENSION,
     TYPE_ENUM,
-    USER_TYPE_OIDS,
+    TYPES,
 )
 from .structures import (
     ArrayType,
@@ -59,11 +58,7 @@ class Fetcher:
         self._check_version()
         await self._check_extension()
         prepared = await self._prepare_stmts(transformed)
-        pg_types = await self._fetch_types(
-            set().union(*(stmt.oids for stmt in prepared))
-            | set(await self._conn.fetchval(USER_TYPE_OIDS))
-        )
-        return pg_types, prepared
+        return await self._fetch_types(), prepared
 
     def _check_version(self) -> None:
         major = self._conn.get_server_version().major
@@ -122,8 +117,8 @@ class Fetcher:
         }
         return [rows_by_name[stmt.get_name()] for stmt in stmts]
 
-    async def _fetch_types(self, oids: set[int]):
-        records = cast(list[TypeRecord], await self._conn.fetch(LOOKUP_TYPES, oids))
+    async def _fetch_types(self):
+        records = cast(list[TypeRecord], await self._conn.fetch(TYPES))
         enums = {r["oid"]: r["values"] for r in await self._conn.fetch(TYPE_ENUM)}
         return _convert_type_records(
             records,
