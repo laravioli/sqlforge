@@ -107,6 +107,16 @@ def test_trees_hash(texts: dict[str, str | None]) -> None:
             assert first == second and hash(first) == hash(second)
 
 
+def test_same_expression_equal(trees: dict[str, nodes.Query]) -> None:
+    """two writings of one expression are equal nodes, with one hash"""
+    # SELECT s.c FROM (SELECT NULLIF(t.r, t.r) AS c FROM rv.t t) s WHERE s.c IS NOT NULL
+    tree = trees["review/rv::e_nullif_self"]
+    (args,) = [n.args for n in walk(tree) if isinstance(n, nodes.NullIfExpr)]
+    assert args is not None
+    left, right = args
+    assert left is not right and left == right and hash(left) == hash(right)
+
+
 def test_classes_met(trees: dict[str, nodes.Query]) -> None:
     """every class is some statement's: none is declared that no tree holds"""
     met = {type(n) for tree in trees.values() for n in walk(tree)}

@@ -173,7 +173,9 @@ Some topic folders hold queries written in a special form:
    fields PostgreSQL 18 writes, in its order (a range table entry: its kind's), and every
    class is met: a class no tree holds is not declared. Every tree hashes: the nodes are
    frozen, and a frozen node hashes only if each of its fields' values does (a list field
-   would not), so a tree can be a dict's key.
+   would not), so a tree can be a dict's key. Two writings of one expression (the two
+   `t.r` of `NULLIF(t.r, t.r)`) are equal nodes with one hash: the reader leaves out the
+   fields PostgreSQL's `equal()` ignores (equalfuncs.c), among them where each was written.
 
 PostgreSQL is the judge in 5 and 6 (`support/oracle.py`). Each query runs on every data set
 inside one probe query that reads each output column once (NULL seen, a value seen, a value

@@ -147,6 +147,15 @@ def test_parse() -> None:
     }
 
 
+def test_equal_ignored_left_out() -> None:
+    """the fields PostgreSQL's equal() ignores are left out, a list's value read to its end:
+    the fields after it are whole"""
+    found = parse(
+        "{GROUPINGFUNC :args <> :refs (i 1 2) :cols <> :agglevelsup 0 :location 7}"
+    )
+    assert found == {"@": "GROUPINGFUNC", "args": None, "agglevelsup": "0"}
+
+
 def test_shapes() -> None:
     """each value made into its field's type"""
     found = read(

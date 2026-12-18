@@ -4,9 +4,9 @@ from collections.abc import Callable
 
 from sqlforge.tree import decode
 from sqlforge.tree.enums import CmdType, GroupingSetKind
+from sqlforge.tree.nodefuncs import walk
 from sqlforge.tree.nodes import GroupingSet, Node, Query
 
-from .evaluation.syntax import walk
 from .exception import ByPassed
 
 

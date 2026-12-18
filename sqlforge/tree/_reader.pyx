@@ -8,6 +8,30 @@ from libc.string cimport memchr, memcmp
 cdef int MAX_DEPTH = 3000
 
 ESCAPED = re.compile(rb"\\(.)", re.DOTALL)
+EQUAL_IGNORED = frozenset(
+    {
+        # ParseLoc
+        "location",
+        "list_start",  # ArrayExpr
+        "list_end",  # ArrayExpr
+        "stmt_location",  # Query
+        "stmt_len",  # Query
+        # CoercionForm
+        "funcformat",  # FuncExpr
+        "relabelformat",  # RelabelType
+        "coerceformat",  # CoerceViaIO, ArrayCoerceExpr
+        "convertformat",  # ConvertRowtypeExpr
+        "row_format",  # RowExpr
+        "coercionformat",  # CoerceToDomain
+        # equal_ignore
+        "varnosyn",  # Var
+        "varattnosyn",  # Var
+        "aggtranstype",  # Aggref
+        "aggpresorted",  # Aggref
+        "refs",  # GroupingFunc
+        "cols",  # GroupingFunc
+    }
+)
 
 
 class TreeError(Exception):...
@@ -26,6 +50,7 @@ def parse(str text) -> dict:
     reader.next()
     tree = reader.value()
     return tree
+
 
 
 cdef class Reader:
@@ -116,7 +141,9 @@ cdef class Reader:
             name = self.text(self.start + 1, self.length - 1)
             #value
             self.next()
-            node[name] = self.value()
+            value = self.value()
+            if name not in EQUAL_IGNORED:
+                node[name] = value
 
         self.depth -= 1
         return node

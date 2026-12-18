@@ -21,7 +21,12 @@ type Oid = int
 
 
 class Node(
-    Struct, frozen=True, forbid_unknown_fields=True, tag=str.upper, tag_field="@"
+    Struct,
+    frozen=True,
+    forbid_unknown_fields=True,
+    cache_hash=True,
+    tag=str.upper,
+    tag_field="@",
 ): ...
 
 
@@ -73,7 +78,6 @@ type Expr = (
     | TargetEntry
 )
 
-
 # ╔══════════════════════════════════════╗
 # ║          primnodes.h                 ║
 # ╚══════════════════════════════════════╝
@@ -106,7 +110,6 @@ class TableFunc(Node, frozen=True):
     notnulls: frozenset[int]
     plan: JsonTablePlan | None  # a JSON_TABLE's, an XMLTABLE has none
     ordinalitycol: int
-    location: int
 
 
 class Var(Node, frozen=True):
@@ -123,9 +126,6 @@ class Var(Node, frozen=True):
     varnullingrels: frozenset[int]  # the outer joins (their rtindex) that may null it
     varlevelsup: int  # counts the queries up to the one whose item it reads: 0 this one, 1 the query around (a correlated subquery)
     varreturningtype: int  # RETURNING old.x or new.x (18)
-    varnosyn: int  # where it was written: the item and column as named in the text
-    varattnosyn: int
-    location: int
 
 
 class Const(Node, frozen=True):
@@ -137,7 +137,6 @@ class Const(Node, frozen=True):
     constlen: int
     constbyval: bool
     constisnull: bool
-    location: int
     constvalue: (
         bytes | None
     )  # value's bytes as PostgreSQL holds it (a by-value type's 8 bytes of a Datum), None when constisnull
@@ -152,7 +151,6 @@ class Param(Node, frozen=True):
     paramtype: Oid
     paramtypmod: int
     paramcollid: Oid
-    location: int
 
 
 class Aggref(Node, frozen=True):
@@ -162,7 +160,6 @@ class Aggref(Node, frozen=True):
     aggtype: Oid
     aggcollid: Oid
     inputcollid: Oid
-    aggtranstype: Oid
     aggargtypes: tuple[Oid, ...] | None
     aggdirectargs: tuple[Expr, ...] | None
     args: tuple[TargetEntry, ...] | None
@@ -172,22 +169,17 @@ class Aggref(Node, frozen=True):
     aggstar: bool
     aggvariadic: bool
     aggkind: str | None
-    aggpresorted: bool
     agglevelsup: int  # the query it aggregates over, counted up as a Var's levels
     aggsplit: int
     aggno: int
     aggtransno: int
-    location: int
 
 
 class GroupingFunc(Node, frozen=True):
     """GROUPING(a, b): which of its arguments the current grouping set leaves out"""
 
     args: tuple[Expr, ...] | None
-    refs: tuple[int, ...] | None
-    cols: tuple[int, ...] | None
     agglevelsup: int
-    location: int
 
 
 class WindowFunc(Node, frozen=True):
@@ -203,7 +195,6 @@ class WindowFunc(Node, frozen=True):
     winref: int
     winstar: bool
     winagg: bool
-    location: int
 
 
 class MergeSupportFunc(Node, frozen=True):
@@ -211,7 +202,6 @@ class MergeSupportFunc(Node, frozen=True):
 
     msftype: Oid
     msfcollid: Oid
-    location: int
 
 
 class SubscriptingRef(Node, frozen=True):
@@ -229,19 +219,15 @@ class SubscriptingRef(Node, frozen=True):
 
 
 class FuncExpr(Node, frozen=True):
-    """a function's call, by the function's id: `lower(x)`, or a cast that runs a function
-    (funcformat COERCE_EXPLICIT_CAST for `x::int8`, COERCE_IMPLICIT_CAST for one PostgreSQL
-    adds)"""
+    """a function's call, by the function's id: `lower(x)`, or a cast that runs a function"""
 
     funcid: Oid
     funcresulttype: Oid
     funcretset: bool
     funcvariadic: bool
-    funcformat: int
     funccollid: Oid
     inputcollid: Oid
     args: tuple[Expr, ...] | None
-    location: int
 
 
 class NamedArgExpr(Node, frozen=True):
@@ -250,7 +236,6 @@ class NamedArgExpr(Node, frozen=True):
     arg: Expr
     name: str | None
     argnumber: int
-    location: int
 
 
 class OpExpr(Node, frozen=True):
@@ -263,7 +248,6 @@ class OpExpr(Node, frozen=True):
     opcollid: Oid
     inputcollid: Oid
     args: tuple[Expr, ...] | None
-    location: int
 
 
 class DistinctExpr(Node, frozen=True):
@@ -277,7 +261,6 @@ class DistinctExpr(Node, frozen=True):
     opcollid: Oid
     inputcollid: Oid
     args: tuple[Expr, ...] | None
-    location: int
 
 
 class NullIfExpr(Node, frozen=True):
@@ -291,7 +274,6 @@ class NullIfExpr(Node, frozen=True):
     opcollid: Oid
     inputcollid: Oid
     args: tuple[Expr, ...] | None
-    location: int
 
 
 class ScalarArrayOpExpr(Node, frozen=True):
@@ -304,7 +286,6 @@ class ScalarArrayOpExpr(Node, frozen=True):
     useOr: bool
     inputcollid: Oid
     args: tuple[Expr, ...] | None
-    location: int
 
 
 class BoolExpr(Node, frozen=True):
@@ -313,7 +294,6 @@ class BoolExpr(Node, frozen=True):
 
     boolop: Literal["and", "or", "not"]
     args: tuple[Expr, ...] | None
-    location: int
 
 
 class SubLink(Node, frozen=True):
@@ -328,7 +308,6 @@ class SubLink(Node, frozen=True):
     testexpr: Expr | None
     operName: tuple[str, ...] | None
     subselect: Query
-    location: int
 
 
 class FieldSelect(Node, frozen=True):
@@ -359,8 +338,6 @@ class RelabelType(Node, frozen=True):
     resulttype: Oid
     resulttypmod: int
     resultcollid: Oid
-    relabelformat: int
-    location: int
 
 
 class CoerceViaIO(Node, frozen=True):
@@ -369,8 +346,6 @@ class CoerceViaIO(Node, frozen=True):
     arg: Expr
     resulttype: Oid
     resultcollid: Oid
-    coerceformat: int
-    location: int
 
 
 class ArrayCoerceExpr(Node, frozen=True):
@@ -381,8 +356,6 @@ class ArrayCoerceExpr(Node, frozen=True):
     resulttype: Oid
     resulttypmod: int
     resultcollid: Oid
-    coerceformat: int
-    location: int
 
 
 class ConvertRowtypeExpr(Node, frozen=True):
@@ -390,8 +363,6 @@ class ConvertRowtypeExpr(Node, frozen=True):
 
     arg: Expr
     resulttype: Oid
-    convertformat: int
-    location: int
 
 
 class CollateExpr(Node, frozen=True):
@@ -399,7 +370,6 @@ class CollateExpr(Node, frozen=True):
 
     arg: Expr
     collOid: Oid
-    location: int
 
 
 class CaseExpr(Node, frozen=True):
@@ -414,7 +384,6 @@ class CaseExpr(Node, frozen=True):
     arg: Expr | None
     args: tuple[CaseWhen, ...] | None
     defresult: Expr  # a NULL constant without ELSE
-    location: int
 
 
 class CaseWhen(Node, frozen=True):
@@ -422,7 +391,6 @@ class CaseWhen(Node, frozen=True):
 
     expr: Expr
     result: Expr
-    location: int
 
 
 class CaseTestExpr(Node, frozen=True):
@@ -442,9 +410,6 @@ class ArrayExpr(Node, frozen=True):
     element_typeid: Oid
     elements: tuple[Expr, ...] | None
     multidims: bool  # when its elements are arrays themselves (ARRAY[[1], [2]])
-    list_start: int
-    list_end: int
-    location: int
 
 
 class RowExpr(Node, frozen=True):
@@ -453,9 +418,7 @@ class RowExpr(Node, frozen=True):
     args: tuple[Expr, ...] | None
     row_typeid: Oid  # RECORD unless it is of a composite type : ROW(a, b)::pair,
     # then a dropped attribute of the type has a NULL constant in args, and colnames is set
-    row_format: int
     colnames: tuple[str, ...] | None
-    location: int
 
 
 class RowCompareExpr(Node, frozen=True):
@@ -476,7 +439,6 @@ class CoalesceExpr(Node, frozen=True):
     coalescetype: Oid
     coalescecollid: Oid
     args: tuple[Expr, ...] | None
-    location: int
 
 
 class MinMaxExpr(Node, frozen=True):
@@ -487,7 +449,6 @@ class MinMaxExpr(Node, frozen=True):
     inputcollid: Oid
     op: int
     args: tuple[Expr, ...] | None
-    location: int
 
 
 class SQLValueFunction(Node, frozen=True):
@@ -496,7 +457,6 @@ class SQLValueFunction(Node, frozen=True):
     op: SQLValueFunctionOp
     type: Oid
     typmod: int
-    location: int
 
 
 class XmlExpr(Node, frozen=True):
@@ -511,7 +471,6 @@ class XmlExpr(Node, frozen=True):
     indent: bool
     type: Oid
     typmod: int
-    location: int
 
 
 class JsonFormat(Node, frozen=True):
@@ -519,7 +478,6 @@ class JsonFormat(Node, frozen=True):
 
     format_type: int
     encoding: int
-    location: int
 
 
 class JsonReturning(Node, frozen=True):
@@ -548,7 +506,6 @@ class JsonConstructorExpr(Node, frozen=True):
     returning: JsonReturning | None
     absent_on_null: bool
     unique: bool
-    location: int
 
 
 class JsonIsPredicate(Node, frozen=True):
@@ -558,7 +515,6 @@ class JsonIsPredicate(Node, frozen=True):
     format: JsonFormat | None
     item_type: int
     unique_keys: bool
-    location: int
 
 
 class JsonBehavior(Node, frozen=True):
@@ -567,7 +523,6 @@ class JsonBehavior(Node, frozen=True):
     btype: int
     expr: Expr | None
     coerce: bool
-    location: int
 
 
 class JsonExpr(Node, frozen=True):
@@ -589,7 +544,6 @@ class JsonExpr(Node, frozen=True):
     wrapper: int
     omit_quotes: bool
     collation: Oid
-    location: int
 
 
 class JsonTablePath(Node, frozen=True):
@@ -626,7 +580,6 @@ class NullTest(Node, frozen=True):
     arg: Expr
     nulltesttype: NullTestType
     argisrow: bool  # when x is a row, its fields tested then:ROW(1, NULL) is neither NULL nor NOT NULL
-    location: int
 
 
 class BooleanTest(Node, frozen=True):
@@ -634,7 +587,6 @@ class BooleanTest(Node, frozen=True):
 
     arg: Expr
     booltesttype: BoolTestType
-    location: int
 
 
 class MergeAction(Node, frozen=True):
@@ -655,8 +607,6 @@ class CoerceToDomain(Node, frozen=True):
     resulttype: Oid
     resulttypmod: int
     resultcollid: Oid
-    coercionformat: int
-    location: int
 
 
 class CurrentOfExpr(Node, frozen=True):
@@ -803,8 +753,6 @@ class Query(Node, frozen=True):
     setOperations: SetOperationStmt | None
     constraintDeps: tuple[Oid, ...] | None
     withCheckOptions: tuple[WithCheckOption, ...] | None
-    stmt_location: int
-    stmt_len: int
 
 
 class RangeTblEntry(Node, frozen=True):
@@ -919,9 +867,7 @@ class GroupingSet(Node, frozen=True):
     """`ROLLUP (...)`, `CUBE (...)`, `GROUPING SETS (...)`, `()` is GROUPING_SET_EMPTY"""
 
     kind: GroupingSetKind
-    # a simple set's ressortgrouprefs, (i 1 2), a ROLLUP's, CUBE's or SETS' sets
     content: tuple[int | GroupingSet, ...] | None
-    location: int
 
 
 class WindowClause(Node, frozen=True):
@@ -958,7 +904,6 @@ class CTESearchClause(Node, frozen=True):
     search_col_list: tuple[str, ...] | None
     search_breadth_first: bool
     search_seq_column: str | None
-    location: int
 
 
 class CTECycleClause(Node, frozen=True):
@@ -969,7 +914,6 @@ class CTECycleClause(Node, frozen=True):
     cycle_mark_value: Expr | None
     cycle_mark_default: Expr | None
     cycle_path_column: str | None
-    location: int
     cycle_mark_type: Oid
     cycle_mark_typmod: int
     cycle_mark_collation: Oid
@@ -985,7 +929,6 @@ class CommonTableExpr(Node, frozen=True):
     ctequery: Query
     search_clause: CTESearchClause | None
     cycle_clause: CTECycleClause | None
-    location: int
     cterecursive: bool
     cterefcount: int
     ctecolnames: tuple[str, ...] | None
