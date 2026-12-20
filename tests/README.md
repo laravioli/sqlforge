@@ -382,6 +382,10 @@ try every way to store a NULL).
   the domain and its base. PostgreSQL reads the domain with its base's row layout, so a
   value of the domain cast to its base keeps its fields beside a row of the base, in a CASE
   or a UNION.
+- `rows_added_attribute.sql`: schema `rows_added`, the view of
+  `expressions/rows_added_attribute.sql`: it stores `ROW(1, 2)::pt`, and `pt` gains an
+  attribute after it. The view keeps its two arguments, and PostgreSQL fills the third
+  attribute with NULL.
 
 The random data sets (`support/data.py`, `--datasets`, `--seed`) fill the base tables of the
 schemas `support/suite.py` lists (not `cm`: its rows are what its queries read). Each table

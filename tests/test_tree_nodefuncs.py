@@ -141,8 +141,7 @@ def columns(tree: nodes.Query) -> list[TargetEntry]:
 def test_result_types(
     query: Query, suite: Suite, prepared: dict[str, Prepared]
 ) -> None:
-    """each result column: the node its name says at its top, of the type PostgreSQL
-    gives the column"""
+    """each result column: the node its name says, of PostgreSQL's type for it"""
     skip_unless(query, suite.features)
     p = prepared[query.name]
     cols = columns(p.tree)

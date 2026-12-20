@@ -14,7 +14,7 @@ def setop(node: SetOperationStmt, left: Relation, right: Relation) -> Relation:
         case SetOperation.SETOP_INTERSECT:
             return left.inter(right)
         case SetOperation.SETOP_EXCEPT:
-            return left.except_(right)
+            return left
         case _:
             raise AssertionError()
 

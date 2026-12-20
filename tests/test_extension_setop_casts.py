@@ -97,8 +97,7 @@ def described(db: Db, columns: tuple[Expr, ...] | None) -> tuple[str, ...]:
 
 
 def description(db: Db, node: Expr) -> str:
-    """an arm's column: the column itself (a Var's varno.varattno and type, a constant's
-    type) under each cast on it (its class and type, a call's function)"""
+    """an arm's column: the column itself, under each cast on it"""
     match node:
         case Var(varno=n, varattno=a, vartype=t):
             return f"Var {n}.{a} {regtype(db, t)}"
@@ -136,8 +135,7 @@ def arm_input(node: Expr) -> Expr:
 
 @pytest.fixture(scope="module")
 def corpus_trees(suite: Suite) -> dict[str, tuple[str, str]]:
-    """each corpus statement with a set operation: the extension's tree, and PostgreSQL's
-    print of the queries its prepare keeps"""
+    """each corpus statement with a set operation: its tree, and PostgreSQL's print"""
     db = suite.db
     out: dict[str, tuple[str, str]] = {}
     for q in corpus().queries:
@@ -164,8 +162,7 @@ def corpus_trees(suite: Suite) -> dict[str, tuple[str, str]]:
 
 
 def test_tree_is_the_prepares(corpus_trees: dict[str, tuple[str, str]]) -> None:
-    """the tree is the very query the prepare keeps, the casts added: without them, the
-    query PostgreSQL prints (its list of one query, read inside its parentheses)"""
+    """the tree, its casts left out, is the query the prepare keeps"""
     wrong = [
         qid
         for qid, (tree, dump) in corpus_trees.items()
@@ -175,9 +172,7 @@ def test_tree_is_the_prepares(corpus_trees: dict[str, tuple[str, str]]) -> None:
 
 
 def comparable(value: Any) -> Any:
-    """a parsed tree without the extension's casts, and without opfuncid: the prepare
-    fills an operator's function from its opno after the print (CompleteCachedPlan,
-    findings H.44), where the rewriter left 0 (a recursive WITH's SEARCH and CYCLE)"""
+    """a parsed tree without the casts and opfuncid (filled after the print, H.44)"""
     match value:
         case dict():
             return {
@@ -191,9 +186,7 @@ def comparable(value: Any) -> Any:
 
 
 def test_casts_typed(corpus_trees: dict[str, tuple[str, str]]) -> None:
-    """every set operation: one expression per column for each arm, of the column's
-    type, over the arm's column as the planner reads it, cast only where its type isn't
-    the column's"""
+    """each arm: one expression per column, of its type, cast only where needed"""
     wrong: list[str] = []
     for qid, (text, _) in corpus_trees.items():
         for query in walk(decode(text)):
@@ -203,8 +196,7 @@ def test_casts_typed(corpus_trees: dict[str, tuple[str, str]]) -> None:
 
 
 def mistyped(query: Query, op: SetOperationStmt) -> Iterator[str]:
-    """each arm column of op and its nested set operations that isn't as the planner
-    reads it: (varno, the column's type, its constant) for each column of an arm"""
+    """the arm columns of op and its nested ones not as the planner reads them"""
     for arm, columns in ((op.larg, op.lcasts), (op.rarg, op.rcasts)):
         match arm:
             # a nested set operation's output, Vars of varno 0

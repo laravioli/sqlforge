@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
+from typing import cast
 
 from sqlforge.introspection.structures import (
     ArrayType,
@@ -44,13 +45,15 @@ class View:
 
 
 def sources(
-    register: PGTypeRegister, at: Callable[[Oid], Composite]
+    register: PGTypeRegister, at: Callable[[Oid], AbstractType]
 ) -> Generator[tuple[Oid, Table | View]]:
     for t in (_ for _ in register.values() if isinstance(_, CompositeType)):
         columns = {
             c.name: Column(c.name, c.attr_type, at(c.attr_type), c.nullable)
             for c in t.attributes
         }
+        # a composite type's own OID gives its row shape (Catalog.abstract_type)
+        row = cast(Composite, at(t.oid))
         match t:
             case CompositeType(
                 comp_kind=CompositeKind.TABLE
@@ -58,10 +61,10 @@ def sources(
                 | CompositeKind.FOREIGN_TABLE
                 | CompositeKind.MATERIALIZED_VIEW
             ):
-                yield t.relid, Table(t.oid, at(t.oid), columns)
+                yield t.relid, Table(t.oid, row, columns)
 
             case ViewType():
-                yield t.relid, View(t.oid, at(t.oid), columns)
+                yield t.relid, View(t.oid, row, columns)
 
 
 class Catalog:
@@ -69,7 +72,7 @@ class Catalog:
         self.views = ViewStore()
         self._types = pg_types
         self._abstract_types: dict[Oid, AbstractType] = {}
-        self.relations = dict(sources(pg_types, self.abstract_type))  # type: ignore
+        self.relations = dict(sources(pg_types, self.abstract_type))
 
     def type_of(self, e: Expr) -> AbstractType:
         oid = expr_type(e)

@@ -147,6 +147,17 @@ def test_parse() -> None:
     }
 
 
+def test_extensible_node() -> None:
+    """SetOperationCasts reads as its stmt; any other ExtensibleNode is a TreeError"""
+    found = parse(
+        "{EXTENSIBLENODE :extnodename SetOperationCasts :stmt {SETOPERATIONSTMT :op 1}"
+        " :lcasts <> :rcasts <>}"
+    )
+    assert found == {"@": "SETOPERATIONSTMT", "op": "1", "lcasts": None, "rcasts": None}
+    with pytest.raises(TreeError):
+        parse("{EXTENSIBLENODE :extnodename Other :stmt {SETOPERATIONSTMT :op 1}}")
+
+
 def test_equal_ignored_left_out() -> None:
     """the fields PostgreSQL's equal() ignores are left out, a list's value read to its end:
     the fields after it are whole"""

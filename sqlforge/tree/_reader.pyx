@@ -147,6 +147,8 @@ cdef class Reader:
 
         self.depth -= 1
         if node["@"] == "EXTENSIBLENODE":
+            if node["extnodename"] != "SetOperationCasts":
+                self.fail(f"unknown ExtensibleNode {node['extnodename']}")
             stmt = node.pop("stmt")
             del node["@"], node["extnodename"]
             stmt.update(node)

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import reduce
 from typing import cast
 
@@ -56,10 +56,6 @@ class Evaluator:
 
             case Var(varno=n, varattno=attno, varlevelsup=up):
                 return Value(self.env.item(n, up).field(attno, ctx), e)
-
-            # (x).f, one step at a time: (x).a.b is ((x).a).b. fieldnum is the field's
-            # number in PostgreSQL's type of x, which x's column has: each value is of its
-            # node's type, a set operation's side aligned to the column's
             case FieldSelect(arg=arg, fieldnum=attnum):
                 return Value(self.eval(arg).datum.field(attnum, ctx), e)
 
@@ -81,7 +77,8 @@ class Evaluator:
             # a scalar subquery: its one column, NULL when it has no row too
             case SubLink(subLinkType=SubLinkType.EXPR_SUBLINK, subselect=query):
                 sub = self._subquery(query)
-                return Value(replace(sub.relation.columns[0], null=sub.scalar_null), e)
+                c = sub.relation.columns[0]
+                return Value(Datum(sub.scalar_null, c.type, c.fields, c.stored), e)
 
             # COALESCE: the first argument that isn't NULL, a row field by field; each
             # argument is of coalescetype already, PostgreSQL's cast written on it
@@ -101,7 +98,8 @@ class Evaluator:
             case NullIfExpr(args=(left, right)):
                 l, r = self.eval(left), self.eval(right)
                 null = l.null | self._compare_values("=", l, r).t
-                return Value(replace(l.datum, null=null), e)
+                d = l.datum
+                return Value(Datum(null, d.type, d.fields, d.stored), e)
 
             # CASE: the arm taken, a row field by field; each arm is of casetype already,
             # PostgreSQL's cast written on it (transformCaseExpr)
@@ -189,8 +187,18 @@ class Evaluator:
         ctx = self.ctx
         cols = [self.eval(a).datum for a in args]
         match self.catalog.type_of(e):
+            # a view keeps ROW(...)::t as written: an attribute t gained since (ALTER
+            # TYPE t ADD ATTRIBUTE) has no argument, and PostgreSQL fills it with NULL
+            # (ExecInitExprRec); its IS NOT NULL then depends on whether the planner
+            # folds the row or splits the test per argument: maybe NULL (H.79)
             case Composite() as t:
-                return Datum(ctx.false, t, tuple(cols[n - 1] for n in t.attnums))
+                fields = tuple(
+                    cols[n - 1]
+                    if n <= len(cols)
+                    else Datum.fresh(ctx.fresh(Kind.MAYBE), ft, ctx)
+                    for n, (_, ft) in zip(t.attnums, t.fields, strict=True)
+                )
+                return Datum(ctx.false, t, fields)
         names = e.colnames or tuple(f"f{i}" for i in range(1, len(cols) + 1))
         t = Composite.positional(tuple(zip(names, (c.type for c in cols), strict=True)))
         return Datum(ctx.false, t, tuple(cols))
@@ -298,8 +306,8 @@ class Evaluator:
         match l, r:
             # two ROW(...)s of known fields: each pair IS NOT DISTINCT
             case (
-                Value(key=RowExpr(args=lk), col=Datum(type=Composite())),
-                Value(key=RowExpr(args=rk), col=Datum(type=Composite())),
+                Value(key=RowExpr(args=lk), datum=Datum(type=Composite())),
+                Value(key=RowExpr(args=rk), datum=Datum(type=Composite())),
             ):
                 return self.ctx.all(
                     self._not_distinct(x, y)
@@ -307,7 +315,10 @@ class Evaluator:
                 )
 
             # rows of known fields: their NULL fields alike, the values a fact
-            case Value(col=Datum(type=Composite())), Value(col=Datum(type=Composite())):
+            case (
+                Value(datum=Datum(type=Composite())),
+                Value(datum=Datum(type=Composite())),
+            ):
                 ln, rn = l.datum.nulls, r.datum.nulls
                 same_nulls = self.ctx.all(
                     (nl & nr) | (~nl & ~nr) for nl, nr in zip(ln, rn)
@@ -396,7 +407,7 @@ class Evaluator:
                 can_null = any(ctx.sat(sub.relation.invariant & n) for n in sub.nulls)
                 match self.eval(left):
                     # a written ROW(...): one NULL-ness per field
-                    case Value(key=RowExpr(), col=Datum(type=Composite()) as row):
+                    case Value(key=RowExpr(), datum=Datum(type=Composite()) as row):
                         lnulls = list(row.nulls)
                     case l:
                         lnulls = [l.null]
@@ -491,14 +502,14 @@ class Evaluator:
         # ROW(...)::t's NULL constant at an attribute dropped from t (H.57): the planner
         # folds a ROW of constants into one row value, whose test skips the dropped
         # attribute; it splits any other ROW's test per argument, where that NULL makes
-        # IS NOT NULL false; a column never folds, a call or a $n may
-        # (eval_const_expressions)
+        # IS NOT NULL false (eval_const_expressions). A call or a $n may fold, and so
+        # may a column: the planner first pulls up a subquery, a view or a WITH query,
+        # and expands a virtual generated column, so `ROW(s.a, s.b)::t IS NOT NULL`
+        # over FROM (SELECT 1 AS a, 2 AS b) s is true (subquery_planner, H.79)
         match value.key:
             case RowExpr(args=tuple() as args) if len(args) > len(row.type.fields):
                 if all(isinstance(a, Const) for a in args):
                     return not_null
-                if any(isinstance(a, Var) for a in args):
-                    return ctx.false
                 return not_null & ctx.fresh(Kind.TRUTH)
         return not_null
 

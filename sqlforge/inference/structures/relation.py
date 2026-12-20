@@ -3,14 +3,17 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property
+from typing import TYPE_CHECKING
 
-from sqlforge.inference.catalog import Table, View
 from sqlforge.inference.context import Context, Formula, Kind
 from sqlforge.introspection.structures import Oid
 
 from .datum import Datum
 from .result import ColumnResult, Nullability
 from .types import Composite
+
+if TYPE_CHECKING:
+    from sqlforge.inference.catalog import Table, View
 
 type RtIndex = int
 
@@ -127,13 +130,9 @@ class Relation:
             & ctx.all(l.equiv(r) for l, r in zip(self.nulls, right.nulls, strict=True)),
         )
 
-    def except_(self, right: Relation) -> Relation:
-        """EXCEPT: a row of the left side"""
-        return self
-
     @classmethod
     def from_cols(cls, ctx: Context, cols: tuple[Datum, ...], invariant: Formula):
-        return cls(ctx, cols, invariant or ctx.true)
+        return cls(ctx, cols, invariant)
 
     @classmethod
     def from_table(cls, ctx: Context, table: Table):
