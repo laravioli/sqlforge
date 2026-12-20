@@ -73,6 +73,7 @@ fixtures/
   test_tree_reader.py                specific: the reader of PostgreSQL's text, parse and msgspec (no server)
   test_tree_nodefuncs.py             specific: expr_type, each node's type against PostgreSQL's
   test_introspection_stmt.py         specific: introspection's catalog statements
+  test_introspection_comparisons.py  specific: the operators the Fetcher fetches, each one's btree family or none
   test_introspection_tree.py         specific: the Fetcher's trees, its stops (no extension, another major)
   test_introspection_catalog.py      specific: the catalog's NULL sources
   test_introspection_types.py        specific: every type a statement's tree names is fetched
@@ -358,6 +359,12 @@ try every way to store a NULL).
 - `introspection_stmt.sql`: schema `intro`, the edge cases of the catalog statements (domains
   over domains, arrays, composites and ranges, a range type and its multirange, enums, views,
   a sequence, a dropped column);
+- `introspection_comparisons.sql`: schema `intro_cmp`, a btree family of the user's over
+  int (its operators `<<<`, `<<=`, `===`, `>>=`, `>>>`), a second family holding
+  PostgreSQL's own int operators, the negator of `===` (`!==`, its `<>`) and the negator of
+  `<<<` (`~~~`, no comparison); a composite type `pt` whose five comparison operators are
+  in two btree families, `first_ops` (created first, the lower OID) and `second_ops` (its
+  default class's);
 - `inference_names.sql`: schema `zz_names`, tables whose names collide with their columns;
 - `extension_tree.sql`: schema `tree_ext`, a table with an identity and a default, a view,
   and three tables whose INSERT a rule rewrites (DO ALSO, DO INSTEAD, DO INSTEAD NOTHING);
@@ -475,6 +482,16 @@ for the witnesses on 2026-12-17: 30 random ones witnessed more, they were left o
   without values has no row, `pg_prepared_statements` keeps a result's declared (domain)
   types where the protocol sends their bases, and on PostgreSQL 18 a NOT NULL that is NOT
   VALID or NO INHERIT leaves the column nullable.
+- `test_introspection_comparisons.py`: the operators the Fetcher fetches (`OPERATORS`),
+  each read in one btree family as `get_op_index_interpretation` reads them, or in none,
+  on schema `intro_cmp`: every operator of `pg_operator` once; every operator a btree
+  family holds read in one of its families, with its strategy there; an operator no family
+  holds whose negator is a family's `=`, as that family's `<>`; no family for an operator
+  whose negator is a `<`, for LIKE, `+`, a GIN operator or `box =` (strict, but in no
+  btree family). An operator held by several families is read in its left type's default
+  class's family, else the lowest numbered: int4's `=` in `integer_ops` (the user's
+  `also_ops` holds it too), text's `=` in `text_ops` (not `text_pattern_ops`), `pt`'s in
+  `second_ops`, its default class's, though `first_ops` is the lower numbered.
 - `test_introspection_types.py`: every type a corpus statement names, its tree's included
   (each expression's type, as PostgreSQL's `exprType` reads it: `sqlforge/tree/nodefuncs.py`),
   is in the Fetcher's register, so the engine finds each value's shape (the Fetcher

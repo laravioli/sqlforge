@@ -122,13 +122,13 @@ async def _analyze(
             kept.append(replace(sql, name=sid, kind=kind))
     finally:
         await conn.close()
-    pg_types, prepared = await Fetcher.fetch(dsn_with(dsn, path), kept)
-    engine = Engine(pg_types)
-    for p in prepared:
+    fetched = await Fetcher.fetch(dsn_with(dsn, path), kept)
+    engine = Engine(fetched.types, fetched.operators)
+    for p in fetched.prepared:
         analysis = engine.analyze_one(p)
         runs[p.name].analysis = analysis
-        runs[p.name].unfetched = frozenset(named_types(p) - pg_types.keys())
-        runs[p.name].claims = [of(c, pg_types) for c in analysis.columns]
+        runs[p.name].unfetched = frozenset(named_types(p) - fetched.types.keys())
+        runs[p.name].claims = [of(c, fetched.types) for c in analysis.columns]
     return runs
 
 

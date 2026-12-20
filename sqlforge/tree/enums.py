@@ -105,6 +105,22 @@ class GroupingSetKind(IntEnum):
     GROUPING_SET_SETS = 4
 
 
+class CompareType(IntEnum):
+    """what a comparison operator does (cmptype.h, RowCompareExpr.cmptype): a btree
+    family's strategies 1 to 5 are LT to GT (BTLessStrategyNumber...), NE the negator of
+    a family's ="""
+
+    COMPARE_INVALID = 0
+    COMPARE_LT = 1
+    COMPARE_LE = 2
+    COMPARE_EQ = 3
+    COMPARE_GE = 4
+    COMPARE_GT = 5
+    COMPARE_NE = 6
+    COMPARE_OVERLAP = 7
+    COMPARE_CONTAINED_BY = 8
+
+
 class SQLValueFunctionOp(IntEnum):
     """which SQL value function (SQLValueFunction.op): CURRENT_DATE, CURRENT_USER..."""
 

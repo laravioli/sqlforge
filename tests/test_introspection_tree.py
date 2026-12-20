@@ -21,7 +21,7 @@ NO_QUERY = {"insert_nothing", "set_work_mem", "explain"}
 def test_each_statements_tree(suite: Suite) -> None:
     """each statement gets the extension's tree, in order; none for one that is no query"""
     todo = [q.transformed for q in QUERIES if q.transformed is not None]
-    _, prepared = asyncio.run(Fetcher.fetch(suite.dsn, todo))
+    prepared = asyncio.run(Fetcher.fetch(suite.dsn, todo)).prepared
     for q, p in zip(QUERIES, prepared, strict=True):
         assert p.tree == suite.db.tree(q.text), q.name
         assert (p.tree is None) == (q.name in NO_QUERY), q.name
@@ -32,20 +32,20 @@ def test_unsupported_version(suite: Suite, monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(fetch, "SUPPORTED_MAJORS", frozenset({17}))
     with pytest.raises(
         IntrospectionError,
-        match=r"^sqlforge supports versions 17; the server is PostgreSQL \d+$",
+        match=r"^sqlforge supports versions 17 \(not v\d+\)$",
     ):
         asyncio.run(Fetcher.fetch(suite.dsn, []))
 
 
 def test_without_the_extension(suite: Suite, request: pytest.FixtureRequest) -> None:
-    """a database without the extension stops sqlforge, saying how to install it"""
+    """a database without the extension stops sqlforge, saying it is missing"""
     if request.config.getoption("dsn"):
         pytest.skip("creates a database: the throwaway container only")
     other = urlsplit(suite.dsn)._replace(path="/sqlforge_tests_without_tree").geturl()
     suite.db.execute(HARNESS["drop_database_without_tree"])
     suite.db.execute(HARNESS["create_database_without_tree"])
     try:
-        with pytest.raises(IntrospectionError, match="CREATE EXTENSION sqlforge_tree"):
+        with pytest.raises(IntrospectionError, match="missing sqlforge tree extension"):
             asyncio.run(Fetcher.fetch(other, []))
     finally:
         suite.db.execute(HARNESS["drop_database_without_tree"])

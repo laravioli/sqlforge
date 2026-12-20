@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 
 from sqlforge.config import Format
 from sqlforge.inference.structures.result import AnalyzedSQL
@@ -46,7 +46,7 @@ class Codegen:
         )
         self._schema = SchemaCodegen(self.driver, format)
 
-    def gen(self, sqls: list[AnalyzedSQL]) -> list[Output]:
+    def gen(self, sqls: Sequence[AnalyzedSQL]) -> list[Output]:
         return [
             *[
                 Schema.make(sc, self._schema.gen(sc))

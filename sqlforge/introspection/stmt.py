@@ -75,6 +75,36 @@ FROM
 ORDER BY t.oid;
 """
 
+OPERATORS: typing.Final = """\
+WITH readings AS (
+    SELECT a.amopopr AS opno, a.amopfamily AS family, a.amopstrategy::int AS cmptype
+    FROM pg_catalog.pg_amop AS a
+    JOIN pg_catalog.pg_am AS m ON m.oid = a.amopmethod AND m.amname = 'btree'
+
+    UNION ALL
+
+    SELECT o.oid, a.amopfamily, 6
+    FROM pg_catalog.pg_operator AS o
+    JOIN pg_catalog.pg_amop AS a ON a.amopopr = o.oprnegate AND a.amopstrategy = 3
+    JOIN pg_catalog.pg_am AS m ON m.oid = a.amopmethod AND m.amname = 'btree'
+    WHERE NOT EXISTS (
+        SELECT FROM pg_catalog.pg_amop AS b
+        WHERE b.amopopr = o.oid AND b.amopmethod = m.oid)
+),
+chosen AS (
+    SELECT DISTINCT ON (r.opno) r.opno, r.family, r.cmptype
+    FROM readings AS r
+    JOIN pg_catalog.pg_operator AS o ON o.oid = r.opno
+    LEFT JOIN pg_catalog.pg_opclass AS c
+        ON c.opcfamily = r.family AND c.opcintype = o.oprleft AND c.opcdefault
+    ORDER BY r.opno, c.oid IS NULL, r.family
+)
+SELECT o.oid AS opno, ch.family, ch.cmptype
+FROM pg_catalog.pg_operator AS o
+LEFT JOIN chosen AS ch ON ch.opno = o.oid
+ORDER BY o.oid;
+"""
+
 
 TYPE_ENUM: typing.Final = """\
 SELECT

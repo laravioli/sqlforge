@@ -1,8 +1,11 @@
+from collections.abc import Sequence
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import cast
 
 import asyncpg
 from asyncpg.prepared_stmt import PreparedStatement
+from msgspec import convert
 from msgspec.json import Decoder
 
 from sqlforge.errors import IntrospectionError
@@ -10,6 +13,7 @@ from sqlforge.structures import QueryKind, TransformedSQL
 from sqlforge.tree import SUPPORTED_MAJORS
 
 from .stmt import (
+    OPERATORS,
     PREPARED_RESULT_TYPES,
     STATEMENT_TREES,
     TREE_EXTENSION,
@@ -23,6 +27,7 @@ from .structures import (
     DomainType,
     EnumType,
     Oid,
+    Operator,
     PGAttribute,
     PGTypeRegister,
     PreparedSQL,
@@ -42,6 +47,13 @@ _PREPARE_ERRORS = (
 _NO_ROWS = (QueryKind.EXEC, QueryKind.EXECMANY)
 
 
+@dataclass(frozen=True)
+class FetchedData:
+    types: PGTypeRegister
+    operators: Sequence[Operator]
+    prepared: Sequence[PreparedSQL]
+
+
 class Fetcher:
     def __init__(self, conn: asyncpg.Connection):
         self._conn = conn
@@ -52,31 +64,27 @@ class Fetcher:
             fetcher = cls(conn)
             return await fetcher._fetch(transformed)
 
-    async def _fetch(
-        self, transformed: list[TransformedSQL]
-    ) -> tuple[PGTypeRegister, list[PreparedSQL]]:
+    async def _fetch(self, transformed: list[TransformedSQL]) -> FetchedData:
         self._check_version()
         await self._check_extension()
         prepared = await self._prepare_stmts(transformed)
-        return await self._fetch_types(), prepared
+        types = await self._fetch_types()
+        operators = await self._fetch_operators()
+        return FetchedData(types, operators, prepared)
 
     def _check_version(self) -> None:
         major = self._conn.get_server_version().major
         if major not in SUPPORTED_MAJORS:
             versions = ", ".join(map(str, sorted(SUPPORTED_MAJORS)))
             raise IntrospectionError(
-                f"sqlforge supports versions {versions}; "
-                f"the server is PostgreSQL {major}"
+                f"sqlforge supports versions {versions} (not v{major})"
             )
 
     async def _check_extension(self):
         if not await self._conn.fetchval(TREE_EXTENSION):
-            raise IntrospectionError(
-                "the sqlforge_tree extension is not in the database: build and install "
-                "it (sqlforge's pgext/ folder), then CREATE EXTENSION sqlforge_tree"
-            )
+            raise IntrospectionError("missing sqlforge tree extension")
 
-    async def _prepare_stmts(self, sqls: list[TransformedSQL]) -> list[PreparedSQL]:
+    async def _prepare_stmts(self, sqls: list[TransformedSQL]) -> Sequence[PreparedSQL]:
         # this way prepared stmt are not gc'ed, avoiding I/O from asyncpg
         self._stmts: list[PreparedStatement] = []
 
@@ -124,6 +132,10 @@ class Fetcher:
             records,
             enums,
         )
+
+    async def _fetch_operators(self) -> Sequence[Operator]:
+        rows = await self._conn.fetch(OPERATORS)
+        return [convert(r, Operator) for r in rows]
 
 
 def _convert_type_records(

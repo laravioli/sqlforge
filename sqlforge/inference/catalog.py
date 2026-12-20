@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterable
 from dataclasses import dataclass
 from typing import cast
 
@@ -10,6 +10,7 @@ from sqlforge.introspection.structures import (
     CompositeType,
     DomainType,
     Oid,
+    Operator,
     PGType,
     PGTypeRegister,
     PseudoType,
@@ -68,11 +69,14 @@ def sources(
 
 
 class Catalog:
-    def __init__(self, pg_types: PGTypeRegister):
+    def __init__(self, pg_types: PGTypeRegister, operators: Iterable[Operator]):
         self.views = ViewStore()
         self._types = pg_types
         self._abstract_types: dict[Oid, AbstractType] = {}
         self.relations = dict(sources(pg_types, self.abstract_type))
+        self.btree: dict[Oid, Operator] = {
+            op.opno: op for op in operators if op.family is not None
+        }
 
     def type_of(self, e: Expr) -> AbstractType:
         oid = expr_type(e)

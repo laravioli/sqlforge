@@ -36,7 +36,7 @@ class File:
         return self.file.with_suffix(".py").relative_to(self.src.parent)
 
     @staticmethod
-    def groups(sqls: list[AnalyzedSQL]):
+    def groups(sqls: Sequence[AnalyzedSQL]):
         groups: dict[Path, list[AnalyzedSQL]] = defaultdict(list)
 
         for sql in sqls:

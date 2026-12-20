@@ -2,8 +2,14 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Sequence
 
-from sqlforge.introspection.structures import PGTypeRegister, PreparedSQL, ViewType
+from sqlforge.introspection.structures import (
+    Operator,
+    PGTypeRegister,
+    PreparedSQL,
+    ViewType,
+)
 from sqlforge.tree import TreeError
 
 from .catalog import Catalog
@@ -17,10 +23,10 @@ logger = logging.getLogger(__name__)
 
 
 class Engine:
-    def __init__(self, pg_types: PGTypeRegister):
-        self.catalog = Catalog(pg_types)
+    def __init__(self, pg_types: PGTypeRegister, operators: Sequence[Operator]):
+        self.catalog = Catalog(pg_types, operators)
 
-    def analyze(self, statements: list[PreparedSQL]) -> list[AnalyzedSQL]:
+    def analyze(self, statements: Sequence[PreparedSQL]) -> Sequence[AnalyzedSQL]:
 
         s = time.perf_counter_ns()
         analyze = [AnalyzedSQL(stmt, self.analyze_one(stmt)) for stmt in statements]

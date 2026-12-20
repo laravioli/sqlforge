@@ -11,6 +11,7 @@ from msgspec import Struct, convert
 from msgspec.structs import replace
 
 from sqlforge.structures import TransformedSQL
+from sqlforge.tree.enums import CompareType
 
 type Oid = int
 type PGTypeRegister = dict[Oid, PGType]
@@ -116,6 +117,12 @@ class DomainType(PGType):
 
 class EnumType(PGType):
     values: list[str]
+
+
+class Operator(Struct, frozen=True):
+    opno: Oid
+    family: Oid | None
+    cmptype: CompareType | None
 
 
 @dataclass(frozen=True)
