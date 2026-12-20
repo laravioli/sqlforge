@@ -10,13 +10,19 @@ from sqlforge.inference.context import Formula, Kind
 from sqlforge.inference.structures.datum import Datum
 from sqlforge.inference.structures.eval import Pred, Value
 from sqlforge.inference.structures.types import Composite
-from sqlforge.tree.enums import BoolTestType, NullTestType, ParamKind, SubLinkType
+from sqlforge.tree.enums import (
+    BoolTestType,
+    NullTestType,
+    ParamKind,
+    SQLValueFunctionOp,
+    SubLinkType,
+)
 from sqlforge.tree.nodefuncs import BOOL_OID
 from sqlforge.tree.nodes import *
 
 from .env import Env
 from .notebook import PRED, Notebook
-from .syntax import DATETIME, Comparison
+from .syntax import Comparison
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,9 +41,9 @@ class Evaluator:
     def catalog(self) -> Catalog:
         return self.env.analyzer.catalog
 
-    def opaque(self, null: Formula, e: Expr) -> Value:
+    def from_null(self, null: Formula, e: Expr) -> Value:
         """e's value, known only by its NULL: a composite's fields each maybe NULL"""
-        return Value.opaque(null, self.catalog.type_of(e), self.ctx, e)
+        return Value(Datum.from_null(null, self.catalog.type_of(e), self.ctx), e)
 
     def eval(self, e: Expr) -> Value:
         ctx = self.ctx
@@ -59,7 +65,7 @@ class Evaluator:
 
             # the statement's own parameter, $n: NULL by the same variable at each use
             case Param(paramkind=ParamKind.PARAM_EXTERN, paramid=n):
-                return self.opaque(ctx.param(n), e)
+                return self.from_null(ctx.param(n), e)
 
             # a constant of its type (consttype), NULL too: a row's fields are its
             # type's, each maybe NULL ('(,)'::pair IS NULL is true), a NULL's too:
@@ -67,7 +73,7 @@ class Evaluator:
             # type, and in SELECT NULL UNION ALL SELECT ROW(NULL, NULL)::pair the row
             # side IS NULL as well
             case Const(constisnull=isnull):
-                return self.opaque(ctx.true if isnull else ctx.false, e)
+                return self.from_null(ctx.true if isnull else ctx.false, e)
 
             # a scalar subquery: its one column, NULL when it has no row too
             case SubLink(subLinkType=SubLinkType.EXPR_SUBLINK, subselect=query):
@@ -87,7 +93,7 @@ class Evaluator:
 
             # GREATEST, LEAST: NULL when all are; which argument wins depends on the values
             case MinMaxExpr(args=args):
-                return self.opaque(ctx.all(self.eval(x).null for x in args or ()), e)
+                return self.from_null(ctx.all(self.eval(x).null for x in args or ()), e)
 
             # NULLIF(l, r): l itself, or NULL when l = r
             case NullIfExpr(args=(left, right)):
@@ -145,29 +151,38 @@ class Evaluator:
                 fields = tuple(by_name[n] for n, _ in parent.fields)
                 return Value(Datum(row.null, parent, fields, row.stored), e)
 
-            # rewritten tree: the cast's node gives its function (funcid): only a cast to
-            # time or timetz gives NULL from a value, an infinite timestamp. Until then,
-            # any cast that runs a function may (a FuncExpr cast is a call, below)
+            # a cast through text (x::text, a text column cast to numeric): x's output
+            # function, then the type's input function. NULL exactly when x is: the
+            # executor's step takes no NULL from either function, and a text the input
+            # function refuses raises (EEOP_IOCOERCE). An array's cast (a::int8[]) is
+            # NULL exactly when the array is, each element cast (ExecEvalArrayCoerce)
             case CoerceViaIO(arg=this) | ArrayCoerceExpr(arg=this):
-                return self.opaque(self.eval(this).null | ctx.fresh(Kind.MAYBE), e)
+                return self.from_null(self.eval(this).null, e)
 
             case CollateExpr(arg=this):
                 return self.eval(this)
 
             case ArrayExpr() | SubLink(subLinkType=SubLinkType.ARRAY_SUBLINK):
-                return self.opaque(ctx.false, e)
+                return self.from_null(ctx.false, e)
 
-            case SQLValueFunction(op=op) if op in DATETIME:
-                return self.opaque(ctx.false, e)
+            # CURRENT_DATE, CURRENT_USER, SESSION_USER, CURRENT_CATALOG...: never NULL;
+            # CURRENT_SCHEMA is NULL when no schema of the search path exists
+            # (ExecEvalSQLValueFunction)
+            case SQLValueFunction(op=op) if (
+                op != SQLValueFunctionOp.SVFOP_CURRENT_SCHEMA
+            ):
+                return self.from_null(ctx.false, e)
 
             # this block should stay here
             # rewritten tree: the call's routine (FuncExpr.funcid, Aggref.aggfnoid):
-            # count(...) and now() are never NULL
+            # count(...) and now() are never NULL. A cast that runs a function is a
+            # call too: of the built-ins, only a cast to time or timetz gives NULL from
+            # a value (an infinite timestamp)
             case FuncExpr() | Aggref() | WindowFunc():
-                return self.opaque(self._func(e), e)
+                return self.from_null(self._func(e), e)
 
             case _:
-                return self.opaque(ctx.fresh(Kind.MAYBE), e)
+                return self.from_null(ctx.fresh(Kind.MAYBE), e)
 
     def _row(self, e: RowExpr, args: Sequence[Expr]) -> Datum:
         """
@@ -189,7 +204,7 @@ class Evaluator:
                 fields = tuple(
                     cols[n - 1]
                     if n <= len(cols)
-                    else Datum.fresh(ctx.fresh(Kind.MAYBE), ft, ctx)
+                    else Datum.from_null(ctx.fresh(Kind.MAYBE), ft, ctx)
                     for n, (_, ft) in zip(t.attnums, t.fields, strict=True)
                 )
                 return Datum(ctx.false, t, fields)

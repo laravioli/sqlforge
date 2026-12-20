@@ -139,7 +139,7 @@ class Relation:
         return cls(
             ctx,
             tuple(
-                Datum.fresh(
+                Datum.from_null(
                     ctx.fresh(Kind.BASE) if col.nullable else ctx.false,
                     col.type,
                     ctx,
@@ -158,7 +158,7 @@ class Relation:
         return cls(
             ctx,
             tuple(
-                Datum.fresh(
+                Datum.from_null(
                     ctx.fresh(Kind.BASE) if col.nullable else ctx.false,
                     col.type,
                     ctx,

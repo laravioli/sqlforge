@@ -16,12 +16,13 @@ class Datum:
     stored: bool = False
 
     @staticmethod
-    def fresh(null: Formula, type: AbstractType, ctx: Context) -> Datum:
+    def from_null(null: Formula, type: AbstractType, ctx: Context) -> Datum:
         """NULL when null holds; a composite's fields each a fresh MAYBE variable"""
         match type:
             case Composite():
                 fields = tuple(
-                    Datum.fresh(ctx.fresh(Kind.MAYBE), t, ctx) for _, t in type.fields
+                    Datum.from_null(ctx.fresh(Kind.MAYBE), t, ctx)
+                    for _, t in type.fields
                 )
             case _:
                 fields = ()

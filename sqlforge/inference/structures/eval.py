@@ -7,7 +7,6 @@ from sqlforge.inference.context import Context, Formula, Kind
 from sqlforge.tree.nodes import Expr
 
 from .datum import Datum
-from .types import AbstractType
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,10 +20,6 @@ class Value:
     @property
     def null(self) -> Formula:
         return self.datum.null
-
-    @classmethod
-    def opaque(cls, null: Formula, type: AbstractType, ctx: Context, e: Expr) -> Value:
-        return cls(Datum.fresh(null, type, ctx), e)
 
 
 class Pred(NamedTuple):
