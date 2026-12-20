@@ -25,10 +25,7 @@ def walk(node: Node) -> Iterator[Node]:
 
 
 def expr_type(e: Node) -> Oid | None:
-    """the OID of e's type, as PostgreSQL's exprType reads it from the node (REL_18_STABLE
-    nodeFuncs.c): `u.name` its vartype, a call its funcresulttype, a predicate boolean;
-    None for ARRAY(SELECT ...), whose array type the catalog would have to find, and for a
-    node that is no expression"""
+    """the OID of e's type"""
     match e:
         case Var(vartype=oid) | Const(consttype=oid) | Param(paramtype=oid):
             return oid
@@ -90,12 +87,12 @@ def expr_type(e: Node) -> Oid | None:
             return oid
         case JsonExpr(returning=JsonReturning(typid=oid)):
             return oid
-        # the type of what they wrap
         case NamedArgExpr(arg=arg) | CollateExpr(arg=arg) | ReturningExpr(retexpr=arg):
             return expr_type(arg)
         case (
             JsonValueExpr(formatted_expr=Node() as arg)
             | InferenceElem(expr=Node() as arg)
+            | JsonBehavior(expr=Node() as arg)
         ):
             return expr_type(arg)
     return None

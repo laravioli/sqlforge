@@ -1,31 +1,23 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import reduce
+from typing import cast
 
 from sqlforge.inference.catalog import Catalog
 from sqlforge.inference.context import Formula, Kind
-from sqlforge.inference.structures.col import CCol
-from sqlforge.inference.structures.eval import (
-    CompositeV,
-    Pred,
-    Scalar,
-    Tuple,
-    Unknown,
-    Val,
-    Value,
-)
+from sqlforge.inference.structures.datum import Datum
+from sqlforge.inference.structures.eval import Pred, Value
 from sqlforge.inference.structures.types import Composite
 from sqlforge.tree.enums import BoolTestType, NullTestType, ParamKind, SubLinkType
+from sqlforge.tree.nodefuncs import BOOL_OID
 from sqlforge.tree.nodes import *
 
 from .env import Env
-from .notebook import ALL_NULL, ALL_SET, DOTTED_FIELD, PRED, Notebook
+from .notebook import PRED, Notebook
 from .syntax import (
-    BOOL_OID,
     DATETIME,
-    UNKNOWN_OID,
     Comparison,
     Quantifier,
     is_cast_row,
@@ -48,140 +40,160 @@ class Evaluator:
     def catalog(self) -> Catalog:
         return self.env.analyzer.catalog
 
+    def opaque(self, null: Formula, e: Expr) -> Value:
+        """e's value, known only by its NULL: a composite's fields each maybe NULL"""
+        return Value.opaque(null, self.catalog.type_of(e), self.ctx, e)
+
     def eval(self, e: Expr) -> Value:
         ctx = self.ctx
 
         match e:
             case Var(varno=n, varattno=0, varlevelsup=up):
-                return Val.load(self.env.item(n, up), e)
+                return Value(self.env.item(n, up), e)
+
+            case Var(varno=n, varattno=attno, varlevelsup=up) if attno < 0:
+                return Value(Datum(self.env.item(n, up).null, "scalar"), e)
 
             case Var(varno=n, varattno=attno, varlevelsup=up):
-                item = Val.load(self.env.item(n, up), e)
-                if attno < 0:  # system
-                    return Scalar(item.null, "scalar", e)
-                return item.field(item.type.index(attno), e)
+                return Value(self.env.item(n, up).field(attno, ctx), e)
 
-            # (base).f, one step at a time: (base).a.b is ((base).a).b
-            case FieldSelect(arg=arg, fieldnum=fieldnum):
-                match self.eval(arg):
-                    case CompositeV() as v:
-                        return v.field(v.type.index(fieldnum), e)
+            # (x).f, one step at a time: (x).a.b is ((x).a).b. fieldnum is the field's
+            # number in PostgreSQL's type of x, which x's column has: each value is of its
+            # node's type, a set operation's side aligned to the column's
+            case FieldSelect(arg=arg, fieldnum=attnum):
+                return Value(self.eval(arg).datum.field(attnum, ctx), e)
 
-                    case Unknown(null=null, key=key):
-                        null = null | (
-                            ~self.notebook.holds(ALL_SET, key)
-                            & (
-                                self.notebook.holds(ALL_NULL, key)
-                                | (self.notebook.null(DOTTED_FIELD, e))
-                            )
-                        )
-                        return Unknown(null, e)
+            case RowExpr(args=args):
+                return Value(self._row(e, args or ()), e)
 
-                    case _:  # (ROW(a, b)).f1: rare, stay unknown
-                        return Unknown(ctx.fresh(Kind.MAYBE), e)
-
-            case RowExpr(args=args, row_typeid=oid):
-                # ROW(...)::t holds a NULL constant for each attribute dropped from t,
-                # which is no field (IS NOT NULL doesn't read it)
-                # rewritten tree: ROW(...)::t keeps each field's value, t its row_typeid
-                match self.catalog.abstract_type(oid):
-                    case Composite(attnums=tuple() as attnums) if len(args or ()) > len(
-                        attnums
-                    ):
-                        args = tuple((args or ())[a - 1] for a in attnums)
-                return Tuple(ctx.false, e, args or (), self.eval)
-
-            # the statement's own parameter, $n
+            # the statement's own parameter, $n: NULL by the same variable at each use
             case Param(paramkind=ParamKind.PARAM_EXTERN, paramid=n):
-                return Unknown(ctx.param(n), e)
+                return self.opaque(ctx.param(n), e)
 
-            # a constant of its type (consttype), NULL too: a string PostgreSQL left
-            # untyped has its type decided by its use; a row's fields are its type's, each
-            # maybe NULL ('(,)'::pair IS NULL is true), a NULL's too: PostgreSQL types a
-            # set operation's NULL side with the other side's row type, and in SELECT NULL
-            # UNION ALL SELECT ROW(NULL, NULL)::pair the row side IS NULL as well
-            case Const(consttype=oid, constisnull=isnull):
-                type = (
-                    "untyped" if oid == UNKNOWN_OID else self.catalog.abstract_type(oid)
-                )
-                return Val.fresh(type, ctx.true if isnull else ctx.false, e, ctx)
+            # a constant of its type (consttype), NULL too: a row's fields are its
+            # type's, each maybe NULL ('(,)'::pair IS NULL is true), a NULL's too:
+            # PostgreSQL types a set operation's NULL side with the other side's row
+            # type, and in SELECT NULL UNION ALL SELECT ROW(NULL, NULL)::pair the row
+            # side IS NULL as well
+            case Const(constisnull=isnull):
+                return self.opaque(ctx.true if isnull else ctx.false, e)
 
+            # a scalar subquery: its one column, NULL when it has no row too
             case SubLink(subLinkType=SubLinkType.EXPR_SUBLINK, subselect=query):
-                sub = self._subquery(query)  # scalar subquery
-                cols = sub.relation.columns
-                if len(cols) == 1 and isinstance(c := cols[0], CCol):
-                    return CompositeV(sub.scalar_null, c.type, e, c.stored, c.fields)
-                return Val.fresh(
-                    cols[0].type if len(cols) == 1 else "unknown",
-                    sub.scalar_null,
-                    e,
-                    ctx,
-                )
+                sub = self._subquery(query)
+                return Value(replace(sub.relation.columns[0], null=sub.scalar_null), e)
 
-            case CoalesceExpr(args=args) | MinMaxExpr(args=args):
-                options = [self.eval(x) for x in args or ()]
-                null = ctx.all(v.null for v in options)
-                # rewritten tree: the type is the node's (coalescetype, minmaxtype)
-                # COALESCE: the first argument that isn't NULL, a composite field by field
-                # GREATEST, LEAST: which argument wins depends on the values
-                return Unknown(null, e)
+            # COALESCE: the first argument that isn't NULL, a row field by field; each
+            # argument is of coalescetype already, PostgreSQL's cast written on it
+            # (transformCoalesceExpr)
+            case CoalesceExpr(args=args):
+                options = [self.eval(x).datum for x in args or ()]
+                col = options[-1]
+                for option in reversed(options[:-1]):
+                    col = option.ite(~option.null, col)
+                return Value(col, e)
 
+            # GREATEST, LEAST: NULL when all are; which argument wins depends on the values
+            case MinMaxExpr(args=args):
+                return self.opaque(ctx.all(self.eval(x).null for x in args or ()), e)
+
+            # NULLIF(l, r): l itself, or NULL when l = r
             case NullIfExpr(args=(left, right)):
                 l, r = self.eval(left), self.eval(right)
                 null = l.null | self._compare_values("=", l, r).t
-                if isinstance(l, CompositeV):  # l itself, or NULL
-                    return CompositeV(null, l.type, e, l.stored, l.fields)
-                # rewritten tree: a NullIfExpr, its type (opresulttype)
-                return Unknown(null, e)
+                return Value(replace(l.datum, null=null), e)
+
+            # CASE: the arm taken, a row field by field; each arm is of casetype already,
+            # PostgreSQL's cast written on it (transformCaseExpr)
             case CaseExpr():
-                arms = [(taken, self.eval(x)) for taken, x in self._case(e)]
-                null = ctx.any(taken & v.null for taken, v in arms)
-                # rewritten tree: the type is the node's (casetype): the arm taken, a
-                # composite field by field
-                return Unknown(null, e)
-            # rewritten tree: an expression whose type is boolean (its node's result type)
-            # is a predicate: Scalar(self.pred(e).as_null, "scalar", e)
+                arms = [(taken, self.eval(x).datum) for taken, x in self._case(e)]
+                col = arms[-1][1]
+                for taken, arm in reversed(arms[:-1]):
+                    col = arm.ite(taken, col)
+                return Value(col, e)
+
+            # a test, true or false whatever it reads: never NULL
+            case (
+                NullTest()
+                | BooleanTest()
+                | SubLink(subLinkType=SubLinkType.EXISTS_SUBLINK)
+            ):
+                return Value(Datum(ctx.false, "scalar"), e)
+
+            # AND, OR, NOT and IS DISTINCT FROM: NULL when their truth is unknown.
+            # pred() has a case for each, and its last case evaluates the expression:
+            # a boolean operator or call (a = b), read by pred() through its strictness,
+            # waits for the function work, or the two would call each other
+            case BoolExpr() | DistinctExpr():
+                return Value(Datum(self.pred(e).as_null, "scalar"), e)
 
             # rewritten tree: an operator is an OpExpr, a call a FuncExpr, its routine by OID
             # (opno, funcid). NULL when an operand is, for the strict ones: -x, ~x, +x,
             # a + b (STRICT_OPERATORS), power(a, b) (OPERATOR_CALLS); a || b only when a
-            # side is NULL, an array or jsonb side aside (the notebook's CONCAT fact)
+            # side is NULL, an array or jsonb side aside
 
-            # a cast that runs no function keeps NULL as it is: to a binary compatible
-            # type (varchar to text), to a domain (its CHECK fails, never NULLs), a child
-            # table's row to its parent's
-            case (
-                RelabelType(arg=this)
-                | CoerceToDomain(arg=this)
-                | ConvertRowtypeExpr(arg=this)
-            ):
-                return Unknown(self.eval(this).null, e)
+            # a cast that runs no function keeps the value: to a binary compatible type
+            # (varchar to text), to a domain (its CHECK fails, never NULLs). Backlog 1.8:
+            # a cast to a domain declared NOT NULL is never NULL (pg_type.typnotnull). A
+            # domain over a row type and its base are one Composite: the value keeps
+            # its fields
+            case RelabelType(arg=this) | CoerceToDomain(arg=this):
+                return Value(self.eval(this).datum, e)
 
-            # rewritten tree: the cast's node gives its type (FuncExpr.funcresulttype,
-            # CoerceViaIO, ArrayCoerceExpr: resulttype) and its function (funcid): only a
-            # cast to time or timetz gives NULL from a value, an infinite timestamp
+            # a child table's row read as its parent's (inheritance, a typed table,
+            # coerce_type): the same row, the parent's fields taken from it by name, as
+            # an inherited column keeps its name and its type. Both are tables' row
+            # types, which the catalog holds
+            case ConvertRowtypeExpr(arg=this):
+                row = self.eval(this).datum
+                child = cast(Composite, row.type)
+                parent = cast(Composite, self.catalog.type_of(e))
+                by_name = dict(zip((n for n, _ in child.fields), row.fields))
+                fields = tuple(by_name[n] for n, _ in parent.fields)
+                return Value(Datum(row.null, parent, fields, row.stored), e)
+
+            # rewritten tree: the cast's node gives its function (funcid): only a cast to
+            # time or timetz gives NULL from a value, an infinite timestamp
             # (NULL_FROM_INFINITY). Until then, any cast that runs a function may (a
             # FuncExpr cast is a call, below)
             case CoerceViaIO(arg=this) | ArrayCoerceExpr(arg=this):
-                return Unknown(self.eval(this).null | ctx.fresh(Kind.MAYBE), e)
+                return self.opaque(self.eval(this).null | ctx.fresh(Kind.MAYBE), e)
 
             case CollateExpr(arg=this):
                 return self.eval(this)
 
             case ArrayExpr() | SubLink(subLinkType=SubLinkType.ARRAY_SUBLINK):
-                return Scalar(ctx.false, "scalar", e)
+                return self.opaque(ctx.false, e)
 
             case SQLValueFunction(op=op) if op in DATETIME:
-                return Scalar(ctx.false, "scalar", e)
+                return self.opaque(ctx.false, e)
 
             # this block should stay here
             # rewritten tree: the call's routine (FuncExpr.funcid, Aggref.aggfnoid):
             # count(...) and now() are never NULL (NEVER_NULL_CALLS)
             case FuncExpr() | Aggref() | WindowFunc():
-                return Unknown(self._func(e), e)
+                return self.opaque(self._func(e), e)
 
             case _:
-                return Unknown(ctx.fresh(Kind.MAYBE), e)
+                return self.opaque(ctx.fresh(Kind.MAYBE), e)
+
+    def _row(self, e: RowExpr, args: Sequence[Expr]) -> Datum:
+        """
+        ROW(...): a row, never NULL itself, whose fields are its arguments. ROW(...)::t
+        holds one argument per attribute of t, a NULL constant at each dropped one
+        (coerce_record_to_complex): its live fields are the arguments at their attribute
+        numbers (_null_test says what the NULL constants do), each of its field's type
+        already, PostgreSQL's cast written on it. An untyped ROW(...) is a record, its
+        fields f1, f2... by position
+        """
+        ctx = self.ctx
+        cols = [self.eval(a).datum for a in args]
+        match self.catalog.type_of(e):
+            case Composite() as t:
+                return Datum(ctx.false, t, tuple(cols[n - 1] for n in t.attnums))
+        names = e.colnames or tuple(f"f{i}" for i in range(1, len(cols) + 1))
+        t = Composite.positional(tuple(zip(names, (c.type for c in cols), strict=True)))
+        return Datum(ctx.false, t, tuple(cols))
 
     def pred(self, e: Expr) -> Pred:
         # rewritten tree: a predicate's three-valued truth (WHERE, ON,
@@ -218,9 +230,17 @@ class Evaluator:
             # ANY (array): NULL when x is, an element may be NULL too
 
             # IS NOT DISTINCT FROM is a NOT of it, and against a NULL constant a NullTest
-            # (make_nulltest_from_distinct)
-            case DistinctExpr(args=(l, r)):
-                return Pred.binary(~self._not_distinct(l, r))
+            # (make_nulltest_from_distinct). NULLs compare as values; two values by the
+            # operator (opno), which PostgreSQL's own never leave NULL but a user's may:
+            # ExecEvalDistinct returns its NULL. Unknown then, until the function work
+            # reads the operator
+            case DistinctExpr(args=(left, right)):
+                l, r = self.eval(left), self.eval(right)
+                same = (l.null & r.null) | (
+                    ~l.null & ~r.null & self._are_values_equal(l, r)
+                )
+                unknown = ~l.null & ~r.null & ctx.fresh(Kind.MAYBE)
+                return Pred(~same & ~unknown, same & ~unknown)
 
             # rewritten tree: x [NOT] IN (a, b) is a ScalarArrayOpExpr, = ANY or <> ALL:
             # self._quantified
@@ -273,16 +293,22 @@ class Evaluator:
 
     def _are_values_equal(self, l: Value, r: Value) -> Formula:
         """equality of two non-NULL values; NULL fields compare equal"""
-        # rewritten tree: two values equal, rows field by field (IS NOT
-        # DISTINCT FROM, NULLIF, CASE x WHEN v)
+        # two values equal, rows field by field (NULLIF, CASE x WHEN v): PostgreSQL
+        # expands ROW(a, b) = ROW(c, d) and IS DISTINCT FROM itself
         match l, r:
-            case Tuple(args=lk), Tuple(args=rk):
+            # two ROW(...)s of known fields: each pair IS NOT DISTINCT
+            case (
+                Value(key=RowExpr(args=lk), col=Datum(type=Composite())),
+                Value(key=RowExpr(args=rk), col=Datum(type=Composite())),
+            ):
                 return self.ctx.all(
-                    self._not_distinct(x, y) for x, y in zip(lk, rk, strict=True)
+                    self._not_distinct(x, y)
+                    for x, y in zip(lk or (), rk or (), strict=True)
                 )
 
-            case Tuple() | CompositeV(), Tuple() | CompositeV():
-                ln, rn = l.nulls, r.nulls
+            # rows of known fields: their NULL fields alike, the values a fact
+            case Value(col=Datum(type=Composite())), Value(col=Datum(type=Composite())):
+                ln, rn = l.datum.nulls, r.datum.nulls
                 same_nulls = self.ctx.all(
                     (nl & nr) | (~nl & ~nr) for nl, nr in zip(ln, rn)
                 )
@@ -297,22 +323,18 @@ class Evaluator:
         return (l.null & r.null) | (~l.null & ~r.null & self._are_values_equal(l, r))
 
     def _compare_rows(
-        self,
-        op: Comparison,
-        l: Tuple,
-        r: Tuple,
-        lv: Sequence[Value] | None = None,
+        self, op: Comparison, largs: Sequence[Expr], rargs: Sequence[Expr]
     ) -> Pred:
         """
         row_constructor operator row_constructor (9.25.5)
         """
-        # rewritten tree: ROW(a, b) < ROW(c, d), the tree's
-        # RowCompareExpr: the first unequal pair decides
+        # rewritten tree: ROW(a, b) < ROW(c, d), the tree's RowCompareExpr (largs,
+        # rargs, its operators): the first unequal pair decides
         ctx = self.ctx
         pairs = list(
             zip(
-                [self.eval(k) for k in l.args] if lv is None else lv,
-                [self.eval(k) for k in r.args],
+                [self.eval(k) for k in largs],
+                [self.eval(k) for k in rargs],
                 strict=True,
             )
         )
@@ -373,10 +395,9 @@ class Evaluator:
                     return Pred.fresh(ctx)
                 can_null = any(ctx.sat(sub.relation.invariant & n) for n in sub.nulls)
                 match self.eval(left):
-                    case Tuple(
-                        nulls=nulls
-                    ):  # written ROW(...): one NULL-ness per field
-                        lnulls = nulls
+                    # a written ROW(...): one NULL-ness per field
+                    case Value(key=RowExpr(), col=Datum(type=Composite()) as row):
+                        lnulls = list(row.nulls)
                     case l:
                         lnulls = [l.null]
                 return self._quantify_unseen(
@@ -455,24 +476,31 @@ class Evaluator:
 
     def _null_test(self, value: Value, negate: bool) -> Formula:
         """
-        value IS NULL, or IS NOT NULL when negate. A row IS NULL when it is NULL or all its
-        fields are, IS NOT NULL when it isn't and none of its fields is: ROW(1, NULL) is
-        neither
+        a row's IS NULL, or IS NOT NULL when negate (NullTest.argisrow). A row IS NULL
+        when it is NULL or all its fields are, IS NOT NULL when it isn't and none of its
+        fields is: ROW(1, NULL) is neither. A row whose fields aren't known (a record from
+        a call): whether they are all NULL, or none, is unknown
         """
-        match value:
-            case CompositeV(null=null, nulls=nulls) | Tuple(null=null, nulls=nulls):
-                if negate:
-                    return ~null & self.ctx.all(~f for f in nulls)
-                return null | self.ctx.all(nulls)
-
-            case Scalar(null=null):
-                return ~null if negate else null
-
-            # may be a row too: ALL_SET and ALL_NULL are facts on its fields
-            case Unknown(null=null, key=key):
-                if negate:
-                    return ~null & self.notebook.holds(ALL_SET, key)
-                return null | self.notebook.holds(ALL_NULL, key)
+        row, ctx = value.datum, self.ctx
+        if not isinstance(row.type, Composite):
+            known = ctx.fresh(Kind.TRUTH)
+            return ~row.null & known if negate else row.null | known
+        if not negate:
+            return row.null | ctx.all(row.nulls)
+        not_null = ~row.null & ctx.all(~f for f in row.nulls)
+        # ROW(...)::t's NULL constant at an attribute dropped from t (H.57): the planner
+        # folds a ROW of constants into one row value, whose test skips the dropped
+        # attribute; it splits any other ROW's test per argument, where that NULL makes
+        # IS NOT NULL false; a column never folds, a call or a $n may
+        # (eval_const_expressions)
+        match value.key:
+            case RowExpr(args=tuple() as args) if len(args) > len(row.type.fields):
+                if all(isinstance(a, Const) for a in args):
+                    return not_null
+                if any(isinstance(a, Var) for a in args):
+                    return ctx.false
+                return not_null & ctx.fresh(Kind.TRUTH)
+        return not_null
 
     def _branches(self, paths: Sequence[tuple[Formula, Pred]]) -> Pred:
         """the Pred of the branch that is taken; no branch taken is NULL"""

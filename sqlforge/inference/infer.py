@@ -7,6 +7,7 @@ from typing import cast
 from sqlforge.introspection.structures import Oid
 from sqlforge.tree.enums import RTEKind
 from sqlforge.tree.nodes import (
+    Expr,
     JoinExpr,
     Query,
     RangeTblRef,
@@ -18,9 +19,8 @@ from .catalog import Catalog, Table, View
 from .context import Context, Formula, Kind
 from .evaluation import Env, Evaluator, Notebook
 from .exception import Unsupported
-from .structures.col import CCol, SCol
+from .structures.datum import Datum
 from .structures.relation import Relation, Row, Subquery, Template
-from .structures.types import Composite
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +34,7 @@ class ScopedAnalyzer:
         self.side: list[Formula] = []
         self.notebook: Notebook = Notebook(self.ctx)
         self.catalog = self.analyzer.catalog
-        self.ctes: dict[str, Template] = {}
+        self._cte_cache: dict[str, Template] = {}
 
     def env(self, row: Row) -> Env:
         return Env(self, row, self.outer)
@@ -48,11 +48,23 @@ class ScopedAnalyzer:
 
     def setop(self, arm: SetOperationStmt | RangeTblRef) -> Relation:
         match arm:
-            case SetOperationStmt(larg=l, rarg=r):
-                return t.setop(arm, self.setop(l), self.setop(r))
+            case SetOperationStmt(larg=l, rarg=r, lcasts=lc, rcasts=rc):
+                return t.setop(arm, self.arm(l, lc), self.arm(r, rc))
             case RangeTblRef(rtindex=n):
                 side = cast(Query, (self.query.rtable or ())[n - 1].subquery)
                 return self.child(side, self.env(Row.unit(self.ctx)))
+
+    def arm(
+        self, arm: SetOperationStmt | RangeTblRef, casts: tuple[Expr, ...] | None
+    ) -> Relation:
+        """arm analyzed in two stages, rel then cast"""
+        relation = self.setop(arm)
+        varno = arm.rtindex if isinstance(arm, RangeTblRef) else 0
+        names = tuple(e.resname or "" for e in self.query.targetList or ())
+        ev = Evaluator(self.env(relation.unstored(varno, names)))
+        return Relation.from_cols(
+            self.ctx, tuple(ev.eval(e).datum for e in casts or ()), relation.invariant
+        )
 
     def child(self, stmt: Query, outer: Env | None):
         """
@@ -125,7 +137,7 @@ class ScopedAnalyzer:
     def _project(self, row: Row) -> Relation:
         ev = Evaluator(self.env(row))
         columns = tuple(
-            ev.eval(target.expr).to_col()
+            ev.eval(target.expr).datum
             for target in self.query.targetList or ()
             if not target.resjunk
         )
@@ -141,61 +153,67 @@ class ScopedAnalyzer:
         return Subquery(self.child(expr, env), self.ctx.fresh(Kind.EMPTY))
 
     def source(self, rtindex: int, env: Env) -> Row:
+        """FROM item rtindex, one row, by its kind (rtekind)"""
         rte = (self.query.rtable or ())[rtindex - 1]
         names = tuple(rte.eref.colnames or ())
-        relation = None if rte.relid is None else self.catalog.relations.get(rte.relid)
 
         match rte.rtekind:
-            # a table, or a materialized view
-            case RTEKind.RTE_RELATION:
-                if relation is not None:
-                    return self.analyzer.scan(relation, rtindex, None)
+            case RTEKind.RTE_RELATION if rte.relid is not None:
+                table = cast(Table | None, self.catalog.relations.get(rte.relid))
+                if table:
+                    return self.analyzer.table(table, rtindex)
                 raise Unsupported(f"relation {rte.relid} outside the fetched catalog")
 
-            case RTEKind.RTE_SUBQUERY:
-                query = cast(Query, rte.subquery)
-                # a view the rewriter expanded
-                if relation is not None:
-                    return self.analyzer.scan(relation, rtindex, query)
+            case RTEKind.RTE_SUBQUERY if rte.subquery is not None:
+                if rte.relkind == "v" and rte.relid is not None:
+                    view = cast(View | None, self.catalog.relations.get(rte.relid))
+                    if view:
+                        return self.analyzer.view(view, rtindex, rte.subquery)
+                    raise Unsupported(f"view {rte.relid} outside the fetched catalog")
 
-                # subquery
-                return self.child(query, env).row(rtindex, names)
+                return self.child(rte.subquery, env).unstored(rtindex, names)
 
             case RTEKind.RTE_JOIN | RTEKind.RTE_GROUP:
-                columns = tuple(
-                    SCol(self.ctx.true, "unknown")
-                    if x is None
-                    else Evaluator(env).eval(x).to_col()
-                    for x in rte.joinaliasvars or rte.groupexprs or ()
-                )
-                return Relation(self.ctx, columns, self.ctx.true).row(rtindex, names)
+                return Relation.from_cols(
+                    self.ctx,
+                    tuple(
+                        Datum(self.ctx.true, "unknown")
+                        if x is None
+                        else Evaluator(env).eval(x).datum
+                        for x in rte.joinaliasvars or rte.groupexprs or ()
+                    ),
+                    self.ctx.true,
+                ).unstored(rtindex, names)
 
-            case RTEKind.RTE_CTE:
-                scope = env.up(cast(int, rte.ctelevelsup)).analyzer
-                return scope.cte(cast(str, rte.ctename)).row(rtindex, names)
+            case RTEKind.RTE_CTE if (
+                rte.ctelevelsup is not None and rte.ctename is not None
+            ):
+                return (
+                    env.up(rte.ctelevelsup)
+                    .analyzer.cte(rte.ctename)
+                    .unstored(rtindex, names)
+                )
 
             case RTEKind.RTE_VALUES:
                 ev = Evaluator(env)
-                relations = (
+                lists = (
                     Relation(
-                        self.ctx,
-                        tuple(ev.eval(x).to_col() for x in row),
-                        self.ctx.true,
+                        self.ctx, tuple(ev.eval(x).datum for x in row), self.ctx.true
                     )
                     for row in rte.values_lists or ()
                 )
-                return reduce(Relation.union, relations).row(rtindex, names)
+                return reduce(Relation.union, lists).unstored(rtindex, names)
 
-            case _:  # and a function in FROM, a table function
+            case _:
                 raise Unsupported(f"FROM item of kind {rte.rtekind.name}")
 
     def cte(self, name: str) -> Relation:
-        template = self.ctes.get(name)
+        template = self._cte_cache.get(name)
         if template is not None:
             return template.materialize()
         cte = next(c for c in self.query.cteList or () if c.ctename == name)
         relation = self.child(cte.ctequery, self.env(Row.unit(self.ctx)))
-        self.ctes[name] = Template(relation.compress())
+        self._cte_cache[name] = Template(relation.compress())
         return relation
 
 
@@ -212,73 +230,28 @@ class Analyzer:
     def run(self, query: Query):
         return ScopedAnalyzer(self, query, None).analyse()
 
-    def scan(self, source: Table | View, rtindex: int, query: Query | None) -> Row:
-        """FROM item rtindex, a table or a view"""
-        type = cast(Composite, self.catalog.abstract_type(source.oid))
-        match source:
-            case Table() as table:
-                relation = self._table_relation(table)
+    def table(self, table: Table, rtindex: int) -> Row:
+        return Relation.from_table(self.ctx, table).stored(rtindex, table)
 
-            case View() as view:
-                template = self._view_cache.get(view.oid)
-                if template is not None:
-                    relation = template.materialize()
-                else:
-                    relation = self._view_relation(view, query)
-                    self._view_cache[view.oid] = Template(relation)
+    def view(self, view: View, rtindex: int, query: Query) -> Row:
+        template = self._view_cache.get(view.oid)
+        if template is not None:
+            return template.materialize().stored(rtindex, view)
 
-        return Row(
-            {rtindex: CCol(self.ctx.false, type, True, relation.columns)},
-            relation.invariant,
-        )
+        relation = self._view_relation(view, query)
+        self._view_cache[view.oid] = Template(relation)
+        return relation.stored(rtindex, view)
 
-    def _table_relation(self, source: Table) -> Relation:
-
-        return Relation(
-            ctx=self.ctx,
-            columns=tuple(
-                CCol.fresh(
-                    self.ctx.fresh(Kind.BASE)
-                    if source.maybe_null(col.name)
-                    else self.ctx.false,
-                    self.catalog.abstract_type(col.attr_type),
-                    self.ctx,
-                )
-                for col in source.columns.values()
-            ),
-            invariant=self.ctx.true,
-        )
-
-    def _view_relation(self, view: View, query: Query | None) -> Relation:
-        key = view.oid
-        stored_view = self.catalog.views.import_(self.ctx, key)
-
+    def _view_relation(self, view: View, query: Query) -> Relation:
+        stored_view = self.catalog.views.import_(self.ctx, view.oid)
         if stored_view is not None:
-            return Template(
-                Relation(
-                    ctx=self.ctx,
-                    columns=stored_view.columns,
-                    invariant=stored_view.invariant,
-                )
-            ).materialize()
+            return Relation.from_stored_view(self.ctx, stored_view)
 
+        # a query the engine can't analyse: its columns maybe NULL
         try:
-            if query is None:
-                raise Unsupported("a materialized view's query isn't in the tree")
             relation = self.run(query)
         except Unsupported:
-            relation = Relation(
-                ctx=self.ctx,
-                columns=tuple(
-                    CCol.fresh(
-                        self.ctx.fresh(Kind.MAYBE),
-                        self.catalog.abstract_type(col.attr_type),
-                        self.ctx,
-                    )
-                    for col in view.columns.values()
-                ),
-                invariant=self.ctx.true,
-            )
+            relation = Relation.from_view(self.ctx, view)
 
-        self.catalog.views.export(self.ctx, key, relation)
+        self.catalog.views.export(self.ctx, view.oid, relation)
         return relation

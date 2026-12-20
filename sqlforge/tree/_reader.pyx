@@ -146,6 +146,11 @@ cdef class Reader:
                 node[name] = value
 
         self.depth -= 1
+        if node["@"] == "EXTENSIBLENODE":
+            stmt = node.pop("stmt")
+            del node["@"], node["extnodename"]
+            stmt.update(node)
+            return stmt
         return node
 
     cdef list list(self):

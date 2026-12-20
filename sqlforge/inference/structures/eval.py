@@ -1,123 +1,30 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
-from functools import cached_property
-from typing import Literal, NamedTuple, overload
+from dataclasses import dataclass
+from typing import NamedTuple
 
 from sqlforge.inference.context import Context, Formula, Kind
-from sqlforge.tree.nodes import Expr, Node
+from sqlforge.tree.nodes import Expr
 
-from .col import CCol, Col, SCol
-from .types import AbstractType, Array, Composite
-
-
-@dataclass(frozen=True)
-class Val:
-    null: Formula
-    type: AbstractType
-    key: Node
-
-    def to_col(self) -> Col:
-        raise NotImplementedError()
-
-    @staticmethod
-    def fresh(
-        type: AbstractType, null: Formula, key: Node, ctx: Context
-    ) -> Scalar | CompositeV | Unknown:
-        match type:
-            case "scalar" | "untyped" | Array():
-                return Scalar(null, type, key)
-            case Composite():
-                col = CCol.fresh(null, type, ctx)
-                return CompositeV(null, type, key, col.stored, col.fields)
-            case "unknown":
-                return Unknown(null, key)
-
-    @staticmethod
-    @overload
-    def load(col: CCol, key: Node) -> CompositeV: ...
-    @staticmethod
-    @overload
-    def load(col: Col, key: Node) -> Value: ...
-    @staticmethod
-    def load(col: Col, key: Node) -> Value:
-        match col:
-            case CCol():
-                return CompositeV(col.null, col.type, key, col.stored, col.fields)
-            case SCol(type="unknown"):
-                return Unknown(col.null, key)
-            case SCol():
-                return Scalar(col.null, col.type, key)  # type: ignore[arg-type]
+from .datum import Datum
+from .types import AbstractType
 
 
-type Value = Scalar | CompositeV | Tuple | Unknown
+@dataclass(frozen=True, slots=True)
+class Value:
+    """what an expression gives: a datum, and the expression itself, by which the
+    notebook keys its facts (`a = b` read twice is one fact)"""
 
+    datum: Datum
+    key: Expr
 
-@dataclass(frozen=True)
-class Scalar(Val):
-    type: Array | Literal["scalar", "untyped"]
-    inner_set: bool = False
+    @property
+    def null(self) -> Formula:
+        return self.datum.null
 
-    def to_col(self) -> Col:
-        return SCol(self.null, self.type, self.inner_set)
-
-
-@dataclass(frozen=True)
-class CompositeV(Val):
-    type: Composite
-    stored: bool
-    fields: tuple[Col, ...]
-
-    @cached_property
-    def nulls(self) -> tuple[Formula, ...]:
-        return tuple(self.null | c.null for c in self.fields)
-
-    def field(self, i: int, key: Node) -> Value:
-        """one DOT step"""
-        field = self.fields[i]
-        null = self.null | field.null
-        match field:
-            case CCol():
-                return CompositeV(null, field.type, key, field.stored, field.fields)
-            case SCol(type="unknown"):
-                return Unknown(null, key)
-            case SCol():
-                return Scalar(null, field.type, key)  # type: ignore[arg-type]
-
-    def to_col(self) -> CCol:
-        return CCol(self.null, self.type, self.stored, self.fields)
-
-
-@dataclass(frozen=True)
-class Tuple(Val):
-    """a ROW(...)"""
-
-    type: Literal["unknown"] = field(default="unknown", init=False)
-    args: Sequence[Expr]
-    _eval: Callable[[Expr], Value]
-
-    @cached_property
-    def values(self) -> tuple[Value, ...]:
-        return tuple(self._eval(k) for k in self.args)
-
-    @cached_property
-    def nulls(self) -> tuple[Formula, ...]:
-        return tuple(v.null for v in self.values)
-
-    def to_col(self) -> Col:
-        """an uncast ROW(...) is a record: no field can be selected later, so none is kept"""
-        return SCol(self.null, "unknown")
-
-
-@dataclass(frozen=True)
-class Unknown(Val):
-    """a composite whose fields are unknown: column, function, Dot, CASE... or an unknown value"""
-
-    type: Literal["unknown"] = field(default="unknown", init=False)
-
-    def to_col(self) -> Col:
-        return SCol(self.null, "unknown")
+    @classmethod
+    def opaque(cls, null: Formula, type: AbstractType, ctx: Context, e: Expr) -> Value:
+        return cls(Datum.fresh(null, type, ctx), e)
 
 
 class Pred(NamedTuple):

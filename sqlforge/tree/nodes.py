@@ -953,3 +953,5 @@ class SetOperationStmt(Node, frozen=True):
     colTypmods: tuple[int, ...] | None
     colCollations: tuple[Oid, ...] | None
     groupClauses: tuple[SortGroupClause, ...] | None
+    lcasts: tuple[Expr, ...] | None
+    rcasts: tuple[Expr, ...] | None

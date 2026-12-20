@@ -3,8 +3,11 @@
 sqlforge reads the tree PostgreSQL itself builds for each of your statements. This
 extension gives it that tree: one function, `sqlforge_tree(name)`, returns the query
 PostgreSQL prepared for a statement (parsed, analysed and rewritten: views inlined,
-defaults filled in, rules applied), as PostgreSQL writes it. It only reads: nothing runs,
-nothing is written, nothing goes to the server log.
+defaults filled in, rules applied), as PostgreSQL writes it. It adds one thing PostgreSQL
+computes later, when it plans: the casts on a set operation's arms (UNION, INTERSECT,
+EXCEPT) of another type than the result's column, written next to each set operation, as
+PostgreSQL's own functions build them. It only reads: nothing runs, nothing is written,
+nothing goes to the server log.
 
 Install it on the server sqlforge introspects, in each database sqlforge connects to.
 

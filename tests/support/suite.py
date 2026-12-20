@@ -23,7 +23,7 @@ FIRST = "schema"
 SCHEMAS = [
     "public", "app", "store", "rv", "shop", "fz", "pz", "cmp", "fx", "shadow", "ext",
     "ext_shadow", "ext_agg", "ext_ops", "s2", "zz_sqlglot", "foo", "zz_names",
-    "parser_tables", "intro", "tree_map",
+    "parser_tables", "intro", "tree_map", "setop_casts", "domain_rows",
 ]  # fmt: skip
 _DIRECTIVE = re.compile(r"--\s*([a-z_]+):\s?(.*)$")
 # the data sets an expectation runs on while it allows an outcome no run showed: 30

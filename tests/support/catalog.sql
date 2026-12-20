@@ -77,3 +77,12 @@ DROP DATABASE IF EXISTS sqlforge_tests_without_tree;
 -- name: create_database_without_tree :exec
 -- note: from template1, which lacks the extension (the image creates it in its database only)
 CREATE DATABASE sqlforge_tests_without_tree;
+
+-- name: result_types :fetchval
+-- note: a prepared statement's result columns' types, each as PostgreSQL's exprType gives
+-- it (test_tree_nodefuncs.py's oracle; the protocol sends a domain's base instead)
+SELECT result_types::oid[] FROM pg_prepared_statements WHERE name = :name;
+
+-- name: type_oid :fetchval
+-- note: a type's own oid, by its name
+SELECT :name::regtype::oid::int;

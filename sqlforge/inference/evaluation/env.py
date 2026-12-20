@@ -6,7 +6,7 @@ from typing import Protocol
 
 from sqlforge.inference.catalog import Catalog
 from sqlforge.inference.context import Context, Formula
-from sqlforge.inference.structures.col import CCol
+from sqlforge.inference.structures.datum import Datum
 from sqlforge.inference.structures.relation import Relation, Row, RtIndex, Subquery
 from sqlforge.tree.nodes import Query
 
@@ -43,7 +43,7 @@ class Env:
             row=reduce(Row.cross, (self.row, *rows)),
         )
 
-    def item(self, rtindex: RtIndex, levelsup: int) -> CCol:
+    def item(self, rtindex: RtIndex, levelsup: int) -> Datum:
         """
         the whole row of FROM item rtindex of the query levelsup queries up
         """

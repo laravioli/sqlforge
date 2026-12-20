@@ -4,10 +4,11 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property
 
+from sqlforge.inference.catalog import Table, View
 from sqlforge.inference.context import Context, Formula, Kind
 from sqlforge.introspection.structures import Oid
 
-from .col import CCol, Col
+from .datum import Datum
 from .result import ColumnResult, Nullability
 from .types import Composite
 
@@ -19,7 +20,7 @@ class Relation:
     """Rte Abstract Representation"""
 
     ctx: Context
-    columns: tuple[Col, ...]
+    columns: tuple[Datum, ...]
     invariant: Formula
 
     @property
@@ -71,28 +72,43 @@ class Relation:
             else self
         )
 
-    def row(self, rtindex: RtIndex, names: tuple[str, ...]) -> Row:
+    def stored(self, rtindex: int, st: Table | View) -> Row:
+        """FROM item rtindex: one row of a table or a view"""
         return Row(
             {
-                rtindex: CCol(
+                rtindex: Datum(
                     self.ctx.false,
-                    Composite(tuple(zip(names, (c.type for c in self.columns)))),
-                    False,
+                    st.type,
                     self.columns,
+                    True,
+                )
+            },
+            self.invariant,
+        )
+
+    def unstored(self, rtindex: RtIndex, names: tuple[str, ...]) -> Row:
+        """unstored FROM item rtindex"""
+        return Row(
+            {
+                rtindex: Datum(
+                    self.ctx.false,
+                    Composite.positional(
+                        tuple(zip(names, (c.type for c in self.columns)))
+                    ),
+                    self.columns,
+                    False,
                 )
             },
             self.invariant,
         )
 
     def union(self, right: Relation) -> Relation:
-        # rewritten tree: UNION (SetOperationStmt.op): a row of one side
-        # or the other
+        """UNION: a row of one side or the other"""
         ctx = self.ctx
         side = ctx.fresh(Kind.UNION)
         with ctx.reordering_off():
             columns = tuple(
-                l.ite(side, r.as_type(l.type, ctx))
-                for l, r in zip(self.columns, right.columns, strict=True)
+                l.ite(side, r) for l, r in zip(self.columns, right.columns, strict=True)
             )
         return Relation(
             ctx,
@@ -101,30 +117,56 @@ class Relation:
         )
 
     def inter(self, right: Relation) -> Relation:
-        # rewritten tree: INTERSECT (SetOperationStmt.op): a row of both
-        # sides
+        """INTERSECT: a row of both sides"""
         ctx = self.ctx
         return Relation(
             ctx=ctx,
-            columns=tuple(
-                l.as_type(r.type, ctx)
-                for l, r in zip(self.columns, right.columns, strict=True)
-            ),
+            columns=self.columns,
             invariant=self.invariant
             & right.invariant
             & ctx.all(l.equiv(r) for l, r in zip(self.nulls, right.nulls, strict=True)),
         )
 
     def except_(self, right: Relation) -> Relation:
-        # rewritten tree: EXCEPT (SetOperationStmt.op): a row of the left
-        # side
-        ctx = self.ctx
-        return replace(
-            self,
-            columns=tuple(
-                l.as_type(r.type, ctx)
-                for l, r in zip(self.columns, right.columns, strict=True)
+        """EXCEPT: a row of the left side"""
+        return self
+
+    @classmethod
+    def from_cols(cls, ctx: Context, cols: tuple[Datum, ...], invariant: Formula):
+        return cls(ctx, cols, invariant or ctx.true)
+
+    @classmethod
+    def from_table(cls, ctx: Context, table: Table):
+        return cls(
+            ctx,
+            tuple(
+                Datum.fresh(
+                    ctx.fresh(Kind.BASE) if col.nullable else ctx.false,
+                    col.type,
+                    ctx,
+                )
+                for col in table.columns.values()
             ),
+            ctx.true,
+        )
+
+    @classmethod
+    def from_stored_view(cls, ctx: Context, sv: StoredView):
+        return Template(cls(ctx, sv.columns, sv.invariant)).materialize()
+
+    @classmethod
+    def from_view(cls, ctx: Context, view: View):
+        return cls(
+            ctx,
+            tuple(
+                Datum.fresh(
+                    ctx.fresh(Kind.BASE) if col.nullable else ctx.false,
+                    col.type,
+                    ctx,
+                )
+                for col in view.columns.values()
+            ),
+            ctx.true,
         )
 
     # def subquery(self, empty: bool | None) -> Subquery:
@@ -141,7 +183,7 @@ class Relation:
 class Row:
     """The row being transformed inside one scope"""
 
-    items: Mapping[RtIndex, CCol]
+    items: Mapping[RtIndex, Datum]
     invariant: Formula
 
     @staticmethod
@@ -251,7 +293,7 @@ class ViewStore:
 
 @dataclass
 class StoredView:
-    columns: tuple[Col, ...]
+    columns: tuple[Datum, ...]
     invariant: Formula
 
     @property

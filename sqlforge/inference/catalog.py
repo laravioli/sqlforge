@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from dataclasses import dataclass
 
 from sqlforge.introspection.structures import (
@@ -9,61 +9,73 @@ from sqlforge.introspection.structures import (
     CompositeType,
     DomainType,
     Oid,
-    PGAttribute,
     PGType,
     PGTypeRegister,
     PseudoType,
     ViewType,
 )
+from sqlforge.tree.nodefuncs import expr_type
+from sqlforge.tree.nodes import Expr
 
 from .structures.relation import ViewStore
 from .structures.types import AbstractType, Array, Composite
 
-type Column = PGAttribute
+
+@dataclass(frozen=True)
+class Column:
+    name: str
+    oid: Oid
+    type: AbstractType
+    nullable: bool
 
 
 @dataclass(frozen=True)
 class Table:
-    columns: dict[str, Column]
     oid: Oid
-
-    def maybe_null(self, col: str):
-        return self.columns[col].nullable
+    type: Composite
+    columns: dict[str, Column]
 
 
 @dataclass(frozen=True)
 class View:
-    columns: dict[str, Column]
     oid: Oid
+    type: Composite
+    columns: dict[str, Column]
 
 
-def sources(register: PGTypeRegister) -> Generator[tuple[Oid, Table | View]]:
+def sources(
+    register: PGTypeRegister, at: Callable[[Oid], Composite]
+) -> Generator[tuple[Oid, Table | View]]:
     for t in (_ for _ in register.values() if isinstance(_, CompositeType)):
-        columns = {c.name: c for c in t.attributes}
+        columns = {
+            c.name: Column(c.name, c.attr_type, at(c.attr_type), c.nullable)
+            for c in t.attributes
+        }
         match t:
             case CompositeType(
                 comp_kind=CompositeKind.TABLE
                 | CompositeKind.PARTITIONED_TABLE
                 | CompositeKind.FOREIGN_TABLE
+                | CompositeKind.MATERIALIZED_VIEW
             ):
-                yield t.relid, Table(columns, t.oid)
+                yield t.relid, Table(t.oid, at(t.oid), columns)
 
             case ViewType():
-                yield t.relid, View(columns, t.oid)
+                yield t.relid, View(t.oid, at(t.oid), columns)
 
 
 class Catalog:
     def __init__(self, pg_types: PGTypeRegister):
         self.views = ViewStore()
-        self.relations = dict(sources(pg_types))
-
         self._types = pg_types
         self._abstract_types: dict[Oid, AbstractType] = {}
+        self.relations = dict(sources(pg_types, self.abstract_type))  # type: ignore
+
+    def type_of(self, e: Expr) -> AbstractType:
+        oid = expr_type(e)
+        return "unknown" if oid is None else self.abstract_type(oid)
 
     def abstract_type(self, key: Oid) -> AbstractType:
-        # rewritten tree: the tree gives a type's OID (vartype,
-        # consttype, funcresulttype...); this gives its shape: scalar, array, composite
-        # and its fields
         s = self._abstract_types.get(key)
         if s is None:
             t = self._unwrap_domain(key)
@@ -74,14 +86,11 @@ class Catalog:
             elif not isinstance(t, CompositeType):
                 s = "scalar"
             else:
-                attnums = tuple(a.position for a in t.attributes)
                 s = Composite(
                     tuple(
                         (a.name, self.abstract_type(a.attr_type)) for a in t.attributes
                     ),
-                    key,
-                    # a dropped attribute leaves a hole in the numbers
-                    None if attnums == tuple(range(1, len(attnums) + 1)) else attnums,
+                    tuple(a.position for a in t.attributes),
                 )
             self._abstract_types[key] = s
         return s

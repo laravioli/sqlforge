@@ -69,7 +69,9 @@ fixtures/
   test_expect.py                     general: every expectation against the data
   test_params.py                     specific: the :name rules
   test_extension_tree.py             specific: the sqlforge_tree extension's trees
+  test_extension_setop_casts.py      specific: the set operations' casts in the extension's trees
   test_tree_reader.py                specific: the reader of PostgreSQL's text, parse and msgspec (no server)
+  test_tree_nodefuncs.py             specific: expr_type, each node's type against PostgreSQL's
   test_introspection_stmt.py         specific: introspection's catalog statements
   test_introspection_tree.py         specific: the Fetcher's trees, its stops (no extension, another major)
   test_introspection_catalog.py      specific: the catalog's NULL sources
@@ -369,6 +371,17 @@ try every way to store a NULL).
   ones keep their numbers), varchar columns (relabelled text), a child table whose parent
   gained a column after it (their attributes numbered apart), a dropped last column and a
   dropped middle one (`ROW(...)::t` holds a NULL constant there).
+- `setop_casts.sql`: schema `setop_casts`, the types and tables of
+  `specific/extension_setop_casts.sql` and `expressions/setop_casts.sql`, a set operation's
+  arm of another type than its column: a user's implicit casts whose function returns NULL
+  (between two enums, between two row types) or NULL from some values only, a domain over
+  text, inheritance on three levels with a column added to the top after (a row read as an
+  ancestor's is converted by name), and a view whose set operation needs a cast.
+- `domain_rows.sql`: schema `domain_rows`, the types and table of
+  `expressions/domain_rows.sql`: a domain over a row type and a table with a column of each,
+  the domain and its base. PostgreSQL reads the domain with its base's row layout, so a
+  value of the domain cast to its base keeps its fields beside a row of the base, in a CASE
+  or a UNION.
 
 The random data sets (`support/data.py`, `--datasets`, `--seed`) fill the base tables of the
 schemas `support/suite.py` lists (not `cm`: its rows are what its queries read). Each table
@@ -401,6 +414,29 @@ for the witnesses on 2026-12-17: 30 random ones witnessed more, they were left o
   `TreeError`. Malformed text (cut, unbalanced, corrupted) isn't tested: the extension's
   text is always one node as PostgreSQL writes it, and the reader has no check for what
   PostgreSQL never writes (the user, 2026-12-16).
+- `test_tree_nodefuncs.py`: `expr_type` (`sqlforge/tree/nodefuncs.py`) against PostgreSQL's
+  `exprType` (`nodeFuncs.c`), on `specific/tree_nodefuncs.sql` and schema `tree_nodefuncs`.
+  Each statement is prepared once, and two things are read by its name: its tree (the
+  extension's) and `pg_prepared_statements.result_types`, which PostgreSQL computes as
+  `exprType` of each column of that same tree (`PlanCacheComputeResultDesc`: the select
+  list, or a DML statement's RETURNING; the protocol would send a domain's base type
+  instead). Each column is named after the node at its top (`opexpr`, `sublink_exists`: the
+  class in lower case, a suffix after `_` for the variants), which the test checks, and its
+  `expr_type` must be PostgreSQL's type; but `ARRAY(SELECT ...)`'s is None, its array type
+  being the catalog's (`pg_type.typarray`, which sqlforge doesn't fetch). The nodes never at
+  a column's top have their type in the test's table, every one of their class in the
+  statement: a named argument (`secs => 1`) its parameter's, double precision; a
+  CaseTestExpr the CASE operand's (bigint), or the element an array cast reads (integer);
+  `'[1]' FORMAT JSON` json; a JSON behavior its expression's (`transformJsonBehavior`): a
+  DEFAULT cast to RETURNING's type at analysis (bigint), a NULL an int4 NULL constant cast at
+  run time (integer, though the function returns text), ERROR none (None); an identity's
+  NextValueExpr, ON CONFLICT's InferenceElem and `SET p.a = 1`'s FieldStore their column's;
+  `SET (a, b) = (SELECT ...)`'s MULTIEXPR SubLink record; `WHERE CURRENT OF` boolean. Every
+  class of `nodes.py` is checked in one of the two, or is no expression (`exprType` has no
+  case for it: Query, TargetEntry, CaseWhen...), whose `expr_type` is None. `exprType`'s
+  other nodes never reach the tree: SubPlan, AlternativeSubPlan and PlaceHolderVar are the
+  planner's, CoerceToDomainValue is in a domain's CHECK only, the rewriter replaces every
+  SetToDefault.
 - `test_extension_tree.py`: `sqlforge_tree` (pgext/) on `tree_ext`, by the prepared
   statement's name (`Db.tree` prepares, then reads). A statement gets the
   query whose result is its own: the statement itself, or a DO INSTEAD rule's query, never a
@@ -410,6 +446,23 @@ for the witnesses on 2026-12-17: 30 random ones witnessed more, they were left o
   its search path stays that table once the search path changes. Its oracle is PostgreSQL's
   own print of what the prepare keeps (`debug_print_rewritten`, on the throwaway database
   only: it writes the server log): the extension's text must be found there as is.
+- `test_extension_setop_casts.py`: a set operation's arms as the planner reads them, with
+  the casts it puts on them, which `sqlforge_tree` writes into the tree (each
+  SetOperationStmt with `lcasts` and `rcasts`, one expression per column: what the
+  planner's `generate_setop_tlist` builds, the arm's column read as a Var, or a leaf's
+  constant itself, cast where its type isn't the set operation's, relabelled where its
+  collation isn't). On `specific/extension_setop_casts.sql`, arm by arm and column by
+  column: a user's cast (enums, row types), a built-in one, a domain relabelled, both arms
+  relabelled (a constant relabelled in place is a constant of the new type), a child's row
+  converted, an array's elements cast, an `ARRAY(SELECT ...)` arm and arms of the column's
+  type (no cast), a nested EXCEPT (its output cast, read as Vars of varno 0, not its arms),
+  a set operation in a WITH query, a sublink, a view, and one without columns. On every
+  corpus statement with a set operation: the tree is the query PostgreSQL prints (the same
+  oracle as `test_extension_tree.py`) once the casts are left out, and each arm's column
+  is of the column's type, over a Var of the arm (its range table index and column
+  number, 0 for a nested set operation) or the leaf's constant, cast only where the arm's
+  type isn't the column's. `opfuncid` is left out of that comparison: the prepare fills it
+  after the print where the rewriter left 0 (a recursive WITH's SEARCH and CYCLE).
 - `test_introspection_stmt.py`: each catalog statement of `introspection/stmt.py` on schema
   `intro`: `TYPES` gives every type of the database once (the Fetcher fetches them all), a
   domain over a domain is read down to its first non-domain base, an array of a
