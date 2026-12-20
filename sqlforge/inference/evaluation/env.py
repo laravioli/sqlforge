@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import reduce
 from typing import Protocol
 
@@ -35,13 +35,10 @@ class Env:
     outer: Env | None
 
     def bind(self, row: Row) -> Env:
-        return replace(self, row=row)
+        return Env(self.analyzer, row, self.outer)
 
     def extend(self, *rows: Row) -> Env:
-        return replace(
-            self,
-            row=reduce(Row.cross, (self.row, *rows)),
-        )
+        return Env(self.analyzer, reduce(Row.cross, (self.row, *rows)), self.outer)
 
     def item(self, rtindex: RtIndex, levelsup: int) -> Datum:
         """

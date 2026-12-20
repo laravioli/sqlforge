@@ -30,7 +30,7 @@ class Datum:
     def field(self, attnum: int, ctx: Context) -> Datum:
         match self.type:
             case Composite() as t:
-                field = self.fields[t.index(attnum)]
+                field = self.fields[t.attnums.index(attnum)]
                 return Datum(
                     self.null | field.null, field.type, field.fields, field.stored
                 )

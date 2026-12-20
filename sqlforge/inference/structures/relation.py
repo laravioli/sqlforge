@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import cached_property
 from typing import TYPE_CHECKING
 
@@ -239,10 +239,8 @@ class Template:
             return rel
 
         let = lambda f: ctx.substitute(fresh, f)
-        return replace(
-            rel,
-            columns=tuple(col.map(let) for col in rel.columns),
-            invariant=let(rel.invariant),
+        return Relation(
+            ctx, tuple(col.map(let) for col in rel.columns), let(rel.invariant)
         )
 
 

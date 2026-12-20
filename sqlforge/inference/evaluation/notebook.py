@@ -37,8 +37,8 @@ class Notebook:
     def __init__(self, ctx: Context):
         self.ctx = ctx
         self._vars: dict[tuple[Hashable, ...], Formula] = {}
-        # by node: the node is kept with its value, so that its id can't be reused meanwhile
-        self._reusables: dict[Node, tuple[Node, bool]] = {}
+        # by node: an expression met again, the same node or an equal one, is decided once
+        self._reusables: dict[Node, bool] = {}
 
     def _var(self, fact: tuple[str, *tuple[Node, ...]], kind: Kind) -> Formula:
         tag, *operands = fact
@@ -102,9 +102,8 @@ class Notebook:
             # rewritten tree: a call's routine (FuncExpr.funcid) says whether it may give
             # another value at each call (pg_proc.provolatile); until then, no call (a cast
             # that runs a function is a call)
-            reusable = not any(
+            found = self._reusables[expr] = not any(
                 isinstance(n, (SubLink, Query, FuncExpr, Aggref, WindowFunc))
                 for n in walk(expr)
             )
-            found = self._reusables[expr] = (expr, reusable)
-        return found[1]
+        return found

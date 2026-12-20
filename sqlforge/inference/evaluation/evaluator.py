@@ -16,12 +16,7 @@ from sqlforge.tree.nodes import *
 
 from .env import Env
 from .notebook import PRED, Notebook
-from .syntax import (
-    DATETIME,
-    Comparison,
-    Quantifier,
-    is_cast_row,
-)
+from .syntax import DATETIME, Comparison
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,8 +122,8 @@ class Evaluator:
 
             # rewritten tree: an operator is an OpExpr, a call a FuncExpr, its routine by OID
             # (opno, funcid). NULL when an operand is, for the strict ones: -x, ~x, +x,
-            # a + b (STRICT_OPERATORS), power(a, b) (OPERATOR_CALLS); a || b only when a
-            # side is NULL, an array or jsonb side aside
+            # a + b, power(a, b); a || b only when a side is NULL, an array or jsonb side
+            # aside. The function work: a rule by symbol is wrong for a user's +
 
             # a cast that runs no function keeps the value: to a binary compatible type
             # (varchar to text), to a domain (its CHECK fails, never NULLs). Backlog 1.8:
@@ -151,9 +146,8 @@ class Evaluator:
                 return Value(Datum(row.null, parent, fields, row.stored), e)
 
             # rewritten tree: the cast's node gives its function (funcid): only a cast to
-            # time or timetz gives NULL from a value, an infinite timestamp
-            # (NULL_FROM_INFINITY). Until then, any cast that runs a function may (a
-            # FuncExpr cast is a call, below)
+            # time or timetz gives NULL from a value, an infinite timestamp. Until then,
+            # any cast that runs a function may (a FuncExpr cast is a call, below)
             case CoerceViaIO(arg=this) | ArrayCoerceExpr(arg=this):
                 return self.opaque(self.eval(this).null | ctx.fresh(Kind.MAYBE), e)
 
@@ -168,7 +162,7 @@ class Evaluator:
 
             # this block should stay here
             # rewritten tree: the call's routine (FuncExpr.funcid, Aggref.aggfnoid):
-            # count(...) and now() are never NULL (NEVER_NULL_CALLS)
+            # count(...) and now() are never NULL
             case FuncExpr() | Aggref() | WindowFunc():
                 return self.opaque(self._func(e), e)
 
@@ -230,12 +224,12 @@ class Evaluator:
             case NullTest() | BooleanTest():
                 return self._is(e)
 
-            # rewritten tree: a comparison is an OpExpr, its operator (opno) one of =, <>,
-            # <, >, <=, >= (COMPARISONS): self._compare_values; two rows compared are a
-            # RowCompareExpr: self._compare_rows. x op ANY|ALL (array) is a
+            # rewritten tree: a comparison is an OpExpr, its operator (opno) a btree
+            # comparison or its negator: self._compare_values; two rows compared are a
+            # RowCompareExpr, the first unequal pair deciding. x op ANY|ALL (array) is a
             # ScalarArrayOpExpr (opno, useOr), x op ANY|ALL (SELECT ...) and x IN (SELECT
-            # ...) a SubLink whose testexpr holds the operator: self._quantified. x LIKE
-            # ANY (array): NULL when x is, an element may be NULL too
+            # ...) a SubLink whose testexpr holds the operator. x LIKE ANY (array): NULL
+            # when x is, an element may be NULL too
 
             # IS NOT DISTINCT FROM is a NOT of it, and against a NULL constant a NullTest
             # (make_nulltest_from_distinct). NULLs compare as values; two values by the
@@ -250,8 +244,7 @@ class Evaluator:
                 unknown = ~l.null & ~r.null & ctx.fresh(Kind.MAYBE)
                 return Pred(~same & ~unknown, same & ~unknown)
 
-            # rewritten tree: x [NOT] IN (a, b) is a ScalarArrayOpExpr, = ANY or <> ALL:
-            # self._quantified
+            # rewritten tree: x [NOT] IN (a, b) is a ScalarArrayOpExpr, = ANY or <> ALL
 
             case SubLink(subLinkType=SubLinkType.EXISTS_SUBLINK, subselect=query):
                 sub = self._subquery(query)
@@ -268,8 +261,8 @@ class Evaluator:
             # rewritten tree: [NOT] BETWEEN [SYMMETRIC] comes as a BoolExpr of OpExprs
 
             # rewritten tree: a LIKE b, a ~ b, regexp_like(a, b)... is an OpExpr or a
-            # FuncExpr whose routine (opno, funcid) is a strict predicate (STRICT_PREDICATES,
-            # OPERATOR_CALLS): known when no operand is NULL
+            # FuncExpr whose routine (opno, funcid) is a strict predicate: known when no
+            # operand is NULL (the function work)
 
             # rewritten tree: a boolean expression (its type) unknown here is NULL by a
             # reusable fact (the notebook's UNKNOWN), the same at each use
@@ -278,12 +271,6 @@ class Evaluator:
                     holds=self.notebook.holds(PRED, e),
                     known=~self.eval(e).null,
                 )
-
-    def _all(self, ps: Sequence[Pred]):
-        return Pred(self.ctx.all(p.t for p in ps), self.ctx.any(p.f for p in ps))
-
-    def _any(self, ps: Sequence[Pred]):
-        return Pred(self.ctx.any(p.t for p in ps), self.ctx.all(p.f for p in ps))
 
     def _compare_values(self, op: Comparison, l: Value, r: Value) -> Pred:
         """
@@ -332,132 +319,6 @@ class Evaluator:
         # IS [NOT] DISTINCT FROM, the tree's DistinctExpr (under a NOT)
         l, r = self.eval(left), self.eval(right)
         return (l.null & r.null) | (~l.null & ~r.null & self._are_values_equal(l, r))
-
-    def _compare_rows(
-        self, op: Comparison, largs: Sequence[Expr], rargs: Sequence[Expr]
-    ) -> Pred:
-        """
-        row_constructor operator row_constructor (9.25.5)
-        """
-        # rewritten tree: ROW(a, b) < ROW(c, d), the tree's RowCompareExpr (largs,
-        # rargs, its operators): the first unequal pair decides
-        ctx = self.ctx
-        pairs = list(
-            zip(
-                [self.eval(k) for k in largs],
-                [self.eval(k) for k in rargs],
-                strict=True,
-            )
-        )
-        eq = [self._compare_values("=", a, b) for a, b in pairs]
-
-        match op:
-            case "=":
-                return self._all(eq)
-            case "<>":
-                return ~self._all(eq)
-
-        strict = "<" if op in ("<", "<=") else ">"
-        paths: Sequence[tuple[Formula, Pred]] = []
-        equal_so_far = ctx.true
-
-        for (a, b), (eq_t, eq_f) in zip(pairs, eq):
-            paths.append(
-                (equal_so_far & eq_f, self._compare_values(strict, a, b))
-            )  # first unequal pair decides
-            equal_so_far &= eq_t
-        paths.append(
-            (
-                equal_so_far,
-                Pred.binary(ctx.true if op in ("<=", ">=") else ctx.false),
-            )
-        )
-        return self._branches(paths)
-
-    def _quantified(
-        self,
-        op: Comparison,
-        left: Expr,
-        quantifier: Quantifier,
-        inner: Expr | Query,
-    ) -> Pred:
-        """
-        left op ANY | ALL (array | subquery), SOME is ANY (9.24.3-4, 9.25.3-4).
-        - ARRAY[...] is expanded, one comparison per element; rows compare as composite values.
-        - a subquery is summarized (_quantify_unseen); a ROW(...) on the left compares field by field.
-        - any other array (column, parameter, function, ARRAY(SELECT ...)) is summarized too,
-          and a NULL array gives NULL.
-        """
-        # rewritten tree: x op ANY|ALL, the tree's ScalarArrayOpExpr
-        # (useOr) and SubLink (testexpr): an ARRAY[...] expanded, anything else
-        # summarized
-        ctx = self.ctx
-        match inner:
-            case ArrayExpr(elements=items) if not any(
-                isinstance(i, (SubLink, ArrayExpr)) for i in items or ()
-            ):
-                l = self.eval(left)
-                preds = [self._compare_values(op, l, self.eval(i)) for i in items or ()]
-                return self._any(preds) if quantifier == "any" else self._all(preds)
-
-            case Query():  # the subquery of x op ANY (SELECT ...)
-                sub = self._subquery(inner)
-                if is_cast_row(left):
-                    return Pred.fresh(ctx)
-                can_null = any(ctx.sat(sub.relation.invariant & n) for n in sub.nulls)
-                match self.eval(left):
-                    # a written ROW(...): one NULL-ness per field
-                    case Value(key=RowExpr(), datum=Datum(type=Composite()) as row):
-                        lnulls = list(row.nulls)
-                    case l:
-                        lnulls = [l.null]
-                return self._quantify_unseen(
-                    op, quantifier, lnulls, sub.empty, can_null
-                )
-
-            case (
-                _
-            ):  # an array value: its elements may be NULL, so the result may be NULL
-                p = self._quantify_unseen(
-                    op,
-                    quantifier,
-                    [self.eval(left).null],
-                    ctx.fresh(Kind.EMPTY),
-                    True,
-                )
-                return p.when(~self.eval(inner).null)
-
-    def _quantify_unseen(
-        self,
-        op: Comparison,
-        quantifier: Quantifier,
-        lnulls: Sequence[Formula],
-        empty: Formula,
-        can_null: bool,
-    ) -> Pred:
-
-        # rewritten tree: ANY|ALL over elements not seen (a subquery's
-        # rows, an array value): logic only
-        ctx = self.ctx
-        all_set = ctx.all(~n for n in lnulls)
-        any_set = ctx.any(~n for n in lnulls)
-        match op:
-            case "=":
-                can_true, can_false = all_set, any_set
-            case "<>":
-                can_true, can_false = any_set, all_set
-            case _:
-                can_true = can_false = ~lnulls[0] if lnulls else ctx.true
-        never_null = all_set & (ctx.false if can_null else ctx.true)
-        some_true, some_false = ctx.fresh(Kind.TRUTH), ctx.fresh(Kind.TRUTH)
-
-        if quantifier == "any":
-            true = ~empty & can_true & some_true
-            false = empty | (~some_true & can_false & (never_null | some_false))
-        else:
-            false = ~empty & can_false & some_false
-            true = empty | (~some_false & can_true & (never_null | some_true))
-        return Pred(true, false)
 
     def _is(self, e: NullTest | BooleanTest) -> Pred:
         # IS [NOT] NULL, TRUE, FALSE, UNKNOWN

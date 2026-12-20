@@ -21,9 +21,6 @@ class Composite:
     def positional(fields: tuple[tuple[str, AbstractType], ...]) -> Composite:
         return Composite(fields, tuple(range(1, len(fields) + 1)))
 
-    def index(self, attnum: int) -> int:
-        return self.attnums.index(attnum)
-
 
 @dataclass(frozen=True, slots=True)
 class Array:
