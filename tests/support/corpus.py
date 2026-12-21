@@ -26,7 +26,7 @@ _DIRECTIVE = re.compile(r"--\s*([a-z_]+):\s?(.*)$")
 REPEATED = frozenset({"witness", "witness_params", "unwitnessable"})
 
 # the functions group: user operators and user casts of fixtures/db/schema.sql
-OPERATOR_SCHEMAS = frozenset({"ext_ops", "ext_shadow"})
+OPERATOR_SCHEMAS = frozenset({"ext_ops", "ext_shadow", "user_eq"})
 USER_CAST_TARGETS = frozenset({("ext", "pair")})
 
 

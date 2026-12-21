@@ -389,6 +389,12 @@ try every way to store a NULL).
   the domain and its base. PostgreSQL reads the domain with its base's row layout, so a
   value of the domain cast to its base keeps its fields beside a row of the base, in a CASE
   or a UNION.
+- `user_eq.sql`: schema `user_eq`, for `session/user_equality.sql` and
+  `expressions/compared_values.sql`: a user's `=` that NULLIF, `CASE x WHEN v` and IS
+  DISTINCT FROM run when the search path finds it, one true on a NULL (int and text), one
+  never true (a domain over int: `d = d` is false), and a case-insensitive collation
+  (`'a' = 'A'` under it). The operators take types the harness's own queries never
+  compare, so the data sets read the same with `user_eq` on the search path.
 - `rows_added_attribute.sql`: schema `rows_added`, the view of
   `expressions/rows_added_attribute.sql`: it stores `ROW(1, 2)::pt`, and `pt` gains an
   attribute after it. The view keeps its two arguments, and PostgreSQL fills the third
@@ -552,7 +558,7 @@ the others are checked on the data sets, as the soundness test does.
 
 The engine knows no function yet (every call maybe NULL). A test is in the `functions` group
 when its query calls a function, runs with user operators on its search path (`ext_ops`,
-`ext_shadow`), or casts to a type with a user cast function (`ext.pair`), and so are the
+`ext_shadow`, `user_eq`), or casts to a type with a user cast function (`ext.pair`), and so are the
 fuzzer's function tests. The summary at the end of a run counts the failures of each group,
 and the precision of each (section "Precision").
 

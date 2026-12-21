@@ -5,26 +5,26 @@ from dataclasses import dataclass
 from typing import Literal
 
 from sqlforge.inference.context import Context, Formula, Kind
+from sqlforge.introspection.structures import Oid
+from sqlforge.tree.enums import CompareType
 from sqlforge.tree.nodefuncs import walk
 from sqlforge.tree.nodes import (
     Aggref,
+    CaseTestExpr,
+    Expr,
     FuncExpr,
-    Node,
     Query,
     SubLink,
     WindowFunc,
 )
 
-from .syntax import Comparison
-
-# HOLDS: a boolean expression the engine has no rule for is true, the same at each use
 PRED = "pred"
 
 type HoldFact = Literal["pred"]
-
-# COMPARE
-_EQ = "eq"
-_LT = "lt"
+type Order = tuple[Oid, Oid]  # (family,collation)
+type Less = Formula
+type Equal = Formula
+type Greater = Formula
 
 
 @dataclass
@@ -37,10 +37,10 @@ class Notebook:
     def __init__(self, ctx: Context):
         self.ctx = ctx
         self._vars: dict[tuple[Hashable, ...], Formula] = {}
-        # by node: an expression met again, the same node or an equal one, is decided once
-        self._reusables: dict[Node, bool] = {}
+        self._cmps: dict[tuple[Order, Expr, Expr], tuple[Less, Equal, Greater]] = {}
+        self._reusables: dict[Expr, bool] = {}
 
-    def _var(self, fact: tuple[str, *tuple[Node, ...]], kind: Kind) -> Formula:
+    def _var(self, fact: tuple[str, *tuple[Expr, ...]], kind: Kind) -> Formula:
         tag, *operands = fact
         k = (tag, *operands)
         var = self._vars.get(k)
@@ -49,61 +49,60 @@ class Notebook:
         return var
 
     def compare(
-        self,
-        op: Comparison,
-        left: Node,
-        right: Node,
+        self, order: Order, cmptype: CompareType, left: Expr, right: Expr
     ) -> Formula:
-        """
-        comparison fact
-        """
         if not (self._reusable(left) and self._reusable(right)):
             return self.ctx.fresh(Kind.TRUTH)
-        less, equal, greater = self._order(left, right)
-        match op:
-            case "=":
-                return equal
-            case "<>":
-                return ~equal
-            case "<":
+        less, equal, greater = self._compare(order, left, right)
+        match cmptype:
+            case CompareType.COMPARE_LT:
                 return less
-            case ">":
-                return greater
-            case "<=":
+            case CompareType.COMPARE_LE:
                 return ~greater
-            case ">=":
+            case CompareType.COMPARE_EQ:
+                return equal
+            case CompareType.COMPARE_GE:
                 return ~less
+            case CompareType.COMPARE_GT:
+                return greater
+            case CompareType.COMPARE_NE:
+                return ~equal
+        raise AssertionError()
 
-    def _order(self, left: Node, right: Node) -> tuple[Formula, Formula, Formula]:
+    def _compare(
+        self, order: Order, left: Expr, right: Expr
+    ) -> tuple[Less, Equal, Greater]:
+        """left's place against right's: x = x is true, and a pair met the other way
+        round has the same facts, its sides swapped (a < b is b > a)"""
         if left == right:
             return self.ctx.false, self.ctx.true, self.ctx.false
+        swapped = self._cmps.get((order, right, left))
+        if swapped is not None:
+            less, equal, greater = swapped
+            return greater, equal, less
+        cmp = self._cmps.get((order, left, right))
+        if cmp is None:
+            equal, below = self.ctx.fresh(Kind.TRUTH), self.ctx.fresh(Kind.TRUTH)
+            cmp = (~equal & below, equal, ~equal & ~below)
+            self._cmps[(order, left, right)] = cmp
+        return cmp
 
-        first, second = sorted((left, right), key=hash)
-        equal = self._var((_EQ, first, second), Kind.TRUTH)
-        below = self._var((_LT, first, second), Kind.TRUTH)
-        less, greater = ~equal & below, ~equal & ~below
-        return (less, equal, greater) if first is left else (greater, equal, less)
-
-    def holds(self, tag: HoldFact, *operands: Node):
+    def holds(self, tag: HoldFact, *operands: Expr):
         """
         2-valued boolean fact
         """
-
         if not all(self._reusable(o) for o in operands):
             return self.ctx.fresh(Kind.TRUTH)
         return self._var((tag, *operands), Kind.TRUTH)
 
-    def _reusable(self, expr: Node):
+    def _reusable(self, expr: Expr):
         """whitelist that allow storing a fact"""
-        # only an expression with the same value at each evaluation shares facts: no
-        # subquery, no volatile call
         found = self._reusables.get(expr)
         if found is None:
-            # rewritten tree: a call's routine (FuncExpr.funcid) says whether it may give
-            # another value at each call (pg_proc.provolatile); until then, no call (a cast
-            # that runs a function is a call)
             found = self._reusables[expr] = not any(
-                isinstance(n, (SubLink, Query, FuncExpr, Aggref, WindowFunc))
+                isinstance(
+                    n, (SubLink, Query, FuncExpr, Aggref, WindowFunc, CaseTestExpr)
+                )
                 for n in walk(expr)
             )
         return found

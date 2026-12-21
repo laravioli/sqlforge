@@ -10,8 +10,10 @@ from sqlforge.inference.context import Formula, Kind
 from sqlforge.inference.structures.datum import Datum
 from sqlforge.inference.structures.eval import Pred, Value
 from sqlforge.inference.structures.types import Composite
+from sqlforge.introspection.structures import Operator
 from sqlforge.tree.enums import (
     BoolTestType,
+    CompareType,
     NullTestType,
     ParamKind,
     SQLValueFunctionOp,
@@ -22,7 +24,6 @@ from sqlforge.tree.nodes import *
 
 from .env import Env
 from .notebook import PRED, Notebook
-from .syntax import Comparison
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,10 +96,13 @@ class Evaluator:
             case MinMaxExpr(args=args):
                 return self.from_null(ctx.all(self.eval(x).null for x in args or ()), e)
 
-            # NULLIF(l, r): l itself, or NULL when l = r
-            case NullIfExpr(args=(left, right)):
+            # NULLIF(l, r): l itself, or NULL when l = r. The operator (opno, the type's
+            # =) is never called on a NULL: a NULL l gives NULL, a NULL r gives l
+            # (EEOP_NULLIF)
+            case NullIfExpr(opno=opno, inputcollid=coll, args=(left, right)):
                 l, r = self.eval(left), self.eval(right)
-                null = l.null | self._compare_values("=", l, r).t
+                equal = self._compare(opno, coll, l, r).t
+                null = l.null | (~l.null & ~r.null & equal)
                 d = l.datum
                 return Value(Datum(null, d.type, d.fields, d.stored), e)
 
@@ -240,24 +244,21 @@ class Evaluator:
                 return self._is(e)
 
             # rewritten tree: a comparison is an OpExpr, its operator (opno) a btree
-            # comparison or its negator: self._compare_values; two rows compared are a
+            # comparison or its negator: self._compare; two rows compared are a
             # RowCompareExpr, the first unequal pair deciding. x op ANY|ALL (array) is a
             # ScalarArrayOpExpr (opno, useOr), x op ANY|ALL (SELECT ...) and x IN (SELECT
             # ...) a SubLink whose testexpr holds the operator. x LIKE ANY (array): NULL
             # when x is, an element may be NULL too
 
-            # IS NOT DISTINCT FROM is a NOT of it, and against a NULL constant a NullTest
-            # (make_nulltest_from_distinct). NULLs compare as values; two values by the
-            # operator (opno), which PostgreSQL's own never leave NULL but a user's may:
-            # ExecEvalDistinct returns its NULL. Unknown then, until the function work
-            # reads the operator
-            case DistinctExpr(args=(left, right)):
+            # a IS DISTINCT FROM b: two NULLs aren't distinct, a NULL and a value are; two
+            # values are by the operator (opno, the type's =), whose NULL it returns
+            # (EEOP_DISTINCT). IS NOT DISTINCT FROM is a NOT of it, and against a NULL
+            # constant a NullTest (make_nulltest_from_distinct)
+            case DistinctExpr(opno=opno, inputcollid=coll, args=(left, right)):
                 l, r = self.eval(left), self.eval(right)
-                same = (l.null & r.null) | (
-                    ~l.null & ~r.null & self._are_values_equal(l, r)
-                )
-                unknown = ~l.null & ~r.null & ctx.fresh(Kind.MAYBE)
-                return Pred(~same & ~unknown, same & ~unknown)
+                both = l.null & r.null
+                equal = self._compare(opno, coll, l, r).when(~l.null & ~r.null)
+                return Pred(((l.null | r.null) & ~both) | equal.f, both | equal.t)
 
             # rewritten tree: x [NOT] IN (a, b) is a ScalarArrayOpExpr, = ANY or <> ALL
 
@@ -287,53 +288,33 @@ class Evaluator:
                     known=~self.eval(e).null,
                 )
 
-    def _compare_values(self, op: Comparison, l: Value, r: Value) -> Pred:
+    def _compare(self, opno: Oid, collation: Oid, l: Value, r: Value) -> Pred:
         """
-        record operator record (9.25.6)
+        l op r. A btree comparison (or its <>) is NULL exactly when l or r is, and
+        true or false by the notebook's facts on l and r in its family's order. Any
+        other operator is unknown, NULLs included: a user's = need be neither strict
+        nor reflexive (H.65)
         """
-        # rewritten tree: a comparison's truth, NULL when an operand is;
-        # the tree gives the operator (opno), not its truth
-        if op in ("=", "<>"):
-            eq = self._are_values_equal(l, r)
-            holds = eq if op == "=" else ~eq
-        else:
-            holds = self.notebook.compare(op, l.key, r.key)
-
-        return Pred.known(holds, ~l.null & ~r.null)
-
-    def _are_values_equal(self, l: Value, r: Value) -> Formula:
-        """equality of two non-NULL values; NULL fields compare equal"""
-        # two values equal, rows field by field (NULLIF, CASE x WHEN v): PostgreSQL
-        # expands ROW(a, b) = ROW(c, d) and IS DISTINCT FROM itself
-        match l, r:
-            # two ROW(...)s of known fields: each pair IS NOT DISTINCT
-            case (
-                Value(key=RowExpr(args=lk), datum=Datum(type=Composite())),
-                Value(key=RowExpr(args=rk), datum=Datum(type=Composite())),
-            ):
-                return self.ctx.all(
-                    self._not_distinct(x, y)
-                    for x, y in zip(lk or (), rk or (), strict=True)
+        match self.catalog.btree.get(opno):
+            case Operator(family=int() as family, cmptype=CompareType() as cmptype):
+                holds = self.notebook.compare(
+                    (family, collation), cmptype, l.key, r.key
                 )
-
-            # rows of known fields: their NULL fields alike, the values a fact
-            case (
-                Value(datum=Datum(type=Composite())),
-                Value(datum=Datum(type=Composite())),
-            ):
-                ln, rn = l.datum.nulls, r.datum.nulls
-                same_nulls = self.ctx.all(
-                    (nl & nr) | (~nl & ~nr) for nl, nr in zip(ln, rn)
-                )
-                return same_nulls & self.notebook.compare("=", l.key, r.key)
-
             case _:
-                return self.notebook.compare("=", l.key, r.key)
-
-    def _not_distinct(self, left: Expr, right: Expr) -> Formula:
-        # IS [NOT] DISTINCT FROM, the tree's DistinctExpr (under a NOT)
-        l, r = self.eval(left), self.eval(right)
-        return (l.null & r.null) | (~l.null & ~r.null & self._are_values_equal(l, r))
+                return Pred.fresh(self.ctx)
+        # PostgreSQL's own = of two rows (record_eq, record_image_eq) compares them
+        # field by field, two NULL fields alike, a NULL and a value not: equal rows
+        # have their NULLs at the same fields. NULLIF(ROW(1, NULL), ROW(1, 1)) is a row
+        if family in (2994, 3194) and isinstance(l.datum.type, Composite):
+            alike = self.ctx.all(
+                a.equiv(b) for a, b in zip(l.datum.nulls, r.datum.nulls)
+            )
+            match cmptype:
+                case CompareType.COMPARE_EQ:
+                    holds = holds & alike
+                case CompareType.COMPARE_NE:
+                    holds = holds | ~alike
+        return Pred.known(holds, ~l.null & ~r.null)
 
     def _is(self, e: NullTest | BooleanTest) -> Pred:
         # IS [NOT] NULL, TRUE, FALSE, UNKNOWN
@@ -401,16 +382,16 @@ class Evaluator:
     def _case(self, expr: CaseExpr) -> Sequence[tuple[Formula, Expr]]:
         """
         each arm with the condition to take it. In CASE x WHEN v, x is evaluated once and
-        compared to each v with = (Postgres compares rows there as composite values):
-        PostgreSQL writes each WHEN as x = v, x read there as a CaseTestExpr
-        (transformCaseExpr)
+        compared to each v with the = the parser found for their types (a user's
+        too, run as any call: on NULLs too unless strict): PostgreSQL writes each WHEN
+        as x = v, x read there as a CaseTestExpr (transformCaseExpr)
         """
         xv = None if expr.arg is None else self.eval(expr.arg)
         paths, none_taken = [], self.ctx.true
         for i in expr.args or ():  # CaseWhen
             match i.expr:
-                case OpExpr(args=(_, v)) if xv is not None:
-                    t, _ = self._compare_values("=", xv, self.eval(v))
+                case OpExpr(opno=opno, inputcollid=coll, args=(_, v)) if xv is not None:
+                    t, _ = self._compare(opno, coll, xv, self.eval(v))
                 case _:
                     t, _ = self.pred(i.expr)
             paths.append((none_taken & t, i.result))
