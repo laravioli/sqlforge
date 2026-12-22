@@ -56,12 +56,21 @@ class Evaluator:
                 return Value(self.env.item(n, up), e)
 
             case Var(varno=n, varattno=attno, varlevelsup=up) if attno < 0:
-                return Value(Datum(self.env.item(n, up).null, "scalar"), e)
+                return self.from_null(self.env.item(n, up).null, e)
 
             case Var(varno=n, varattno=attno, varlevelsup=up):
-                return Value(self.env.item(n, up).field(attno, ctx), e)
+                return Value(self.env.item(n, up).field(attno), e)
+
+            # a field of a row. A record a call returns (OUT parameters) has no layout
+            # the catalog knows: its field is of the node's type (resulttype), its
+            # NULL unknown
             case FieldSelect(arg=arg, fieldnum=attnum):
-                return Value(self.eval(arg).datum.field(attnum, ctx), e)
+                row = self.eval(arg).datum
+                match row.type:
+                    case Composite():
+                        return Value(row.field(attnum), e)
+                    case _:
+                        return self.from_null(row.null | ctx.fresh(Kind.MAYBE), e)
 
             case RowExpr(args=args):
                 return Value(self._row(e, args or ()), e)
@@ -123,7 +132,7 @@ class Evaluator:
                 | BooleanTest()
                 | SubLink(subLinkType=SubLinkType.EXISTS_SUBLINK)
             ):
-                return Value(Datum(ctx.false, "scalar"), e)
+                return self.from_null(ctx.false, e)
 
             # a boolean pred() reads (AND, OR, NOT, IS DISTINCT FROM, a btree comparison,
             # x op ANY|ALL, a row comparison): NULL when its truth is unknown. pred()'s
@@ -139,12 +148,12 @@ class Evaluator:
                     | SubLinkType.ROWCOMPARE_SUBLINK
                 )
             ):
-                return Value(Datum(self.pred(e).as_null, "scalar"), e)
+                return self.from_null(self.pred(e).as_null, e)
 
             case OpExpr(opno=opno) | ScalarArrayOpExpr(opno=opno) if (
                 opno in self.catalog.btree
             ):
-                return Value(Datum(self.pred(e).as_null, "scalar"), e)
+                return self.from_null(self.pred(e).as_null, e)
 
             # in x op ANY (SELECT ...)'s test, the subquery's column paramid (from 1),
             # of the row being compared (ExecScanSubPlan loads the row into the params)
@@ -158,11 +167,19 @@ class Evaluator:
             # a + b, power(a, b); a || b only when a side is NULL, an array or jsonb side
             # aside. The function work: a rule by symbol is wrong for a user's +
 
+            # a cast to a domain declared NOT NULL, or over one, is never NULL: its NOT
+            # NULL check raises on a NULL (ExecInitCoerceToDomain; load_domaintype_info
+            # collects the constraints of the domains under it too). The cast only: a
+            # stored column of the domain can still hold a NULL (findings H.77)
+            case CoerceToDomain(arg=this, resulttype=oid) if (
+                self.catalog.domain_not_null(oid)
+            ):
+                d = self.eval(this).datum
+                return Value(Datum(ctx.false, d.type, d.fields, d.stored), e)
+
             # a cast that runs no function keeps the value: to a binary compatible type
-            # (varchar to text), to a domain (its CHECK fails, never NULLs). Backlog 1.8:
-            # a cast to a domain declared NOT NULL is never NULL (pg_type.typnotnull). A
-            # domain over a row type and its base are one Composite: the value keeps
-            # its fields
+            # (varchar to text), to a domain (its CHECK fails, never NULLs). A domain
+            # over a row type and its base are one Composite: the value keeps its fields
             case RelabelType(arg=this) | CoerceToDomain(arg=this):
                 return Value(self.eval(this).datum, e)
 

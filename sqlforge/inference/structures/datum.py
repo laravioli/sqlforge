@@ -28,17 +28,12 @@ class Datum:
                 fields = ()
         return Datum(null, type, fields)
 
-    def field(self, attnum: int, ctx: Context) -> Datum:
-        match self.type:
-            case Composite() as t:
-                field = self.fields[t.attnums.index(attnum)]
-                return Datum(
-                    self.null | field.null, field.type, field.fields, field.stored
-                )
-            case "unknown":
-                return Datum(self.null | ctx.fresh(Kind.MAYBE), "unknown")
+    def field(self, attnum: int) -> Datum:
+        if not isinstance(self.type, Composite):
+            raise AssertionError()  # noqa: TRY004
 
-        raise ValueError()
+        field = self.fields[self.type.attnums.index(attnum)]
+        return Datum(self.null | field.null, field.type, field.fields, field.stored)
 
     @property
     def nulls(self) -> tuple[Formula, ...]:

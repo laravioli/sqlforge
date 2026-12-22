@@ -25,6 +25,7 @@ class TypeRecord(TypedDict):
     comp_kind: bytes | None
     relid: int | None
     basetype: int | None
+    notnull: bool
     elemtype: int
     category: str
     range_subtype: int | None
@@ -111,8 +112,8 @@ class ViewType(CompositeType):
 
 
 class DomainType(PGType):
-    # TODO: add pg_type.typnotnull
-    basetype: Oid  # reference to the underlying type
+    basetype: Oid
+    notnull: bool
 
 
 class EnumType(PGType):

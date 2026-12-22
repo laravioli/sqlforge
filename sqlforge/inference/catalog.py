@@ -86,21 +86,30 @@ class Catalog:
         s = self._abstract_types.get(key)
         if s is None:
             t = self._unwrap_domain(key)
-            if t is None or isinstance(t, PseudoType):
-                s = "unknown"
-            elif isinstance(t, ArrayType):
-                s = Array(self.abstract_type(t.elemtype))
-            elif not isinstance(t, CompositeType):
-                s = "scalar"
-            else:
-                s = Composite(
-                    tuple(
-                        (a.name, self.abstract_type(a.attr_type)) for a in t.attributes
-                    ),
-                    tuple(a.position for a in t.attributes),
-                )
+
+            match t:
+                case CompositeType():
+                    s = Composite(
+                        tuple(
+                            (a.name, self.abstract_type(a.attr_type))
+                            for a in t.attributes
+                        ),
+                        tuple(a.position for a in t.attributes),
+                    )
+                case None | PseudoType():
+                    s = "unknown"
+                case ArrayType():
+                    s = Array(self.abstract_type(t.elemtype))
+                case _:
+                    s = "scalar"
+
             self._abstract_types[key] = s
         return s
+
+    def domain_not_null(self, oid: Oid) -> bool:
+        """whether oid is a domain NOT NULL, its own or a domain's it is over"""
+        t = self._types.get(oid)
+        return isinstance(t, DomainType) and t.notnull
 
     def _unwrap_domain(self, oid: Oid) -> PGType | None:
         """

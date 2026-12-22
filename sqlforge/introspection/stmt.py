@@ -8,33 +8,8 @@ SELECT
     t.typtype                       AS kind,
     c.relkind                       AS comp_kind,
     c.oid                           AS relid,
-
-    (CASE WHEN t.typtype = 'd' THEN
-        (WITH RECURSIVE typebases(oid, depth) AS (
-            SELECT
-                t2.typbasetype      AS oid,
-                0                   AS depth
-            FROM
-                pg_type t2
-            WHERE
-                t2.oid = t.oid
-
-            UNION ALL
-
-            SELECT
-                t2.typbasetype      AS oid,
-                tb.depth + 1        AS depth
-            FROM
-                pg_type t2,
-                typebases tb
-            WHERE
-               tb.oid = t2.oid
-               AND t2.typbasetype != 0
-       ) SELECT oid FROM typebases ORDER BY depth DESC LIMIT 1)
-
-       ELSE NULL
-    END)                            AS basetype,
-
+    dom.basetype                    AS basetype,
+    COALESCE(dom.not_null, false)   AS notnull,
     t.typelem                       AS elemtype,
     t.typcategory::text             AS category,
     COALESCE(
@@ -45,6 +20,20 @@ FROM
     pg_catalog.pg_type AS t
     INNER JOIN pg_catalog.pg_namespace ns ON (
         ns.oid = t.typnamespace)
+    LEFT JOIN LATERAL (
+        WITH RECURSIVE chain(basetype, not_null, depth) AS (
+            SELECT t.typbasetype, t.typnotnull, 0
+            WHERE t.typtype = 'd'
+
+            UNION ALL
+
+            SELECT d.typbasetype, chain.not_null OR d.typnotnull, chain.depth + 1
+            FROM chain
+            JOIN pg_catalog.pg_type d ON d.oid = chain.basetype
+            WHERE d.typtype = 'd'
+        )
+        SELECT basetype, not_null FROM chain ORDER BY depth DESC LIMIT 1
+    ) dom ON true
     LEFT JOIN pg_class c
         ON t.typtype = 'c' AND c.reltype = t.oid
     LEFT JOIN LATERAL (

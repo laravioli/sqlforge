@@ -74,6 +74,7 @@ fixtures/
   test_tree_nodefuncs.py             specific: expr_type, each node's type against PostgreSQL's
   test_introspection_stmt.py         specific: introspection's catalog statements
   test_introspection_comparisons.py  specific: the operators the Fetcher fetches, each one's btree family or none
+  test_introspection_domains.py      specific: a domain's NOT NULL in TYPES, its own or a domain's under it
   test_introspection_tree.py         specific: the Fetcher's trees, its stops (no extension, another major)
   test_introspection_catalog.py      specific: the catalog's NULL sources
   test_introspection_types.py        specific: every type a statement's tree names is fetched
@@ -389,6 +390,10 @@ try every way to store a NULL).
   the domain and its base. PostgreSQL reads the domain with its base's row layout, so a
   value of the domain cast to its base keeps its fields beside a row of the base, in a CASE
   or a UNION.
+- `domain_casts.sql`: schema `domain_casts`, for `expressions/domain_casts.sql`,
+  `expressions/node_types.sql` and `test_introspection_domains.py`: a domain NOT NULL, a
+  domain over it, a domain with a CHECK, a table to cast from, and a function whose OUT
+  parameters make a record (one of them a row).
 - `user_eq.sql`: schema `user_eq`, for `session/user_equality.sql` and
   `expressions/compared_values.sql`: a user's `=` that NULLIF, `CASE x WHEN v` and IS
   DISTINCT FROM run when the search path finds it, one true on a NULL (int and text), one
@@ -498,6 +503,10 @@ for the witnesses on 2026-12-17: 30 random ones witnessed more, they were left o
   class's family, else the lowest numbered: int4's `=` in `integer_ops` (the user's
   `also_ops` holds it too), text's `=` in `text_ops` (not `text_pattern_ops`), `pt`'s in
   `second_ops`, its default class's, though `first_ops` is the lower numbered.
+- `test_introspection_domains.py`: `TYPES`' `notnull` on schema `domain_casts`: a domain
+  declared NOT NULL, a domain over it (NOT NULL through it, as PostgreSQL collects a
+  domain's constraints down its chain: `load_domaintype_info`), a domain with a CHECK
+  only, a base type.
 - `test_introspection_types.py`: every type a corpus statement names, its tree's included
   (each expression's type, as PostgreSQL's `exprType` reads it: `sqlforge/tree/nodefuncs.py`),
   is in the Fetcher's register, so the engine finds each value's shape (the Fetcher
