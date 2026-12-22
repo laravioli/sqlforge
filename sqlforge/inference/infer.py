@@ -149,9 +149,6 @@ class ScopedAnalyzer:
             invariant=invariant,
         )
 
-    def subquery(self, expr: Query, env: Env) -> Subquery:
-        return Subquery(self.child(expr, env), self.ctx.fresh(Kind.EMPTY))
-
     def source(self, rtindex: int, env: Env) -> Row:
         """FROM item rtindex, one row, by its kind (rtekind)"""
         rte = (self.query.rtable or ())[rtindex - 1]
@@ -215,6 +212,21 @@ class ScopedAnalyzer:
         relation = self.child(cte.ctequery, self.env(Row.unit(self.ctx)))
         self._cte_cache[name] = Template(relation.compress())
         return relation
+
+    def subquery(self, expr: Query, env: Env) -> Subquery:
+        try:
+            relation = self.child(expr, env)
+        except Unsupported:
+            relation = Relation.from_types(
+                self.ctx,
+                (
+                    self.catalog.type_of(t.expr)
+                    for t in expr.targetList or ()
+                    if not t.resjunk
+                ),
+                self.ctx.true,
+            )
+        return Subquery(relation, self.ctx.fresh(Kind.EMPTY))
 
 
 class Analyzer:

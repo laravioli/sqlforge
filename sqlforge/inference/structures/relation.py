@@ -10,7 +10,7 @@ from sqlforge.introspection.structures import Oid
 
 from .datum import Datum
 from .result import ColumnResult, Nullability
-from .types import Composite
+from .types import AbstractType, Composite
 
 if TYPE_CHECKING:
     from sqlforge.inference.catalog import Table, View
@@ -133,6 +133,16 @@ class Relation:
     @classmethod
     def from_cols(cls, ctx: Context, cols: tuple[Datum, ...], invariant: Formula):
         return cls(ctx, cols, invariant)
+
+    @classmethod
+    def from_types(
+        cls, ctx: Context, types: Iterable[AbstractType], invariant: Formula
+    ):
+        return cls(
+            ctx,
+            tuple(Datum.from_null(ctx.fresh(Kind.MAYBE), t, ctx) for t in types),
+            invariant,
+        )
 
     @classmethod
     def from_table(cls, ctx: Context, table: Table):

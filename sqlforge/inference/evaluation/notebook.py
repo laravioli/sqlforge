@@ -6,13 +6,14 @@ from typing import Literal
 
 from sqlforge.inference.context import Context, Formula, Kind
 from sqlforge.introspection.structures import Oid
-from sqlforge.tree.enums import CompareType
+from sqlforge.tree.enums import CompareType, ParamKind
 from sqlforge.tree.nodefuncs import walk
 from sqlforge.tree.nodes import (
     Aggref,
     CaseTestExpr,
     Expr,
     FuncExpr,
+    Param,
     Query,
     SubLink,
     WindowFunc,
@@ -103,6 +104,7 @@ class Notebook:
                 isinstance(
                     n, (SubLink, Query, FuncExpr, Aggref, WindowFunc, CaseTestExpr)
                 )
+                or (isinstance(n, Param) and n.paramkind != ParamKind.PARAM_EXTERN)
                 for n in walk(expr)
             )
         return found

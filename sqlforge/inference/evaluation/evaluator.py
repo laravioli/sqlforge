@@ -9,6 +9,7 @@ from sqlforge.inference.catalog import Catalog
 from sqlforge.inference.context import Formula, Kind
 from sqlforge.inference.structures.datum import Datum
 from sqlforge.inference.structures.eval import Pred, Value
+from sqlforge.inference.structures.relation import Subquery
 from sqlforge.inference.structures.types import Composite
 from sqlforge.introspection.structures import Operator
 from sqlforge.tree.enums import (
@@ -29,6 +30,7 @@ from .notebook import PRED, Notebook
 @dataclass(frozen=True, slots=True)
 class Evaluator:
     env: Env
+    sub: Subquery | None = None
 
     @property
     def ctx(self):
@@ -123,12 +125,33 @@ class Evaluator:
             ):
                 return Value(Datum(ctx.false, "scalar"), e)
 
-            # AND, OR, NOT and IS DISTINCT FROM: NULL when their truth is unknown.
-            # pred() has a case for each, and its last case evaluates the expression:
-            # a boolean operator or call (a = b), read by pred() through its strictness,
-            # waits for the function work, or the two would call each other
-            case BoolExpr() | DistinctExpr():
+            # a boolean pred() reads (AND, OR, NOT, IS DISTINCT FROM, a btree comparison,
+            # x op ANY|ALL, a row comparison): NULL when its truth is unknown. pred()'s
+            # last case evaluates the expression: any other boolean operator or call
+            # (a LIKE b) waits for the function work, or the two would call each other
+            case (
+                BoolExpr()
+                | DistinctExpr()
+                | RowCompareExpr()
+                | SubLink(
+                    subLinkType=SubLinkType.ANY_SUBLINK
+                    | SubLinkType.ALL_SUBLINK
+                    | SubLinkType.ROWCOMPARE_SUBLINK
+                )
+            ):
                 return Value(Datum(self.pred(e).as_null, "scalar"), e)
+
+            case OpExpr(opno=opno) | ScalarArrayOpExpr(opno=opno) if (
+                opno in self.catalog.btree
+            ):
+                return Value(Datum(self.pred(e).as_null, "scalar"), e)
+
+            # in x op ANY (SELECT ...)'s test, the subquery's column paramid (from 1),
+            # of the row being compared (ExecScanSubPlan loads the row into the params)
+            case Param(paramkind=ParamKind.PARAM_SUBLINK, paramid=n):
+                if self.sub is None:
+                    raise AssertionError()
+                return Value(self.sub.relation.columns[n - 1], e)
 
             # rewritten tree: an operator is an OpExpr, a call a FuncExpr, its routine by OID
             # (opno, funcid). NULL when an operand is, for the strict ones: -x, ~x, +x,
@@ -179,9 +202,9 @@ class Evaluator:
 
             # this block should stay here
             # rewritten tree: the call's routine (FuncExpr.funcid, Aggref.aggfnoid):
-            # count(...) and now() are never NULL. A cast that runs a function is a
-            # call too: of the built-ins, only a cast to time or timetz gives NULL from
-            # a value (an infinite timestamp)
+            # now() is never NULL. A cast that runs a function is a call too: of the
+            # built-ins, only a cast to time or timetz gives NULL from a value (an
+            # infinite timestamp)
             case FuncExpr() | Aggref() | WindowFunc():
                 return self.from_null(self._func(e), e)
 
@@ -243,12 +266,49 @@ class Evaluator:
             case NullTest() | BooleanTest():
                 return self._is(e)
 
-            # rewritten tree: a comparison is an OpExpr, its operator (opno) a btree
-            # comparison or its negator: self._compare; two rows compared are a
-            # RowCompareExpr, the first unequal pair deciding. x op ANY|ALL (array) is a
-            # ScalarArrayOpExpr (opno, useOr), x op ANY|ALL (SELECT ...) and x IN (SELECT
-            # ...) a SubLink whose testexpr holds the operator. x LIKE ANY (array): NULL
-            # when x is, an element may be NULL too
+            # a comparison: a = b, a < b, a <> b, BETWEEN's two, x IN (a, b) with a column
+            # among a, b. An OpExpr of a btree comparison or its negator, NULL exactly when
+            # an operand is (btree treats all its operators as strict), true or false by
+            # the facts of its family's order
+            case OpExpr(opno=opno, inputcollid=coll, args=(left, right)) if (
+                opno in self.catalog.btree
+            ):
+                return self._compare(opno, coll, self.eval(left), self.eval(right))
+
+            # x op ANY|ALL (array), x [NOT] IN (1, 2) (= ANY, <> ALL), for a btree
+            # comparison. x LIKE ANY (array) waits for the function work
+            case ScalarArrayOpExpr(opno=opno, args=(left, right)) if (
+                opno in self.catalog.btree
+            ):
+                return self._quantified(e, left, right)
+
+            case RowCompareExpr():
+                return self._row_compare(e)
+
+            # x op ANY (SELECT ...) (x IN (SELECT ...) is = ANY), x op ALL (SELECT ...),
+            # (x, y) op (SELECT a, b): the test (testexpr) compares x with a row of the
+            # subquery, its columns PARAM_SUBLINK params. ANY ORs the rows' answers, ALL
+            # ANDs them; no row gives false (ANY), true (ALL) or NULL (ROWCOMPARE, one
+            # row at most) (ExecScanSubPlan). One row stands for the one that decides
+            # (true, else NULL, else false for ANY): a row the subquery may give, its
+            # invariant added by _subquery, as for a scalar subquery
+            case SubLink(
+                subLinkType=(
+                    SubLinkType.ANY_SUBLINK
+                    | SubLinkType.ALL_SUBLINK
+                    | SubLinkType.ROWCOMPARE_SUBLINK
+                ) as kind,
+                testexpr=test,
+                subselect=query,
+            ) if test is not None:
+                sub = self._subquery(query)
+                p = Evaluator(self.env, sub).pred(test)
+                match kind:
+                    case SubLinkType.ANY_SUBLINK:
+                        return Pred(~sub.empty & p.t, sub.empty | p.f)
+                    case SubLinkType.ALL_SUBLINK:
+                        return Pred(sub.empty | p.t, ~sub.empty & p.f)
+                return p.when(~sub.empty)
 
             # a IS DISTINCT FROM b: two NULLs aren't distinct, a NULL and a value are; two
             # values are by the operator (opno, the type's =), whose NULL it returns
@@ -259,8 +319,6 @@ class Evaluator:
                 both = l.null & r.null
                 equal = self._compare(opno, coll, l, r).when(~l.null & ~r.null)
                 return Pred(((l.null | r.null) & ~both) | equal.f, both | equal.t)
-
-            # rewritten tree: x [NOT] IN (a, b) is a ScalarArrayOpExpr, = ANY or <> ALL
 
             case SubLink(subLinkType=SubLinkType.EXISTS_SUBLINK, subselect=query):
                 sub = self._subquery(query)
@@ -273,8 +331,6 @@ class Evaluator:
 
             case CoalesceExpr(args=args):
                 return self._coalesce(args or ())
-
-            # rewritten tree: [NOT] BETWEEN [SYMMETRIC] comes as a BoolExpr of OpExprs
 
             # rewritten tree: a LIKE b, a ~ b, regexp_like(a, b)... is an OpExpr or a
             # FuncExpr whose routine (opno, funcid) is a strict predicate: known when no
@@ -315,6 +371,60 @@ class Evaluator:
                 case CompareType.COMPARE_NE:
                     holds = holds | ~alike
         return Pred.known(holds, ~l.null & ~r.null)
+
+    def _quantified(self, e: ScalarArrayOpExpr, left: Expr, right: Expr) -> Pred:
+        """
+        x op ANY (array) (useOr), x op ALL (array), op a btree comparison: a NULL array
+        gives NULL; an empty one false (ANY) or true (ALL), even for a NULL x; else x
+        against each element, ORed (ANY) or ANDed (ALL) in three-valued logic
+        (ExecEvalScalarArrayOp). ARRAY[a, b] (x IN (a, b)) shows its elements. Any
+        other array's are unseen: one of them stands for the one that decides, maybe
+        NULL, compared by a truth of its own
+        """
+        ctx, x = self.ctx, self.eval(left)
+        none = Pred.binary(ctx.false if e.useOr else ctx.true)
+        combine = Pred.__or__ if e.useOr else Pred.__and__
+        match right:
+            case ArrayExpr(elements=items, multidims=False):
+                each = [
+                    self._compare(e.opno, e.inputcollid, x, self.eval(i))
+                    for i in items or ()
+                ]
+                return reduce(combine, each, none)
+        array = self.eval(right)
+        empty, element = ctx.fresh(Kind.EMPTY), ctx.fresh(Kind.MAYBE)
+        one = Pred.known(ctx.fresh(Kind.TRUTH), ~x.null & ~element)
+        return self._branches([(empty, none), (~empty, one)]).when(~array.null)
+
+    def _row_compare(self, e: RowCompareExpr) -> Pred:
+        """
+        (a, b) < (c, d): pair by pair, a NULL in a pair gives NULL, the first pair that
+        isn't equal decides by its operator; all equal is true for <= and >=, false for
+        < and > (EEOP_ROWCOMPARE_STEP, EEOP_ROWCOMPARE_FINAL). Each operator is a btree
+        comparison (make_row_comparison_op)
+        """
+        ctx = self.ctx
+        paths, equal_so_far = [], ctx.true
+        pairs = zip(
+            e.opnos or (),
+            e.inputcollids or (),
+            e.largs or (),
+            e.rargs or (),
+            strict=True,
+        )
+        for opno, coll, left, right in pairs:
+            c = self.catalog.btree[opno]
+            l, r = self.eval(left), self.eval(right)
+            order, known = (cast(Oid, c.family), coll), ~l.null & ~r.null
+            equal = self.notebook.compare(order, CompareType.COMPARE_EQ, l.key, r.key)
+            decides = self.notebook.compare(
+                order, cast(CompareType, c.cmptype), l.key, r.key
+            )
+            paths.append((equal_so_far & known & ~equal, Pred.binary(decides)))
+            equal_so_far &= known & equal
+        ties = e.cmptype in (CompareType.COMPARE_LE, CompareType.COMPARE_GE)
+        paths.append((equal_so_far, Pred.binary(ctx.true if ties else ctx.false)))
+        return self._branches(paths)
 
     def _is(self, e: NullTest | BooleanTest) -> Pred:
         # IS [NOT] NULL, TRUE, FALSE, UNKNOWN
@@ -412,6 +522,14 @@ class Evaluator:
         return self._branches(paths)
 
     def _func(self, e: Expr):
+        match e:
+            # count(x), count(*) (2147, 2803, pg_proc.dat): its state starts at 0 and
+            # only grows, with no final function (pg_aggregate.dat), so 0 over no row;
+            # "except for count, these functions return a null value when no rows are
+            # selected" (the docs' aggregate functions). As a window function, 0 over an
+            # empty frame
+            case Aggref(aggfnoid=oid) | WindowFunc(winfnoid=oid) if oid in (2147, 2803):
+                return self.ctx.false
         # rewritten tree: a call is maybe NULL until the function work
         # (the tree names its routine: funcid)
         return self.ctx.fresh(Kind.MAYBE)

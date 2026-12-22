@@ -7,6 +7,7 @@ from msgspec import Struct
 from .enums import (
     BoolTestType,
     CmdType,
+    CompareType,
     GroupingSetKind,
     JoinType,
     NullTestType,
@@ -425,7 +426,7 @@ class RowCompareExpr(Node, frozen=True):
     """`(a, b) < (c, d)`, compared pair by pair: the first unequal pair decides (= and <>
     on rows are an AND or OR of comparisons instead)"""
 
-    cmptype: int
+    cmptype: CompareType  # <, <=, >= or >
     opnos: tuple[Oid, ...] | None
     opfamilies: tuple[Oid, ...] | None
     inputcollids: tuple[Oid, ...] | None
