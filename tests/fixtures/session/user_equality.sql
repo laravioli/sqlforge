@@ -9,6 +9,11 @@
 -- note: never says t.d = t.d is false: NULLIF keeps t.d, a value or a NULL
 SELECT NULLIF(t.d, t.d) AS r FROM t;
 
+-- name: ue_nullif_null_right :many
+-- expect: NN
+-- note: eq_null(t.id, NULL) is true, but NULLIF never calls = on a NULL: t.id comes back
+SELECT NULLIF(t.id, t.s) AS r FROM t WHERE t.s IS NULL;
+
 -- name: ue_case_on_null :many
 -- expect: NN
 -- note: eq_null(NULL, t.s) is true: on a NULL t.i the arm is taken, 1

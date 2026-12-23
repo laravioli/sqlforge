@@ -65,6 +65,9 @@ class Evaluator:
             return self.caseval
         return Operand(self.eval(e), e)
 
+    def pred(self, e: Expr) -> Boolean:
+        return cast(Boolean, self.eval(e))
+
     def eval(self, e: Expr) -> Value:
         ctx = self.ctx
 
@@ -96,8 +99,11 @@ class Evaluator:
             case Param(paramkind=ParamKind.PARAM_EXTERN, paramid=n):
                 return self.to_value(ctx.param(n), e)
 
-            case Const(consttype=oid) if oid == BOOL_OID:
-                return self.pred(e)
+            # true or false: a boolean's one byte (a Datum's first or last, by the
+            # machine's byte order), the others 0
+            case Const(consttype=oid, constvalue=bytes() as value) if oid == BOOL_OID:
+                truth = ctx.true if any(value) else ctx.false
+                return Boolean.binary(truth)
 
             # a constant of its type (consttype), NULL too: a row's fields are its
             # type's, each maybe NULL ('(,)'::pair IS NULL is true), a NULL's too:
@@ -135,37 +141,94 @@ class Evaluator:
                 equal = self._compare(opno, coll, l, r).t
                 return l.value.null_when(~r.null & equal)
 
-            # CASE: the arm taken, a row field by field; each arm is of casetype already,
-            # PostgreSQL's cast written on it (transformCaseExpr)
             case CaseExpr():
-                arms = [(taken, self.eval(x)) for taken, x in self._case(e)]
-                col = arms[-1][1]
-                for taken, arm in reversed(arms[:-1]):
-                    col = ite(taken, arm, col)
-                return col
+                return self._case(e)
 
-            # a boolean pred() reads: a test, AND, OR, NOT, a btree comparison, EXISTS,
-            # x op ANY|ALL... pred()'s last case evaluates any other: a column, a call,
-            # CASE
-            case (
-                BoolExpr()
-                | NullTest()
-                | BooleanTest()
-                | DistinctExpr()
-                | RowCompareExpr()
-                | SubLink(
-                    subLinkType=SubLinkType.EXISTS_SUBLINK
-                    | SubLinkType.ANY_SUBLINK
-                    | SubLinkType.ALL_SUBLINK
-                    | SubLinkType.ROWCOMPARE_SUBLINK
-                )
-            ):
-                return self.pred(e)
+            case BoolExpr(boolop="and", args=args):
+                return reduce(Boolean.__and__, map(self.pred, args or ()))
 
-            case OpExpr(opno=opno) | ScalarArrayOpExpr(opno=opno) if (
+            case BoolExpr(boolop="or", args=args):
+                return reduce(Boolean.__or__, map(self.pred, args or ()))
+
+            case BoolExpr(boolop="not", args=(this,)):
+                return ~self.pred(this)
+
+            # IS [NOT] NULL, IS [NOT] TRUE, FALSE, UNKNOWN: true or false, never NULL
+            case NullTest():
+                return Boolean.binary(self._null_test(e))
+
+            case BooleanTest(arg=this, booltesttype=test):
+                p = self.pred(this)
+                holds = {
+                    BoolTestType.IS_TRUE: p.t,
+                    BoolTestType.IS_NOT_TRUE: ~p.t,
+                    BoolTestType.IS_FALSE: p.f,
+                    BoolTestType.IS_NOT_FALSE: ~p.f,
+                    BoolTestType.IS_UNKNOWN: p.null,
+                    BoolTestType.IS_NOT_UNKNOWN: ~p.null,
+                }[test]
+                return Boolean.binary(holds)
+
+            # a comparison: a = b, a < b, a <> b, BETWEEN's two, x IN (a, b) with a column
+            # among a, b. An OpExpr of a btree comparison or its negator, NULL exactly when
+            # an operand is (btree treats all its operators as strict), true or false by
+            # the facts of its family's order
+            case OpExpr(opno=opno, inputcollid=coll, args=(left, right)) if (
                 opno in self.catalog.btree
             ):
-                return self.pred(e)
+                l, r = self.to_operand(left), self.to_operand(right)
+                return self._compare(opno, coll, l, r)
+
+            # x op ANY|ALL (array), x [NOT] IN (1, 2) (= ANY, <> ALL), for a btree
+            # comparison. x LIKE ANY (array) waits for the function work
+            case ScalarArrayOpExpr(opno=opno, args=(left, right)) if (
+                opno in self.catalog.btree
+            ):
+                return self._quantified(e, left, right)
+
+            case RowCompareExpr():
+                return self._row_compare(e)
+
+            # x op ANY (SELECT ...) (x IN (SELECT ...) is = ANY), x op ALL (SELECT ...),
+            # (x, y) op (SELECT a, b): the test (testexpr) compares x with a row of the
+            # subquery, its columns PARAM_SUBLINK params. ANY ORs the rows' answers, ALL
+            # ANDs them; no row gives false (ANY), true (ALL) or NULL (ROWCOMPARE, one
+            # row at most) (ExecScanSubPlan). One row stands for the one that decides
+            # (true, else NULL, else false for ANY): a row the subquery may give, its
+            # invariant added by _subquery, as for a scalar subquery
+            case SubLink(
+                subLinkType=(
+                    SubLinkType.ANY_SUBLINK
+                    | SubLinkType.ALL_SUBLINK
+                    | SubLinkType.ROWCOMPARE_SUBLINK
+                ) as kind,
+                testexpr=test,
+                subselect=query,
+            ) if test is not None:
+                sub = self._subquery(query)
+                one = Evaluator(self.env, sub, self.caseval).pred(test)
+                match kind:
+                    case SubLinkType.ANY_SUBLINK:
+                        none = Boolean.binary(ctx.false)
+                    case SubLinkType.ALL_SUBLINK:
+                        none = Boolean.binary(ctx.true)
+                    case _:
+                        none = Boolean(ctx.false, ctx.false)
+                return ite(sub.empty, none, one)
+
+            # a IS DISTINCT FROM b: two NULLs aren't distinct, a NULL and a value are; two
+            # values are by the operator (opno, the type's =), whose NULL it returns
+            # (EEOP_DISTINCT). IS NOT DISTINCT FROM is a NOT of it, and against a NULL
+            # constant a NullTest (make_nulltest_from_distinct)
+            case DistinctExpr(opno=opno, inputcollid=coll, args=(left, right)):
+                l, r = self.to_operand(left), self.to_operand(right)
+                both = l.null & r.null
+                equal = self._compare(opno, coll, l, r).null_when(l.null | r.null)
+                return Boolean(((l.null | r.null) & ~both) | equal.f, both | equal.t)
+
+            case SubLink(subLinkType=SubLinkType.EXISTS_SUBLINK, subselect=query):
+                sub = self._subquery(query)
+                return Boolean.binary(~sub.empty)
 
             # in x op ANY (SELECT ...)'s test, the subquery's column paramid (from 1),
             # of the row being compared (ExecScanSubPlan loads the row into the params)
@@ -181,8 +244,9 @@ class Evaluator:
 
             # rewritten tree: an operator is an OpExpr, a call a FuncExpr, its routine by OID
             # (opno, funcid). NULL when an operand is, for the strict ones: -x, ~x, +x,
-            # a + b, power(a, b); a || b only when a side is NULL, an array or jsonb side
-            # aside. The function work: a rule by symbol is wrong for a user's +
+            # a + b, a LIKE b, power(a, b); a || b only when a side is NULL, an array or
+            # jsonb side aside. The function work: a rule by symbol is wrong for a
+            # user's +
 
             # a cast to a domain declared NOT NULL, or over one, is never NULL: its NOT
             # NULL check raises on a NULL (ExecInitCoerceToDomain; load_domaintype_info
@@ -251,6 +315,8 @@ class Evaluator:
             case FuncExpr() | Aggref() | WindowFunc():
                 return self.to_value(self._func(e), e)
 
+            # rewritten tree: the NULL of what isn't read could be one fact at each use
+            # of e, as a boolean's truth is (to_value), but for what is volatile
             case _:
                 return self.to_value(ctx.fresh(Kind.MAYBE), e)
 
@@ -283,102 +349,6 @@ class Evaluator:
             tuple(zip(names, (c.shape for c in cols), strict=True))
         )
         return Record(t, ctx.false, tuple(cols))
-
-    def pred(self, e: Expr) -> Boolean:
-        # rewritten tree: a predicate's three-valued truth (WHERE, ON,
-        # CASE WHEN). Its cases change to the tree's nodes (OpExpr, ScalarArrayOpExpr,
-        # BoolExpr...)
-        ctx = self.ctx
-        match e:
-            case BoolExpr(boolop="and", args=args):
-                return reduce(Boolean.__and__, map(self.pred, args or ()))
-
-            case BoolExpr(boolop="or", args=args):
-                return reduce(Boolean.__or__, map(self.pred, args or ()))
-
-            case BoolExpr(boolop="not", args=(this,)):
-                return ~self.pred(this)
-
-            case Const(constisnull=True):
-                return Boolean(ctx.false, ctx.false)
-
-            # true or false: a boolean's one byte (a Datum's first or last, by the
-            # machine's byte order), the others 0
-            case Const(consttype=oid, constvalue=bytes() as value) if oid == BOOL_OID:
-                p = Boolean.binary(ctx.true)
-                return p if any(value) else ~p
-
-            case NullTest() | BooleanTest():
-                return self._is(e)
-
-            # a comparison: a = b, a < b, a <> b, BETWEEN's two, x IN (a, b) with a column
-            # among a, b. An OpExpr of a btree comparison or its negator, NULL exactly when
-            # an operand is (btree treats all its operators as strict), true or false by
-            # the facts of its family's order
-            case OpExpr(opno=opno, inputcollid=coll, args=(left, right)) if (
-                opno in self.catalog.btree
-            ):
-                return self._compare(
-                    opno, coll, self.to_operand(left), self.to_operand(right)
-                )
-
-            # x op ANY|ALL (array), x [NOT] IN (1, 2) (= ANY, <> ALL), for a btree
-            # comparison. x LIKE ANY (array) waits for the function work
-            case ScalarArrayOpExpr(opno=opno, args=(left, right)) if (
-                opno in self.catalog.btree
-            ):
-                return self._quantified(e, left, right)
-
-            case RowCompareExpr():
-                return self._row_compare(e)
-
-            # x op ANY (SELECT ...) (x IN (SELECT ...) is = ANY), x op ALL (SELECT ...),
-            # (x, y) op (SELECT a, b): the test (testexpr) compares x with a row of the
-            # subquery, its columns PARAM_SUBLINK params. ANY ORs the rows' answers, ALL
-            # ANDs them; no row gives false (ANY), true (ALL) or NULL (ROWCOMPARE, one
-            # row at most) (ExecScanSubPlan). One row stands for the one that decides
-            # (true, else NULL, else false for ANY): a row the subquery may give, its
-            # invariant added by _subquery, as for a scalar subquery
-            case SubLink(
-                subLinkType=(
-                    SubLinkType.ANY_SUBLINK
-                    | SubLinkType.ALL_SUBLINK
-                    | SubLinkType.ROWCOMPARE_SUBLINK
-                ) as kind,
-                testexpr=test,
-                subselect=query,
-            ) if test is not None:
-                sub = self._subquery(query)
-                p = Evaluator(self.env, sub, self.caseval).pred(test)
-                match kind:
-                    case SubLinkType.ANY_SUBLINK:
-                        return Boolean(~sub.empty & p.t, sub.empty | p.f)
-                    case SubLinkType.ALL_SUBLINK:
-                        return Boolean(sub.empty | p.t, ~sub.empty & p.f)
-                return p.null_when(sub.empty)
-
-            # a IS DISTINCT FROM b: two NULLs aren't distinct, a NULL and a value are; two
-            # values are by the operator (opno, the type's =), whose NULL it returns
-            # (EEOP_DISTINCT). IS NOT DISTINCT FROM is a NOT of it, and against a NULL
-            # constant a NullTest (make_nulltest_from_distinct)
-            case DistinctExpr(opno=opno, inputcollid=coll, args=(left, right)):
-                l, r = self.to_operand(left), self.to_operand(right)
-                both = l.null & r.null
-                equal = self._compare(opno, coll, l, r).null_when(l.null | r.null)
-                return Boolean(((l.null | r.null) & ~both) | equal.f, both | equal.t)
-
-            case SubLink(subLinkType=SubLinkType.EXISTS_SUBLINK, subselect=query):
-                sub = self._subquery(query)
-                return Boolean.binary(~sub.empty)
-
-            # rewritten tree: a LIKE b, a ~ b, regexp_like(a, b)... is an OpExpr or a
-            # FuncExpr whose routine (opno, funcid) is a strict predicate: known when no
-            # operand is NULL (the function work)
-
-            # rewritten tree: a boolean expression (its type) unknown here is NULL by a
-            # reusable fact (the notebook's UNKNOWN), the same at each use
-            case _:
-                return cast(Boolean, self.eval(e))
 
     def _compare(self, opno: Oid, collation: Oid, l: Operand, r: Operand) -> Boolean:
         """
@@ -464,48 +434,30 @@ class Evaluator:
             )
         return rest
 
-    def _is(self, e: NullTest | BooleanTest) -> Boolean:
-        # IS [NOT] NULL, TRUE, FALSE, UNKNOWN
-        match e:
-            case BooleanTest(arg=left, booltesttype=test):  # IS [NOT] TRUE...
-                p = self.pred(left)
-                holds = {
-                    BoolTestType.IS_TRUE: p.t,
-                    BoolTestType.IS_NOT_TRUE: ~p.t,
-                    BoolTestType.IS_FALSE: p.f,
-                    BoolTestType.IS_NOT_FALSE: ~p.f,
-                    BoolTestType.IS_UNKNOWN: p.null,
-                    BoolTestType.IS_NOT_UNKNOWN: ~p.null,
-                }[test]
-                return Boolean.binary(holds)
-
-            # the value itself, whatever its type, when not argisrow: x IS DISTINCT FROM
-            # NULL is a NullTest on x (make_nulltest_from_distinct), and
-            # ROW(NULL, NULL)::pair IS NOT DISTINCT FROM NULL is false
-            case NullTest(arg=left, nulltesttype=test, argisrow=False):
-                null = self.eval(left).null
-                return Boolean.binary(
-                    ~null if test is NullTestType.IS_NOT_NULL else null
-                )
-
-            case NullTest(arg=left, nulltesttype=test):
-                negate = test is NullTestType.IS_NOT_NULL
-                return Boolean.binary(self._null_test(left, negate))
-
-    def _null_test(self, e: Expr, negate: bool) -> Formula:
+    def _null_test(self, e: NullTest) -> Formula:
         """
-        a row's IS NULL, or IS NOT NULL when negate (NullTest.argisrow). A row IS NULL
-        when it is NULL or all its fields are, IS NOT NULL when it isn't and none of its
-        fields is: ROW(1, NULL) is neither. A row whose fields aren't known (a record from
-        a call): whether they are all NULL, or none, is unknown
+        whether x IS NULL, or x IS NOT NULL, is true. A row's test (argisrow) reads
+        its fields too: IS NULL when the row is NULL or all its fields are, IS NOT NULL
+        when it isn't and none of its fields is. ROW(1, NULL) is neither
+        (ExecEvalRowNullInt)
         """
-        row, ctx = self.eval(e), self.ctx
-        if not isinstance(row, Record):
-            known = ctx.fresh(Kind.TRUTH)
-            return ~row.null & known if negate else row.null | known
-        if not negate:
-            return row.null | ctx.all(row.nulls)
-        not_null = ~row.null & ctx.all(~f for f in row.nulls)
+        x, ctx = self.eval(e.arg), self.ctx
+        is_null = e.nulltesttype is NullTestType.IS_NULL
+
+        # the value's own NULL, whatever its type: x IS DISTINCT FROM NULL is a
+        # NullTest on x (make_nulltest_from_distinct), and ROW(NULL, NULL)::pair IS NOT
+        # DISTINCT FROM NULL is false
+        if not e.argisrow:
+            return x.null if is_null else ~x.null
+
+        # a record from a call: whether its fields are all NULL, or none, is unknown
+        if not isinstance(x, Record):
+            fields = ctx.fresh(Kind.TRUTH)
+            return x.null | fields if is_null else ~x.null & fields
+        if is_null:
+            return x.null | ctx.all(x.nulls)
+
+        fields = ctx.all(~f for f in x.nulls)
         # ROW(...)::t's NULL constant at an attribute dropped from t (H.57): the planner
         # folds a ROW of constants into one row value, whose test skips the dropped
         # attribute; it splits any other ROW's test per argument, where that NULL makes
@@ -513,30 +465,30 @@ class Evaluator:
         # may a column: the planner first pulls up a subquery, a view or a WITH query,
         # and expands a virtual generated column, so `ROW(s.a, s.b)::t IS NOT NULL`
         # over FROM (SELECT 1 AS a, 2 AS b) s is true (subquery_planner, H.79)
-        match e:
-            case RowExpr(args=tuple() as args) if len(args) > len(row.shape.fields):
-                if all(isinstance(a, Const) for a in args):
-                    return not_null
-                return not_null & ctx.fresh(Kind.TRUTH)
-        return not_null
+        match e.arg:
+            case RowExpr(args=tuple() as args) if len(args) > len(x.fields):
+                if not all(isinstance(a, Const) for a in args):
+                    fields &= ctx.fresh(Kind.TRUTH)
+        return ~x.null & fields
 
-    def _case(self, expr: CaseExpr) -> Sequence[tuple[Formula, Expr]]:
+    def _case(self, e: CaseExpr) -> Value:
         """
-        each arm with the condition to take it: the first test that is true. In CASE x
-        WHEN v, x is evaluated once and each test is PostgreSQL's x = v, with the = the
-        parser found (a user's too), x read there as a CaseTestExpr (transformCaseExpr)
+        CASE: the result of the first WHEN that is true, else the ELSE's (a NULL
+        constant when none is written), a row field by field; each is of casetype
+        already, PostgreSQL's cast written on it (transformCaseExpr). In CASE x WHEN v,
+        x is evaluated once and each test is PostgreSQL's x = v, with the = the parser
+        found (a user's too), x read there as a CaseTestExpr
         """
         tests = self
-        if expr.arg is not None:
-            tests = Evaluator(self.env, self.sub, self.to_operand(expr.arg))
-        paths, none_taken = [], self.ctx.true
-        for i in expr.args or ():  # CaseWhen
-            b = tests.pred(i.expr)
-            paths.append((none_taken & b.t, i.result))
-            none_taken &= ~b.t
-        # defresult is always there: a NULL constant without ELSE
-        paths.append((none_taken, expr.defresult))
-        return paths
+        if e.arg is not None:
+            tests = Evaluator(self.env, self.sub, self.to_operand(e.arg))
+        whens = [(tests.pred(w.expr).t, self.eval(w.result)) for w in e.args or ()]
+        # from the last WHEN back: its result where its test is true, else what
+        # follows it
+        result = self.eval(e.defresult)
+        for test, then in reversed(whens):
+            result = ite(test, then, result)
+        return result
 
     def _func(self, e: Expr):
         match e:

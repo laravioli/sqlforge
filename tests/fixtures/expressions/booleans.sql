@@ -33,6 +33,12 @@ SELECT p.a IS DISTINCT FROM p.b AS differ, p.a IS NOT DISTINCT FROM p.b AS same 
 -- witness: INSERT INTO parent (a, b) VALUES (1, NULL), (2, 3)
 SELECT (p.b > 0) IS TRUE AS positive, (p.b > 0) IS UNKNOWN AS unknown FROM parent p;
 
+-- name: not_is_true :many
+-- expect: ⊤
+-- note: IS TRUE is false on a NULL: its NOT keeps the NULLs beside the false ones
+-- witness: INSERT INTO pz.t (id, c, s2, f, g, rn) VALUES (1, 1, 'x', false, true, ROW(1, 'y')), (2, 1, 'x', NULL, true, ROW(1, 'y'))
+SELECT t.f FROM pz.t t WHERE NOT (t.f IS TRUE);
+
 -- name: and_of_null_tests :many
 -- expect: NN
 -- note: an AND of tests that are never NULL is never NULL
