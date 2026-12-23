@@ -53,3 +53,9 @@ SELECT CASE WHEN t.a = t.b THEN 1 END AS r FROM pz.t t WHERE t.a <= t.b AND t.b 
 -- two orders, so the filter can hold
 -- witness: INSERT INTO user_eq.t (id, s, s2) VALUES (1, 'a', 'A')
 SELECT t.id FROM user_eq.t t WHERE NOT (t.s = t.s2) AND t.s = t.s2 COLLATE user_eq.ci;
+
+-- name: collate_on_either_side :many
+-- expect: NN
+-- note: the collation is the comparison's, whichever side writes it: one pair, one fact
+SELECT CASE WHEN t.s COLLATE "C" < t.s2 THEN 1 END AS r
+FROM pz.t t WHERE t.s < t.s2 COLLATE "C";

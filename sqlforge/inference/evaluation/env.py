@@ -6,8 +6,8 @@ from typing import Protocol
 
 from sqlforge.inference.catalog import Catalog
 from sqlforge.inference.context import Context, Formula
-from sqlforge.inference.structures.datum import Datum
 from sqlforge.inference.structures.relation import Relation, Row, RtIndex, Subquery
+from sqlforge.inference.structures.value import Datum
 from sqlforge.tree.nodes import Query
 
 from .notebook import Notebook

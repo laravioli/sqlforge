@@ -19,8 +19,8 @@ from .catalog import Catalog, Table, View
 from .context import Context, Formula, Kind
 from .evaluation import Env, Evaluator, Notebook
 from .exception import Unsupported
-from .structures.datum import Datum
 from .structures.relation import Relation, Row, Subquery, Template
+from .structures.value import Datum
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +63,7 @@ class ScopedAnalyzer:
         names = tuple(e.resname or "" for e in self.query.targetList or ())
         ev = Evaluator(self.env(relation.unstored(varno, names)))
         return Relation.from_cols(
-            self.ctx, tuple(ev.eval(e).datum for e in casts or ()), relation.invariant
+            self.ctx, tuple(ev.eval(e) for e in casts or ()), relation.invariant
         )
 
     def child(self, stmt: Query, outer: Env | None):
@@ -137,7 +137,7 @@ class ScopedAnalyzer:
     def _project(self, row: Row) -> Relation:
         ev = Evaluator(self.env(row))
         columns = tuple(
-            ev.eval(target.expr).datum
+            ev.eval(target.expr)
             for target in self.query.targetList or ()
             if not target.resjunk
         )
@@ -176,7 +176,7 @@ class ScopedAnalyzer:
                     tuple(
                         Datum(self.ctx.true, "unknown")
                         if x is None
-                        else Evaluator(env).eval(x).datum
+                        else Evaluator(env).eval(x)
                         for x in rte.joinaliasvars or rte.groupexprs or ()
                     ),
                     self.ctx.true,
@@ -194,9 +194,7 @@ class ScopedAnalyzer:
             case RTEKind.RTE_VALUES:
                 ev = Evaluator(env)
                 lists = (
-                    Relation(
-                        self.ctx, tuple(ev.eval(x).datum for x in row), self.ctx.true
-                    )
+                    Relation(self.ctx, tuple(ev.eval(x) for x in row), self.ctx.true)
                     for row in rte.values_lists or ()
                 )
                 return reduce(Relation.union, lists).unstored(rtindex, names)

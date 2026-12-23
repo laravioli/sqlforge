@@ -7,10 +7,8 @@ from typing import cast
 
 from sqlforge.inference.catalog import Catalog
 from sqlforge.inference.context import Formula, Kind
-from sqlforge.inference.structures.datum import Datum
-from sqlforge.inference.structures.eval import Pred, Value
 from sqlforge.inference.structures.relation import Subquery
-from sqlforge.inference.structures.shape import Composite
+from sqlforge.inference.structures.value import Composite, Datum, Operand, Pred
 from sqlforge.introspection.structures import Operator
 from sqlforge.tree.enums import (
     BoolTestType,
@@ -31,7 +29,7 @@ from .notebook import PRED, Notebook
 class Evaluator:
     env: Env
     sub: Subquery | None = None
-    caseval: Value | None = None
+    caseval: Operand | None = None
 
     @property
     def ctx(self):
@@ -45,40 +43,44 @@ class Evaluator:
     def catalog(self) -> Catalog:
         return self.env.analyzer.catalog
 
-    def from_null(self, null: Formula, e: Expr) -> Value:
-        """e's value, known only by its NULL: a composite's fields each maybe NULL"""
-        return Value(Datum.from_null(null, self.catalog.shape_of(e), self.ctx), e)
+    def to_datum(self, null: Formula, e: Expr) -> Datum:
+        return Datum.lift(null, self.catalog.shape_of(e), self.ctx)
 
-    def eval(self, e: Expr) -> Value:
+    def to_operand(self, e: Expr) -> Operand:
+        if isinstance(e, CaseTestExpr) and self.caseval is not None:
+            return self.caseval
+        return Operand(self.eval(e), e)
+
+    def eval(self, e: Expr) -> Datum:
         ctx = self.ctx
 
         match e:
             case Var(varno=n, varattno=0, varlevelsup=up):
-                return Value(self.env.item(n, up), e)
+                return self.env.item(n, up)
 
             case Var(varno=n, varattno=attno, varlevelsup=up) if attno < 0:
-                return self.from_null(self.env.item(n, up).null, e)
+                return self.to_datum(self.env.item(n, up).null, e)
 
             case Var(varno=n, varattno=attno, varlevelsup=up):
-                return Value(self.env.item(n, up).field(attno), e)
+                return self.env.item(n, up).field(attno)
 
             # a field of a row. A record a call returns (OUT parameters) has no layout
             # the catalog knows: its field is of the node's type (resulttype), its
             # NULL unknown
             case FieldSelect(arg=arg, fieldnum=attnum):
-                row = self.eval(arg).datum
+                row = self.eval(arg)
                 match row.shape:
                     case Composite():
-                        return Value(row.field(attnum), e)
+                        return row.field(attnum)
                     case _:
-                        return self.from_null(row.null | ctx.fresh(Kind.MAYBE), e)
+                        return self.to_datum(row.null | ctx.fresh(Kind.MAYBE), e)
 
             case RowExpr(args=args):
-                return Value(self._row(e, args or ()), e)
+                return self._row(e, args or ())
 
             # the statement's own parameter, $n: NULL by the same variable at each use
             case Param(paramkind=ParamKind.PARAM_EXTERN, paramid=n):
-                return self.from_null(ctx.param(n), e)
+                return self.to_datum(ctx.param(n), e)
 
             # a constant of its type (consttype), NULL too: a row's fields are its
             # type's, each maybe NULL ('(,)'::pair IS NULL is true), a NULL's too:
@@ -86,46 +88,46 @@ class Evaluator:
             # type, and in SELECT NULL UNION ALL SELECT ROW(NULL, NULL)::pair the row
             # side IS NULL as well
             case Const(constisnull=isnull):
-                return self.from_null(ctx.true if isnull else ctx.false, e)
+                return self.to_datum(ctx.true if isnull else ctx.false, e)
 
             # a scalar subquery: its one column, NULL when it has no row too
             case SubLink(subLinkType=SubLinkType.EXPR_SUBLINK, subselect=query):
                 sub = self._subquery(query)
                 c = sub.relation.columns[0]
-                return Value(Datum(sub.scalar_null, c.shape, c.fields, c.stored), e)
+                return Datum(sub.scalar_null, c.shape, c.fields, c.stored)
 
             # COALESCE: the first argument that isn't NULL, a row field by field; each
             # argument is of coalescetype already, PostgreSQL's cast written on it
             # (transformCoalesceExpr)
             case CoalesceExpr(args=args):
-                options = [self.eval(x).datum for x in args or ()]
+                options = [self.eval(x) for x in args or ()]
                 col = options[-1]
                 for option in reversed(options[:-1]):
                     col = option.ite(~option.null, col)
-                return Value(col, e)
+                return col
 
             # GREATEST, LEAST: NULL when all are; which argument wins depends on the values
             case MinMaxExpr(args=args):
-                return self.from_null(ctx.all(self.eval(x).null for x in args or ()), e)
+                return self.to_datum(ctx.all(self.eval(x).null for x in args or ()), e)
 
             # NULLIF(l, r): l itself, or NULL when l = r. The operator (opno, the type's
             # =) is never called on a NULL: a NULL l gives NULL, a NULL r gives l
             # (EEOP_NULLIF)
             case NullIfExpr(opno=opno, inputcollid=coll, args=(left, right)):
-                l, r = self.eval(left), self.eval(right)
+                l, r = self.to_operand(left), self.to_operand(right)
                 equal = self._compare(opno, coll, l, r).t
                 null = l.null | (~l.null & ~r.null & equal)
                 d = l.datum
-                return Value(Datum(null, d.shape, d.fields, d.stored), e)
+                return Datum(null, d.shape, d.fields, d.stored)
 
             # CASE: the arm taken, a row field by field; each arm is of casetype already,
             # PostgreSQL's cast written on it (transformCaseExpr)
             case CaseExpr():
-                arms = [(taken, self.eval(x).datum) for taken, x in self._case(e)]
+                arms = [(taken, self.eval(x)) for taken, x in self._case(e)]
                 col = arms[-1][1]
                 for taken, arm in reversed(arms[:-1]):
                     col = arm.ite(taken, col)
-                return Value(col, e)
+                return col
 
             # a test, true or false whatever it reads: never NULL
             case (
@@ -133,7 +135,7 @@ class Evaluator:
                 | BooleanTest()
                 | SubLink(subLinkType=SubLinkType.EXISTS_SUBLINK)
             ):
-                return self.from_null(ctx.false, e)
+                return self.to_datum(ctx.false, e)
 
             # a boolean pred() reads (AND, OR, NOT, IS DISTINCT FROM, a btree comparison,
             # x op ANY|ALL, a row comparison): NULL when its truth is unknown. pred()'s
@@ -149,24 +151,24 @@ class Evaluator:
                     | SubLinkType.ROWCOMPARE_SUBLINK
                 )
             ):
-                return self.from_null(self.pred(e).as_null, e)
+                return self.to_datum(self.pred(e).as_null, e)
 
             case OpExpr(opno=opno) | ScalarArrayOpExpr(opno=opno) if (
                 opno in self.catalog.btree
             ):
-                return self.from_null(self.pred(e).as_null, e)
+                return self.to_datum(self.pred(e).as_null, e)
 
             # in x op ANY (SELECT ...)'s test, the subquery's column paramid (from 1),
             # of the row being compared (ExecScanSubPlan loads the row into the params)
             case Param(paramkind=ParamKind.PARAM_SUBLINK, paramid=n):
                 if self.sub is None:
                     raise AssertionError()
-                return Value(self.sub.relation.columns[n - 1], e)
+                return self.sub.relation.columns[n - 1]
 
             # in CASE x WHEN v's test x = v, x: the CASE evaluates it once and its tests
-            # read it (ExecInitExprRec's T_CaseExpr, caseval), keyed by x's expression
+            # read it (ExecInitExprRec's T_CaseExpr, caseval)
             case CaseTestExpr() if self.caseval is not None:
-                return self.caseval
+                return self.caseval.datum
 
             # rewritten tree: an operator is an OpExpr, a call a FuncExpr, its routine by OID
             # (opno, funcid). NULL when an operand is, for the strict ones: -x, ~x, +x,
@@ -180,26 +182,26 @@ class Evaluator:
             case CoerceToDomain(arg=this, resulttype=oid) if (
                 self.catalog.domain_not_null(oid)
             ):
-                d = self.eval(this).datum
-                return Value(Datum(ctx.false, d.shape, d.fields, d.stored), e)
+                d = self.eval(this)
+                return Datum(ctx.false, d.shape, d.fields, d.stored)
 
             # a cast that runs no function keeps the value: to a binary compatible type
             # (varchar to text), to a domain (its CHECK fails, never NULLs). A domain
             # over a row type and its base are one Composite: the value keeps its fields
             case RelabelType(arg=this) | CoerceToDomain(arg=this):
-                return Value(self.eval(this).datum, e)
+                return self.eval(this)
 
             # a child table's row read as its parent's (inheritance, a typed table,
             # coerce_type): the same row, the parent's fields taken from it by name, as
             # an inherited column keeps its name and its type. Both are tables' row
             # types, which the catalog holds
             case ConvertRowtypeExpr(arg=this):
-                row = self.eval(this).datum
+                row = self.eval(this)
                 child = cast(Composite, row.shape)
                 parent = cast(Composite, self.catalog.shape_of(e))
                 by_name = dict(zip((n for n, _ in child.fields), row.fields))
                 fields = tuple(by_name[n] for n, _ in parent.fields)
-                return Value(Datum(row.null, parent, fields, row.stored), e)
+                return Datum(row.null, parent, fields, row.stored)
 
             # a cast through text (x::text, a text column cast to numeric): x's output
             # function, then the type's input function. NULL exactly when x is: the
@@ -207,13 +209,13 @@ class Evaluator:
             # function refuses raises (EEOP_IOCOERCE). An array's cast (a::int8[]) is
             # NULL exactly when the array is, each element cast (ExecEvalArrayCoerce)
             case CoerceViaIO(arg=this) | ArrayCoerceExpr(arg=this):
-                return self.from_null(self.eval(this).null, e)
+                return self.to_datum(self.eval(this).null, e)
 
             case CollateExpr(arg=this):
                 return self.eval(this)
 
             case ArrayExpr() | SubLink(subLinkType=SubLinkType.ARRAY_SUBLINK):
-                return self.from_null(ctx.false, e)
+                return self.to_datum(ctx.false, e)
 
             # CURRENT_DATE, CURRENT_USER, SESSION_USER, CURRENT_CATALOG...: never NULL;
             # CURRENT_SCHEMA is NULL when no schema of the search path exists
@@ -221,7 +223,7 @@ class Evaluator:
             case SQLValueFunction(op=op) if (
                 op != SQLValueFunctionOp.SVFOP_CURRENT_SCHEMA
             ):
-                return self.from_null(ctx.false, e)
+                return self.to_datum(ctx.false, e)
 
             # this block should stay here
             # rewritten tree: the call's routine (FuncExpr.funcid, Aggref.aggfnoid):
@@ -229,10 +231,10 @@ class Evaluator:
             # built-ins, only a cast to time or timetz gives NULL from a value (an
             # infinite timestamp)
             case FuncExpr() | Aggref() | WindowFunc():
-                return self.from_null(self._func(e), e)
+                return self.to_datum(self._func(e), e)
 
             case _:
-                return self.from_null(ctx.fresh(Kind.MAYBE), e)
+                return self.to_datum(ctx.fresh(Kind.MAYBE), e)
 
     def _row(self, e: RowExpr, args: Sequence[Expr]) -> Datum:
         """
@@ -244,7 +246,7 @@ class Evaluator:
         fields f1, f2... by position
         """
         ctx = self.ctx
-        cols = [self.eval(a).datum for a in args]
+        cols = [self.eval(a) for a in args]
         match self.catalog.shape_of(e):
             # a view keeps ROW(...)::t as written: an attribute t gained since (ALTER
             # TYPE t ADD ATTRIBUTE) has no argument, and PostgreSQL fills it with NULL
@@ -254,8 +256,8 @@ class Evaluator:
                 fields = tuple(
                     cols[n - 1]
                     if n <= len(cols)
-                    else Datum.from_null(ctx.fresh(Kind.MAYBE), ft, ctx)
-                    for n, (_, ft) in zip(t.attnums, t.fields, strict=True)
+                    else Datum.lift(ctx.fresh(Kind.MAYBE), s, ctx)
+                    for n, (_, s) in zip(t.attnums, t.fields, strict=True)
                 )
                 return Datum(ctx.false, t, fields)
         names = e.colnames or tuple(f"f{i}" for i in range(1, len(cols) + 1))
@@ -298,7 +300,9 @@ class Evaluator:
             case OpExpr(opno=opno, inputcollid=coll, args=(left, right)) if (
                 opno in self.catalog.btree
             ):
-                return self._compare(opno, coll, self.eval(left), self.eval(right))
+                return self._compare(
+                    opno, coll, self.to_operand(left), self.to_operand(right)
+                )
 
             # x op ANY|ALL (array), x [NOT] IN (1, 2) (= ANY, <> ALL), for a btree
             # comparison. x LIKE ANY (array) waits for the function work
@@ -340,7 +344,7 @@ class Evaluator:
             # (EEOP_DISTINCT). IS NOT DISTINCT FROM is a NOT of it, and against a NULL
             # constant a NullTest (make_nulltest_from_distinct)
             case DistinctExpr(opno=opno, inputcollid=coll, args=(left, right)):
-                l, r = self.eval(left), self.eval(right)
+                l, r = self.to_operand(left), self.to_operand(right)
                 both = l.null & r.null
                 equal = self._compare(opno, coll, l, r).when(~l.null & ~r.null)
                 return Pred(((l.null | r.null) & ~both) | equal.f, both | equal.t)
@@ -369,7 +373,7 @@ class Evaluator:
                     known=~self.eval(e).null,
                 )
 
-    def _compare(self, opno: Oid, collation: Oid, l: Value, r: Value) -> Pred:
+    def _compare(self, opno: Oid, collation: Oid, l: Operand, r: Operand) -> Pred:
         """
         l op r. A btree comparison (or its <>) is NULL exactly when l or r is, and
         true or false by the notebook's facts on l and r in its family's order. Any
@@ -406,13 +410,13 @@ class Evaluator:
         other array's are unseen: one of them stands for the one that decides, maybe
         NULL, compared by a truth of its own
         """
-        ctx, x = self.ctx, self.eval(left)
+        ctx, x = self.ctx, self.to_operand(left)
         none = Pred.binary(ctx.false if e.useOr else ctx.true)
         combine = Pred.__or__ if e.useOr else Pred.__and__
         match right:
             case ArrayExpr(elements=items, multidims=False):
                 each = [
-                    self._compare(e.opno, e.inputcollid, x, self.eval(i))
+                    self._compare(e.opno, e.inputcollid, x, self.to_operand(i))
                     for i in items or ()
                 ]
                 return reduce(combine, each, none)
@@ -440,7 +444,7 @@ class Evaluator:
         )
         for opno, coll, left, right in reversed(list(pairs)):
             c = self.catalog.btree[opno]
-            l, r = self.eval(left), self.eval(right)
+            l, r = self.to_operand(left), self.to_operand(right)
             order, known = (cast(Oid, c.family), coll), ~l.null & ~r.null
             equal = self.notebook.compare(order, CompareType.COMPARE_EQ, l.key, r.key)
             decides = self.notebook.compare(
@@ -476,16 +480,16 @@ class Evaluator:
 
             case NullTest(arg=left, nulltesttype=test):
                 negate = test is NullTestType.IS_NOT_NULL
-                return Pred.binary(self._null_test(self.eval(left), negate))
+                return Pred.binary(self._null_test(left, negate))
 
-    def _null_test(self, value: Value, negate: bool) -> Formula:
+    def _null_test(self, e: Expr, negate: bool) -> Formula:
         """
         a row's IS NULL, or IS NOT NULL when negate (NullTest.argisrow). A row IS NULL
         when it is NULL or all its fields are, IS NOT NULL when it isn't and none of its
         fields is: ROW(1, NULL) is neither. A row whose fields aren't known (a record from
         a call): whether they are all NULL, or none, is unknown
         """
-        row, ctx = value.datum, self.ctx
+        row, ctx = self.eval(e), self.ctx
         if not isinstance(row.shape, Composite):
             known = ctx.fresh(Kind.TRUTH)
             return ~row.null & known if negate else row.null | known
@@ -499,7 +503,7 @@ class Evaluator:
         # may a column: the planner first pulls up a subquery, a view or a WITH query,
         # and expands a virtual generated column, so `ROW(s.a, s.b)::t IS NOT NULL`
         # over FROM (SELECT 1 AS a, 2 AS b) s is true (subquery_planner, H.79)
-        match value.key:
+        match e:
             case RowExpr(args=tuple() as args) if len(args) > len(row.shape.fields):
                 if all(isinstance(a, Const) for a in args):
                     return not_null
@@ -523,7 +527,7 @@ class Evaluator:
         """
         tests = self
         if expr.arg is not None:
-            tests = Evaluator(self.env, self.sub, self.eval(expr.arg))
+            tests = Evaluator(self.env, self.sub, self.to_operand(expr.arg))
         paths, none_taken = [], self.ctx.true
         for i in expr.args or ():  # CaseWhen
             t, _ = tests.pred(i.expr)

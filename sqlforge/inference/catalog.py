@@ -20,7 +20,7 @@ from sqlforge.tree.nodefuncs import expr_type
 from sqlforge.tree.nodes import Expr
 
 from .structures.relation import ViewStore
-from .structures.shape import Array, Composite, Shape
+from .structures.value import Array, Composite, Shape
 
 
 @dataclass(frozen=True)

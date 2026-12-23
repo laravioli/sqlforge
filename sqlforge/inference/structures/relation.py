@@ -8,9 +8,8 @@ from typing import TYPE_CHECKING
 from sqlforge.inference.context import Context, Formula, Kind
 from sqlforge.introspection.structures import Oid
 
-from .datum import Datum
 from .result import ColumnResult, Nullability
-from .shape import Composite, Shape
+from .value import Composite, Datum, Shape
 
 if TYPE_CHECKING:
     from sqlforge.inference.catalog import Table, View
@@ -138,7 +137,7 @@ class Relation:
     def from_shapes(cls, ctx: Context, shapes: Iterable[Shape], invariant: Formula):
         return cls(
             ctx,
-            tuple(Datum.from_null(ctx.fresh(Kind.MAYBE), s, ctx) for s in shapes),
+            tuple(Datum.lift(ctx.fresh(Kind.MAYBE), s, ctx) for s in shapes),
             invariant,
         )
 
@@ -147,7 +146,7 @@ class Relation:
         return cls(
             ctx,
             tuple(
-                Datum.from_null(
+                Datum.lift(
                     ctx.fresh(Kind.BASE) if col.nullable else ctx.false,
                     col.shape,
                     ctx,
@@ -166,7 +165,7 @@ class Relation:
         return cls(
             ctx,
             tuple(
-                Datum.from_null(
+                Datum.lift(
                     ctx.fresh(Kind.BASE) if col.nullable else ctx.false,
                     col.shape,
                     ctx,
