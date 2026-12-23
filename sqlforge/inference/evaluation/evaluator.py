@@ -31,6 +31,7 @@ from .notebook import PRED, Notebook
 class Evaluator:
     env: Env
     sub: Subquery | None = None
+    caseval: Value | None = None
 
     @property
     def ctx(self):
@@ -161,6 +162,11 @@ class Evaluator:
                 if self.sub is None:
                     raise AssertionError()
                 return Value(self.sub.relation.columns[n - 1], e)
+
+            # in CASE x WHEN v's test x = v, x: the CASE evaluates it once and its tests
+            # read it (ExecInitExprRec's T_CaseExpr, caseval), keyed by x's expression
+            case CaseTestExpr() if self.caseval is not None:
+                return self.caseval
 
             # rewritten tree: an operator is an OpExpr, a call a FuncExpr, its routine by OID
             # (opno, funcid). NULL when an operand is, for the strict ones: -x, ~x, +x,
@@ -321,7 +327,7 @@ class Evaluator:
                 subselect=query,
             ) if test is not None:
                 sub = self._subquery(query)
-                p = Evaluator(self.env, sub).pred(test)
+                p = Evaluator(self.env, sub, self.caseval).pred(test)
                 match kind:
                     case SubLinkType.ANY_SUBLINK:
                         return Pred(~sub.empty & p.t, sub.empty | p.f)
@@ -417,13 +423,14 @@ class Evaluator:
 
     def _row_compare(self, e: RowCompareExpr) -> Pred:
         """
-        (a, b) < (c, d): pair by pair, a NULL in a pair gives NULL, the first pair that
-        isn't equal decides by its operator; all equal is true for <= and >=, false for
-        < and > (EEOP_ROWCOMPARE_STEP, EEOP_ROWCOMPARE_FINAL). Each operator is a btree
-        comparison (make_row_comparison_op)
+        (a, b) < (c, d), as the executor's one step per pair (EEOP_ROWCOMPARE_STEP): a
+        NULL in the pair gives NULL, a pair that isn't equal decides by its operator, an
+        equal one hands over to the next pair. Past the last, all equal: true for <=
+        and >=, false for < and > (EEOP_ROWCOMPARE_FINAL). Read from the last pair back.
+        Each operator is a btree comparison (make_row_comparison_op)
         """
-        ctx = self.ctx
-        paths, equal_so_far = [], ctx.true
+        ties = e.cmptype in (CompareType.COMPARE_LE, CompareType.COMPARE_GE)
+        rest = Pred.binary(self.ctx.true if ties else self.ctx.false)
         pairs = zip(
             e.opnos or (),
             e.inputcollids or (),
@@ -431,7 +438,7 @@ class Evaluator:
             e.rargs or (),
             strict=True,
         )
-        for opno, coll, left, right in pairs:
+        for opno, coll, left, right in reversed(list(pairs)):
             c = self.catalog.btree[opno]
             l, r = self.eval(left), self.eval(right)
             order, known = (cast(Oid, c.family), coll), ~l.null & ~r.null
@@ -439,11 +446,11 @@ class Evaluator:
             decides = self.notebook.compare(
                 order, cast(CompareType, c.cmptype), l.key, r.key
             )
-            paths.append((equal_so_far & known & ~equal, Pred.binary(decides)))
-            equal_so_far &= known & equal
-        ties = e.cmptype in (CompareType.COMPARE_LE, CompareType.COMPARE_GE)
-        paths.append((equal_so_far, Pred.binary(ctx.true if ties else ctx.false)))
-        return self._branches(paths)
+            rest = Pred(
+                known & ((equal & rest.t) | (~equal & decides)),
+                known & ((equal & rest.f) | (~equal & ~decides)),
+            )
+        return rest
 
     def _is(self, e: NullTest | BooleanTest) -> Pred:
         # IS [NOT] NULL, TRUE, FALSE, UNKNOWN
@@ -510,19 +517,16 @@ class Evaluator:
 
     def _case(self, expr: CaseExpr) -> Sequence[tuple[Formula, Expr]]:
         """
-        each arm with the condition to take it. In CASE x WHEN v, x is evaluated once and
-        compared to each v with the = the parser found for their types (a user's
-        too, run as any call: on NULLs too unless strict): PostgreSQL writes each WHEN
-        as x = v, x read there as a CaseTestExpr (transformCaseExpr)
+        each arm with the condition to take it: the first test that is true. In CASE x
+        WHEN v, x is evaluated once and each test is PostgreSQL's x = v, with the = the
+        parser found (a user's too), x read there as a CaseTestExpr (transformCaseExpr)
         """
-        xv = None if expr.arg is None else self.eval(expr.arg)
+        tests = self
+        if expr.arg is not None:
+            tests = Evaluator(self.env, self.sub, self.eval(expr.arg))
         paths, none_taken = [], self.ctx.true
         for i in expr.args or ():  # CaseWhen
-            match i.expr:
-                case OpExpr(opno=opno, inputcollid=coll, args=(_, v)) if xv is not None:
-                    t, _ = self._compare(opno, coll, xv, self.eval(v))
-                case _:
-                    t, _ = self.pred(i.expr)
+            t, _ = tests.pred(i.expr)
             paths.append((none_taken & t, i.result))
             none_taken &= ~t
         # defresult is always there: a NULL constant without ELSE
