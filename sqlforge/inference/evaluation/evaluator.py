@@ -10,7 +10,7 @@ from sqlforge.inference.context import Formula, Kind
 from sqlforge.inference.structures.datum import Datum
 from sqlforge.inference.structures.eval import Pred, Value
 from sqlforge.inference.structures.relation import Subquery
-from sqlforge.inference.structures.types import Composite
+from sqlforge.inference.structures.shape import Composite
 from sqlforge.introspection.structures import Operator
 from sqlforge.tree.enums import (
     BoolTestType,
@@ -46,7 +46,7 @@ class Evaluator:
 
     def from_null(self, null: Formula, e: Expr) -> Value:
         """e's value, known only by its NULL: a composite's fields each maybe NULL"""
-        return Value(Datum.from_null(null, self.catalog.type_of(e), self.ctx), e)
+        return Value(Datum.from_null(null, self.catalog.shape_of(e), self.ctx), e)
 
     def eval(self, e: Expr) -> Value:
         ctx = self.ctx
@@ -66,7 +66,7 @@ class Evaluator:
             # NULL unknown
             case FieldSelect(arg=arg, fieldnum=attnum):
                 row = self.eval(arg).datum
-                match row.type:
+                match row.shape:
                     case Composite():
                         return Value(row.field(attnum), e)
                     case _:
@@ -91,7 +91,7 @@ class Evaluator:
             case SubLink(subLinkType=SubLinkType.EXPR_SUBLINK, subselect=query):
                 sub = self._subquery(query)
                 c = sub.relation.columns[0]
-                return Value(Datum(sub.scalar_null, c.type, c.fields, c.stored), e)
+                return Value(Datum(sub.scalar_null, c.shape, c.fields, c.stored), e)
 
             # COALESCE: the first argument that isn't NULL, a row field by field; each
             # argument is of coalescetype already, PostgreSQL's cast written on it
@@ -115,7 +115,7 @@ class Evaluator:
                 equal = self._compare(opno, coll, l, r).t
                 null = l.null | (~l.null & ~r.null & equal)
                 d = l.datum
-                return Value(Datum(null, d.type, d.fields, d.stored), e)
+                return Value(Datum(null, d.shape, d.fields, d.stored), e)
 
             # CASE: the arm taken, a row field by field; each arm is of casetype already,
             # PostgreSQL's cast written on it (transformCaseExpr)
@@ -175,7 +175,7 @@ class Evaluator:
                 self.catalog.domain_not_null(oid)
             ):
                 d = self.eval(this).datum
-                return Value(Datum(ctx.false, d.type, d.fields, d.stored), e)
+                return Value(Datum(ctx.false, d.shape, d.fields, d.stored), e)
 
             # a cast that runs no function keeps the value: to a binary compatible type
             # (varchar to text), to a domain (its CHECK fails, never NULLs). A domain
@@ -189,8 +189,8 @@ class Evaluator:
             # types, which the catalog holds
             case ConvertRowtypeExpr(arg=this):
                 row = self.eval(this).datum
-                child = cast(Composite, row.type)
-                parent = cast(Composite, self.catalog.type_of(e))
+                child = cast(Composite, row.shape)
+                parent = cast(Composite, self.catalog.shape_of(e))
                 by_name = dict(zip((n for n, _ in child.fields), row.fields))
                 fields = tuple(by_name[n] for n, _ in parent.fields)
                 return Value(Datum(row.null, parent, fields, row.stored), e)
@@ -239,7 +239,7 @@ class Evaluator:
         """
         ctx = self.ctx
         cols = [self.eval(a).datum for a in args]
-        match self.catalog.type_of(e):
+        match self.catalog.shape_of(e):
             # a view keeps ROW(...)::t as written: an attribute t gained since (ALTER
             # TYPE t ADD ATTRIBUTE) has no argument, and PostgreSQL fills it with NULL
             # (ExecInitExprRec); its IS NOT NULL then depends on whether the planner
@@ -253,7 +253,9 @@ class Evaluator:
                 )
                 return Datum(ctx.false, t, fields)
         names = e.colnames or tuple(f"f{i}" for i in range(1, len(cols) + 1))
-        t = Composite.positional(tuple(zip(names, (c.type for c in cols), strict=True)))
+        t = Composite.positional(
+            tuple(zip(names, (c.shape for c in cols), strict=True))
+        )
         return Datum(ctx.false, t, tuple(cols))
 
     def pred(self, e: Expr) -> Pred:
@@ -378,7 +380,7 @@ class Evaluator:
         # PostgreSQL's own = of two rows (record_eq, record_image_eq) compares them
         # field by field, two NULL fields alike, a NULL and a value not: equal rows
         # have their NULLs at the same fields. NULLIF(ROW(1, NULL), ROW(1, 1)) is a row
-        if family in (2994, 3194) and isinstance(l.datum.type, Composite):
+        if family in (2994, 3194) and isinstance(l.datum.shape, Composite):
             alike = self.ctx.all(
                 a.equiv(b) for a, b in zip(l.datum.nulls, r.datum.nulls)
             )
@@ -477,7 +479,7 @@ class Evaluator:
         a call): whether they are all NULL, or none, is unknown
         """
         row, ctx = value.datum, self.ctx
-        if not isinstance(row.type, Composite):
+        if not isinstance(row.shape, Composite):
             known = ctx.fresh(Kind.TRUTH)
             return ~row.null & known if negate else row.null | known
         if not negate:
@@ -491,7 +493,7 @@ class Evaluator:
         # and expands a virtual generated column, so `ROW(s.a, s.b)::t IS NOT NULL`
         # over FROM (SELECT 1 AS a, 2 AS b) s is true (subquery_planner, H.79)
         match value.key:
-            case RowExpr(args=tuple() as args) if len(args) > len(row.type.fields):
+            case RowExpr(args=tuple() as args) if len(args) > len(row.shape.fields):
                 if all(isinstance(a, Const) for a in args):
                     return not_null
                 return not_null & ctx.fresh(Kind.TRUTH)

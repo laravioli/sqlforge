@@ -10,7 +10,7 @@ from sqlforge.introspection.structures import Oid
 
 from .datum import Datum
 from .result import ColumnResult, Nullability
-from .types import AbstractType, Composite
+from .shape import Composite, Shape
 
 if TYPE_CHECKING:
     from sqlforge.inference.catalog import Table, View
@@ -81,7 +81,7 @@ class Relation:
             {
                 rtindex: Datum(
                     self.ctx.false,
-                    st.type,
+                    st.shape,
                     self.columns,
                     True,
                 )
@@ -96,7 +96,7 @@ class Relation:
                 rtindex: Datum(
                     self.ctx.false,
                     Composite.positional(
-                        tuple(zip(names, (c.type for c in self.columns)))
+                        tuple(zip(names, (c.shape for c in self.columns)))
                     ),
                     self.columns,
                     False,
@@ -135,12 +135,10 @@ class Relation:
         return cls(ctx, cols, invariant)
 
     @classmethod
-    def from_types(
-        cls, ctx: Context, types: Iterable[AbstractType], invariant: Formula
-    ):
+    def from_shapes(cls, ctx: Context, shapes: Iterable[Shape], invariant: Formula):
         return cls(
             ctx,
-            tuple(Datum.from_null(ctx.fresh(Kind.MAYBE), t, ctx) for t in types),
+            tuple(Datum.from_null(ctx.fresh(Kind.MAYBE), s, ctx) for s in shapes),
             invariant,
         )
 
@@ -151,7 +149,7 @@ class Relation:
             tuple(
                 Datum.from_null(
                     ctx.fresh(Kind.BASE) if col.nullable else ctx.false,
-                    col.type,
+                    col.shape,
                     ctx,
                 )
                 for col in table.columns.values()
@@ -170,7 +168,7 @@ class Relation:
             tuple(
                 Datum.from_null(
                     ctx.fresh(Kind.BASE) if col.nullable else ctx.false,
-                    col.type,
+                    col.shape,
                     ctx,
                 )
                 for col in view.columns.values()

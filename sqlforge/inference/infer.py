@@ -217,10 +217,10 @@ class ScopedAnalyzer:
         try:
             relation = self.child(expr, env)
         except Unsupported:
-            relation = Relation.from_types(
+            relation = Relation.from_shapes(
                 self.ctx,
                 (
-                    self.catalog.type_of(t.expr)
+                    self.catalog.shape_of(t.expr)
                     for t in expr.targetList or ()
                     if not t.resjunk
                 ),

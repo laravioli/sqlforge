@@ -20,41 +20,41 @@ from sqlforge.tree.nodefuncs import expr_type
 from sqlforge.tree.nodes import Expr
 
 from .structures.relation import ViewStore
-from .structures.types import AbstractType, Array, Composite
+from .structures.shape import Array, Composite, Shape
 
 
 @dataclass(frozen=True)
 class Column:
     name: str
     oid: Oid
-    type: AbstractType
+    shape: Shape
     nullable: bool
 
 
 @dataclass(frozen=True)
 class Table:
     oid: Oid
-    type: Composite
+    shape: Composite
     columns: dict[str, Column]
 
 
 @dataclass(frozen=True)
 class View:
     oid: Oid
-    type: Composite
+    shape: Composite
     columns: dict[str, Column]
 
 
 def sources(
-    register: PGTypeRegister, at: Callable[[Oid], AbstractType]
+    register: PGTypeRegister, shp: Callable[[Oid], Shape]
 ) -> Generator[tuple[Oid, Table | View]]:
     for t in (_ for _ in register.values() if isinstance(_, CompositeType)):
         columns = {
-            c.name: Column(c.name, c.attr_type, at(c.attr_type), c.nullable)
+            c.name: Column(c.name, c.attr_type, shp(c.attr_type), c.nullable)
             for c in t.attributes
         }
-        # a composite type's own OID gives its row shape (Catalog.abstract_type)
-        row = cast(Composite, at(t.oid))
+        # a composite type's own OID gives its row shape (Catalog.shape)
+        row = cast(Composite, shp(t.oid))
         match t:
             case CompositeType(
                 comp_kind=CompositeKind.TABLE
@@ -72,38 +72,35 @@ class Catalog:
     def __init__(self, pg_types: PGTypeRegister, operators: Iterable[Operator]):
         self.views = ViewStore()
         self._types = pg_types
-        self._abstract_types: dict[Oid, AbstractType] = {}
-        self.relations = dict(sources(pg_types, self.abstract_type))
+        self._shapes: dict[Oid, Shape] = {}
+        self.relations = dict(sources(pg_types, self.shape))
         self.btree: dict[Oid, Operator] = {
             op.opno: op for op in operators if op.family is not None
         }
 
-    def type_of(self, e: Expr) -> AbstractType:
+    def shape_of(self, e: Expr) -> Shape:
         oid = expr_type(e)
-        return "unknown" if oid is None else self.abstract_type(oid)
+        return "unknown" if oid is None else self.shape(oid)
 
-    def abstract_type(self, key: Oid) -> AbstractType:
-        s = self._abstract_types.get(key)
+    def shape(self, key: Oid) -> Shape:
+        s = self._shapes.get(key)
         if s is None:
             t = self._unwrap_domain(key)
 
             match t:
                 case CompositeType():
                     s = Composite(
-                        tuple(
-                            (a.name, self.abstract_type(a.attr_type))
-                            for a in t.attributes
-                        ),
+                        tuple((a.name, self.shape(a.attr_type)) for a in t.attributes),
                         tuple(a.position for a in t.attributes),
                     )
                 case None | PseudoType():
                     s = "unknown"
                 case ArrayType():
-                    s = Array(self.abstract_type(t.elemtype))
+                    s = Array(self.shape(t.elemtype))
                 case _:
                     s = "scalar"
 
-            self._abstract_types[key] = s
+            self._shapes[key] = s
         return s
 
     def domain_not_null(self, oid: Oid) -> bool:
