@@ -113,6 +113,7 @@ comments under a query's name line are its directives:
 | `-- witness_params: 1, NULL` | the values of the parameters in the witness runs, as `-- params:` (default: `-- params:`'s, else NULL each); one per `-- witness:`, or one for all |
 | `-- unwitnessable: column 2: ⊤ without a NULL` | an outcome the expectation allows that no run of the suite can show (a concurrent transaction, another collation), the note saying why; may repeat |
 | `-- note:` | free text |
+| `-- source: tasks.sql ListTasks` | the file and the name of the original, for a query adapted from a published project (`realistic/gh_*.sql`) |
 
 A query without `-- expect:` is skipped by the precision test: its expectation is still to
 write.
@@ -152,6 +153,11 @@ Some topic folders hold queries written in a special form:
   no expectation; an expression that is no boolean is one value query, `SELECT P AS c`. A
   condition that follows a setting has several values: the query of each expects NN
   (`casts::cases_cast_030`: a date's text follows DateStyle).
+- `realistic/gh_*.sql`: 190 queries of 15 projects published on GitHub under the MIT or the
+  Apache 2.0 licence, adapted to this database on 2026-12-23. Their structure is the project's
+  (its joins, WITH queries, functions and parameters), their tables and columns are ours. A
+  file's header names each project, its commit, its licence and its copyright; `-- source:`
+  the original of each query, where the project names them.
 - `specific/params.sql`: `-- rewrite:` is the text the driver must write (`\n` a line break),
   `-- error:` the driver's error on a query it refuses. Its tables are `VALUES` lists, so that
   each rule also runs the general tests.
@@ -265,8 +271,9 @@ answer. The expectations come from two places:
   queries split its outcomes (true, false, NULL: the partition of SQLancer's Ternary Logic
   Partitioning, Rigger and Su, OOPSLA 2020), so exactly one of them returns its row. Exact,
   as long as P depends on no setting.
-- the other 4,024: written by hand, by Claude (an LLM) in 2026-12, each a short proof from
-  the schema and PostgreSQL's rules, with a note when the answer isn't obvious.
+- the other 4,024 (4,363 on 2026-12-23): written by hand, by Claude (an LLM) in 2026-12,
+  each a short proof from the schema and PostgreSQL's rules, with a note when the answer
+  isn't obvious.
 
 To write one:
 
@@ -350,6 +357,34 @@ aggregate of NULLs only). 6 outcomes in 5 queries are declared unwitnessable: fo
 concurrent transaction (READ COMMITTED's re-check, a foreign-key check's newer snapshot),
 one a database collated C. So both sides are now checked by PostgreSQL, but for those six,
 and the excluded side only as far as the data reach.
+
+Then every expectation was audited (2026-12-23) for the side the data sets hardly reach, what it
+excludes, in four ways:
+
+- each of the 4,173 hand-written ones was derived again from the schema;
+- each query ran on random databases made for it, 1.5 million in all. Their values are the
+  query's own constants, JSON keys and dates, and those next to them; they hold what the data
+  sets above never do: a NULL in a column of a NOT NULL domain, rows older than their table's
+  trigger, arrays with other bounds or two dimensions, unbounded ranges, a database collated C,
+  other settings;
+- each hand-written query ran again a few changes away from a database where it returns rows, its
+  witness or a random one, 255,000 in all: a value changed, to NULL first, a row added or
+  taken away. This reaches the long joins and the narrow filters, where random rows give nothing;
+- the 1,884 queries that read no table, most of `truth/`, ran under 40 settings, one by one.
+
+Four of the 5,634 were wrong, each found in two of these ways or more, and are corrected:
+
+| query | was | is | what the expectation missed |
+|---|---|---|---|
+| `realistic/functions::funcs_068` | NN NN | NN ⊤ | `payload ? 'items'` is true for the JSON array `["items"]` too, whose `-> 'items'` is NULL |
+| `public/features::fn_160` | NN | ⊤ | the same, with `meta ? 'lang'` |
+| `pz/bench::bench_026` | NN NN | NN ⊤ | a column of a NOT NULL domain can hold a NULL |
+| `truth/casts::cases_cast_030_false` | ⊥ | NN | a date's text follows DateStyle |
+
+Every hand-written expectation that excludes something was tried on 30 databases or more where its
+query returns rows; a ⊥, on 240 or more, none of which gave a row. That is no proof, only no
+counterexample. The 190 queries of `realistic/gh_*.sql`, written the same day, went through the
+second and the third way too.
 
 ## The test database
 
