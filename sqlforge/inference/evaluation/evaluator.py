@@ -54,6 +54,10 @@ class Evaluator:
         return self.env.analyzer.catalog
 
     def to_value(self, null: Formula, e: Expr) -> Value:
+        shape = self.catalog.shape_of(e)
+        # a boolean the engine can't read has one truth, the same at each use of e
+        if shape == "boolean":
+            return Boolean.binary(self.notebook.holds(PRED, e)).null_when(null)
         return lift(null, self.catalog.shape_of(e), self.ctx)
 
     def to_operand(self, e: Expr) -> Operand:
@@ -91,6 +95,9 @@ class Evaluator:
             # the statement's own parameter, $n: NULL by the same variable at each use
             case Param(paramkind=ParamKind.PARAM_EXTERN, paramid=n):
                 return self.to_value(ctx.param(n), e)
+
+            case Const(consttype=oid) if oid == BOOL_OID:
+                return self.pred(e)
 
             # a constant of its type (consttype), NULL too: a row's fields are its
             # type's, each maybe NULL ('(,)'::pair IS NULL is true), a NULL's too:
@@ -137,34 +144,28 @@ class Evaluator:
                     col = ite(taken, arm, col)
                 return col
 
-            # a test, true or false whatever it reads: never NULL
-            case (
-                NullTest()
-                | BooleanTest()
-                | SubLink(subLinkType=SubLinkType.EXISTS_SUBLINK)
-            ):
-                return self.to_value(ctx.false, e)
-
-            # a boolean pred() reads (AND, OR, NOT, IS DISTINCT FROM, a btree comparison,
-            # x op ANY|ALL, a row comparison): NULL when its truth is unknown. pred()'s
-            # last case evaluates the expression: any other boolean operator or call
-            # (a LIKE b) waits for the function work, or the two would call each other
+            # a boolean pred() reads: a test, AND, OR, NOT, a btree comparison, EXISTS,
+            # x op ANY|ALL... pred()'s last case evaluates any other: a column, a call,
+            # CASE
             case (
                 BoolExpr()
+                | NullTest()
+                | BooleanTest()
                 | DistinctExpr()
                 | RowCompareExpr()
                 | SubLink(
-                    subLinkType=SubLinkType.ANY_SUBLINK
+                    subLinkType=SubLinkType.EXISTS_SUBLINK
+                    | SubLinkType.ANY_SUBLINK
                     | SubLinkType.ALL_SUBLINK
                     | SubLinkType.ROWCOMPARE_SUBLINK
                 )
             ):
-                return self.to_value(self.pred(e).null, e)
+                return self.pred(e)
 
             case OpExpr(opno=opno) | ScalarArrayOpExpr(opno=opno) if (
                 opno in self.catalog.btree
             ):
-                return self.to_value(self.pred(e).null, e)
+                return self.pred(e)
 
             # in x op ANY (SELECT ...)'s test, the subquery's column paramid (from 1),
             # of the row being compared (ExecScanSubPlan loads the row into the params)
@@ -370,14 +371,6 @@ class Evaluator:
                 sub = self._subquery(query)
                 return Boolean.binary(~sub.empty)
 
-            case CaseExpr():
-                return self._branches(
-                    [(taken, self.pred(then)) for taken, then in self._case(e)]
-                )
-
-            case CoalesceExpr(args=args):
-                return self._coalesce(args or ())
-
             # rewritten tree: a LIKE b, a ~ b, regexp_like(a, b)... is an OpExpr or a
             # FuncExpr whose routine (opno, funcid) is a strict predicate: known when no
             # operand is NULL (the function work)
@@ -385,8 +378,7 @@ class Evaluator:
             # rewritten tree: a boolean expression (its type) unknown here is NULL by a
             # reusable fact (the notebook's UNKNOWN), the same at each use
             case _:
-                holds = self.notebook.holds(PRED, e)
-                return Boolean.binary(holds).null_when(self.eval(e).null)
+                return cast(Boolean, self.eval(e))
 
     def _compare(self, opno: Oid, collation: Oid, l: Operand, r: Operand) -> Boolean:
         """
@@ -439,7 +431,7 @@ class Evaluator:
         array = self.eval(right)
         empty, element = ctx.fresh(Kind.EMPTY), ctx.fresh(Kind.MAYBE)
         one = Boolean.binary(ctx.fresh(Kind.TRUTH)).null_when(x.null | element)
-        return self._branches([(empty, none), (~empty, one)]).null_when(array.null)
+        return cast(Boolean, ite(empty, none, one)).null_when(array.null)
 
     def _row_compare(self, e: RowCompareExpr) -> Boolean:
         """
@@ -528,15 +520,6 @@ class Evaluator:
                 return not_null & ctx.fresh(Kind.TRUTH)
         return not_null
 
-    def _branches(self, paths: Sequence[tuple[Formula, Boolean]]) -> Boolean:
-        """the Pred of the branch that is taken; no branch taken is NULL"""
-        # rewritten tree: the truth of the branch taken (CASE, COALESCE
-        # in a predicate)
-        return Boolean(
-            self.ctx.any(taken & p.t for taken, p in paths),
-            self.ctx.any(taken & p.f for taken, p in paths),
-        )
-
     def _case(self, expr: CaseExpr) -> Sequence[tuple[Formula, Expr]]:
         """
         each arm with the condition to take it: the first test that is true. In CASE x
@@ -554,17 +537,6 @@ class Evaluator:
         # defresult is always there: a NULL constant without ELSE
         paths.append((none_taken, expr.defresult))
         return paths
-
-    def _coalesce(self, items: Sequence[Expr]) -> Boolean:
-        """the first argument that isn't NULL decides"""
-        # rewritten tree: COALESCE in a predicate: the first argument
-        # that isn't NULL decides
-        paths, null_so_far = [], self.ctx.true
-        for item in items:
-            p = self.pred(item)
-            paths.append((null_so_far & ~p.null, p))
-            null_so_far &= p.null
-        return self._branches(paths)
 
     def _func(self, e: Expr):
         match e:

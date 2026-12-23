@@ -6,6 +6,7 @@ from typing import cast
 
 from sqlforge.introspection.structures import (
     ArrayType,
+    BaseType,
     CompositeKind,
     CompositeType,
     DomainType,
@@ -15,7 +16,7 @@ from sqlforge.introspection.structures import (
     PGTypeRegister,
     ViewType,
 )
-from sqlforge.tree.nodefuncs import expr_type
+from sqlforge.tree.nodefuncs import BOOL_OID, expr_type
 from sqlforge.tree.nodes import Expr
 
 from .structures.relation import ViewStore
@@ -94,6 +95,8 @@ class Catalog:
                     )
                 case ArrayType():
                     s = ArrayShape(self.shape(t.elemtype))
+                case BaseType(oid=oid) if oid == BOOL_OID:
+                    s = "boolean"
                 case _:
                     s = "opaque"
 

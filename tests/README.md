@@ -452,6 +452,9 @@ try every way to store a NULL).
   `expressions/rows_added_attribute.sql`: it stores `ROW(1, 2)::pt`, and `pt` gains an
   attribute after it. The view keeps its two arguments, and PostgreSQL fills the third
   attribute with NULL.
+- `boolean_truths.sql`: schema `truths`, for `expressions/boolean_truths.sql`: a view of
+  `pz.t` with a NULL test, a boolean column and a CASE on it, and two domains over boolean,
+  one NOT NULL.
 - `volatile_operators.sql`: schema `volatile_ops`, for `expressions/volatile_operators.sql`:
   a user's operators on volatile functions, which draw from a sequence (of four calls in a
   row three answer true, one false), so that two reads of one expression give two answers.
