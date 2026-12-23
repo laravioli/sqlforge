@@ -20,7 +20,7 @@ from .context import Context, Formula, Kind
 from .evaluation import Env, Evaluator, Notebook
 from .exception import Unsupported
 from .structures.relation import Relation, Row, Subquery, Template
-from .structures.value import Datum
+from .structures.value import Opaque
 
 logger = logging.getLogger(__name__)
 
@@ -101,7 +101,7 @@ class ScopedAnalyzer:
                 left = self._join(l, env)
                 right = self._join(r, env.extend(left))
                 if on is not None:
-                    t_on, _ = Evaluator(env.bind(left.cross(right))).pred(on)
+                    t_on = Evaluator(env.bind(left.cross(right))).pred(on).t
                 else:
                     t_on = self.ctx.true
                 row = t.join(self.ctx, expr, left, right, t_on)
@@ -115,7 +115,7 @@ class ScopedAnalyzer:
         where = self.query.jointree.quals
         if where is None:
             return row
-        t_where, _ = Evaluator(self.env(row)).pred(where)
+        t_where = Evaluator(self.env(row)).pred(where).t
         return row.filter(t_where)
 
     def _group_by(self, row: Row):
@@ -174,9 +174,7 @@ class ScopedAnalyzer:
                 return Relation.from_cols(
                     self.ctx,
                     tuple(
-                        Datum(self.ctx.true, "unknown")
-                        if x is None
-                        else Evaluator(env).eval(x)
+                        Opaque(self.ctx.true) if x is None else Evaluator(env).eval(x)
                         for x in rte.joinaliasvars or rte.groupexprs or ()
                     ),
                     self.ctx.true,

@@ -9,7 +9,7 @@ from sqlforge.inference.context import Context, Formula, Kind
 from sqlforge.introspection.structures import Oid
 
 from .result import ColumnResult, Nullability
-from .value import Composite, Datum, Shape
+from .value import Composite, Record, Shape, Value, ite, lift
 
 if TYPE_CHECKING:
     from sqlforge.inference.catalog import Table, View
@@ -22,7 +22,7 @@ class Relation:
     """Rte Abstract Representation"""
 
     ctx: Context
-    columns: tuple[Datum, ...]
+    columns: tuple[Value, ...]
     invariant: Formula
 
     @property
@@ -78,9 +78,9 @@ class Relation:
         """FROM item rtindex: one row of a table or a view"""
         return Row(
             {
-                rtindex: Datum(
-                    self.ctx.false,
+                rtindex: Record(
                     st.shape,
+                    self.ctx.false,
                     self.columns,
                     True,
                 )
@@ -92,11 +92,11 @@ class Relation:
         """unstored FROM item rtindex"""
         return Row(
             {
-                rtindex: Datum(
-                    self.ctx.false,
+                rtindex: Record(
                     Composite.positional(
                         tuple(zip(names, (c.shape for c in self.columns)))
                     ),
+                    self.ctx.false,
                     self.columns,
                     False,
                 )
@@ -110,7 +110,8 @@ class Relation:
         side = ctx.fresh(Kind.UNION)
         with ctx.reordering_off():
             columns = tuple(
-                l.ite(side, r) for l, r in zip(self.columns, right.columns, strict=True)
+                ite(side, l, r)
+                for l, r in zip(self.columns, right.columns, strict=True)
             )
         return Relation(
             ctx,
@@ -130,14 +131,14 @@ class Relation:
         )
 
     @classmethod
-    def from_cols(cls, ctx: Context, cols: tuple[Datum, ...], invariant: Formula):
+    def from_cols(cls, ctx: Context, cols: tuple[Value, ...], invariant: Formula):
         return cls(ctx, cols, invariant)
 
     @classmethod
     def from_shapes(cls, ctx: Context, shapes: Iterable[Shape], invariant: Formula):
         return cls(
             ctx,
-            tuple(Datum.lift(ctx.fresh(Kind.MAYBE), s, ctx) for s in shapes),
+            tuple(lift(ctx.fresh(Kind.MAYBE), s, ctx) for s in shapes),
             invariant,
         )
 
@@ -146,7 +147,7 @@ class Relation:
         return cls(
             ctx,
             tuple(
-                Datum.lift(
+                lift(
                     ctx.fresh(Kind.BASE) if col.nullable else ctx.false,
                     col.shape,
                     ctx,
@@ -165,7 +166,7 @@ class Relation:
         return cls(
             ctx,
             tuple(
-                Datum.lift(
+                lift(
                     ctx.fresh(Kind.BASE) if col.nullable else ctx.false,
                     col.shape,
                     ctx,
@@ -175,21 +176,12 @@ class Relation:
             ctx.true,
         )
 
-    # def subquery(self, empty: bool | None) -> Subquery:
-    #     if empty is True:
-    #         eps = self.ctx.true
-    #     elif empty is False:
-    #         eps = self.ctx.false
-    #     else:
-    #         eps = self.ctx.fresh(Kind.EMPTY)
-    #     return Subquery(self, eps)
-
 
 @dataclass(frozen=True, slots=True)
 class Row:
     """The row being transformed inside one scope"""
 
-    items: Mapping[RtIndex, Datum]
+    items: Mapping[RtIndex, Record]
     invariant: Formula
 
     @staticmethod
@@ -204,7 +196,7 @@ class Row:
 
     def pad(self, real: Formula) -> Row:
         return Row(
-            {a: i.pad(real) for a, i in self.items.items()},
+            {a: i.null_when(~real) for a, i in self.items.items()},
             real.implies(self.invariant),
         )
 
@@ -215,10 +207,6 @@ class Subquery:
 
     relation: Relation
     empty: Formula
-
-    @property
-    def scalar_null(self):
-        return self.empty | self.relation.nulls[0]
 
     @property
     def nulls(self):
@@ -297,7 +285,7 @@ class ViewStore:
 
 @dataclass
 class StoredView:
-    columns: tuple[Datum, ...]
+    columns: tuple[Value, ...]
     invariant: Formula
 
     @property

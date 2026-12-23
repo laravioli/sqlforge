@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import Literal, NamedTuple
+from typing import ClassVar, Literal
 
 from sqlforge.inference.context import Context, Formula, Kind
 from sqlforge.tree.nodes import Expr
 
-type Shape = Composite | Array | Literal["scalar", "unknown"]
+type Shape = ArrayShape | Composite | Literal["boolean", "opaque"]
 
 
 @dataclass(frozen=True)
@@ -20,78 +20,73 @@ class Composite:
         return Composite(fields, tuple(range(1, len(fields) + 1)))
 
 
-@dataclass(frozen=True, slots=True)
-class Array:
+@dataclass(frozen=True)
+class ArrayShape:
     elem: Shape
 
 
+type Value = Array | Boolean | Opaque | Record
+
+
 @dataclass(frozen=True, slots=True)
-class Datum:
+class Opaque:
+    shape: ClassVar[Literal["opaque"]] = "opaque"
     null: Formula
-    shape: Shape
-    fields: tuple[Datum, ...] = ()
+
+    def formulas(self) -> Iterator[Formula]:
+        yield self.null
+
+    def map(self, fn: Callable[[Formula], Formula]) -> Opaque:
+        return Opaque(fn(self.null))
+
+    def null_when(self, c: Formula) -> Opaque:
+        return Opaque(c | self.null)
+
+
+@dataclass(frozen=True, slots=True)
+class Record:
+    shape: Composite
+    null: Formula
+    fields: tuple[Value, ...]
     stored: bool = False
-
-    @staticmethod
-    def lift(null: Formula, shape: Shape, ctx: Context) -> Datum:
-        match shape:
-            case Composite():
-                fields = tuple(
-                    Datum.lift(ctx.fresh(Kind.MAYBE), s, ctx) for _, s in shape.fields
-                )
-            case _:
-                fields = ()
-        return Datum(null, shape, fields)
-
-    def field(self, attnum: int) -> Datum:
-        if not isinstance(self.shape, Composite):
-            raise AssertionError()  # noqa: TRY004
-
-        field = self.fields[self.shape.attnums.index(attnum)]
-        return Datum(self.null | field.null, field.shape, field.fields, field.stored)
 
     @property
     def nulls(self) -> tuple[Formula, ...]:
         return tuple(self.null | f.null for f in self.fields)
 
-    def ite(self, cond: Formula, r: Datum) -> Datum:
-        """this column where cond holds, else r"""
-        null = (cond & self.null) | (~cond & r.null)
-        if self.shape != r.shape:
-            return Datum(null, "unknown")
-        fields = tuple(
-            a.ite(cond, b) for a, b in zip(self.fields, r.fields, strict=True)
-        )
-        return Datum(null, self.shape, fields, self.stored and r.stored)
-
-    def map(self, f: Callable[[Formula], Formula]) -> Datum:  # rename, copy, rebuild
-        return Datum(
-            f(self.null), self.shape, tuple(c.map(f) for c in self.fields), self.stored
-        )
+    def field(self, attnum: int) -> Value:
+        return self.fields[self.shape.attnums.index(attnum)].null_when(self.null)
 
     def formulas(self) -> Iterator[Formula]:
-        """every formula of the tree, in the order `map` visits them"""
         yield self.null
         for c in self.fields:
             yield from c.formulas()
 
-    def pad(self, real: Formula) -> Datum:
-        return Datum(real.implies(self.null), self.shape, self.fields, self.stored)
+    def map(self, fn: Callable[[Formula], Formula]) -> Record:
+        fields = tuple(x.map(fn) for x in self.fields)
+        return Record(self.shape, fn(self.null), fields, self.stored)
+
+    def null_when(self, c: Formula):
+        return Record(self.shape, c | self.null, self.fields, self.stored)
 
 
 @dataclass(frozen=True, slots=True)
-class Operand:
-    """a side of a comparison"""
+class Array:
+    shape: ArrayShape
+    null: Formula
 
-    datum: Datum
-    key: Expr
+    def formulas(self) -> Iterator[Formula]:
+        yield self.null
 
-    @property
-    def null(self) -> Formula:
-        return self.datum.null
+    def map(self, fn: Callable[[Formula], Formula]) -> Array:
+        return Array(self.shape, fn(self.null))
+
+    def null_when(self, c: Formula) -> Array:
+        return Array(self.shape, c | self.null)
 
 
-class Pred(NamedTuple):
+@dataclass(frozen=True, slots=True)
+class Boolean:
     """
     dual-rail encoding:
         True:   (1,0)
@@ -99,35 +94,84 @@ class Pred(NamedTuple):
         Unknow: (0,0)
     """
 
+    shape: ClassVar[Literal["boolean"]] = "boolean"
     t: Formula
     f: Formula
 
-    def __and__(self, b: Pred):
-        return Pred(self.t & b.t, self.f | b.f)
+    def __and__(self, b: Boolean):
+        return Boolean(self.t & b.t, self.f | b.f)
 
-    def __or__(self, b: Pred):
-        return Pred(self.t | b.t, self.f & b.f)
+    def __or__(self, b: Boolean):
+        return Boolean(self.t | b.t, self.f & b.f)
 
     def __invert__(self):
-        return Pred(self.f, self.t)
+        return Boolean(self.f, self.t)
 
     @property
-    def as_null(self):
+    def null(self):
         return ~self.t & ~self.f
 
-    def when(self, cond: Formula):
-        return Pred(cond & self.t, cond & self.f)
+    def formulas(self) -> Iterator[Formula]:
+        yield self.t
+        yield self.f
+
+    def map(self, fn: Callable[[Formula], Formula]) -> Boolean:
+        return Boolean(fn(self.t), fn(self.f))
+
+    def null_when(self, c: Formula) -> Boolean:
+        return Boolean(~c & self.t, ~c & self.f)
 
     @staticmethod
     def binary(true: Formula):
-        return Pred(true, ~true)
+        return Boolean(true, ~true)
 
     @staticmethod
-    def known(holds: Formula, known: Formula) -> Pred:
-        """the result is unknown if known is false else the result is bool(holds)"""
-        return Pred(known & holds, known & ~holds)
-
-    @staticmethod
-    def fresh(ctx: Context) -> Pred:
+    def fresh(ctx: Context) -> Boolean:
         u, v = ctx.fresh(Kind.TRUTH), ctx.fresh(Kind.TRUTH)
-        return Pred(u, ~u & v)
+        return Boolean(u, ~u & v)
+
+
+def lift(null: Formula, shape: Shape, ctx: Context) -> Value:
+    """a value of shape, NULL where null holds, nothing known of what it holds"""
+    match shape:
+        case Composite():
+            fields = tuple(lift(ctx.fresh(Kind.MAYBE), s, ctx) for _, s in shape.fields)
+            return Record(shape, null, fields)
+        case "boolean":
+            return Boolean.binary(ctx.fresh(Kind.TRUTH)).null_when(null)
+        case "opaque":
+            return Opaque(null)
+        case ArrayShape():
+            return Array(shape, null)
+
+
+def ite(c: Formula, l: Value, r: Value) -> Value:
+    """l where c holds, else r"""
+    match l, r:
+        case Record(), Record() if l.shape == r.shape:
+            pairs = zip(l.fields, r.fields, strict=True)
+            fields = tuple(ite(c, x, y) for x, y in pairs)
+            return Record(
+                l.shape, (c & l.null) | (~c & r.null), fields, l.stored and r.stored
+            )
+
+        case Boolean(), Boolean():
+            return Boolean((c & l.t) | (~c & r.t), (c & l.f) | (~c & r.f))
+
+        case Array(), Array():
+            return Array(l.shape, (c & l.null) | (~c & r.null))
+
+        case _:
+            return Opaque((c & l.null) | (~c & r.null))
+
+
+@dataclass(frozen=True, slots=True)
+class Operand:
+    """a side of a comparison"""
+
+    value: Value
+    key: Expr
+
+    @property
+    def null(self) -> Formula:
+        return self.value.null

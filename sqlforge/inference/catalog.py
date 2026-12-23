@@ -13,14 +13,13 @@ from sqlforge.introspection.structures import (
     Operator,
     PGType,
     PGTypeRegister,
-    PseudoType,
     ViewType,
 )
 from sqlforge.tree.nodefuncs import expr_type
 from sqlforge.tree.nodes import Expr
 
 from .structures.relation import ViewStore
-from .structures.value import Array, Composite, Shape
+from .structures.value import ArrayShape, Composite, Shape
 
 
 @dataclass(frozen=True)
@@ -80,7 +79,7 @@ class Catalog:
 
     def shape_of(self, e: Expr) -> Shape:
         oid = expr_type(e)
-        return "unknown" if oid is None else self.shape(oid)
+        return "opaque" if oid is None else self.shape(oid)
 
     def shape(self, key: Oid) -> Shape:
         s = self._shapes.get(key)
@@ -93,12 +92,10 @@ class Catalog:
                         tuple((a.name, self.shape(a.attr_type)) for a in t.attributes),
                         tuple(a.position for a in t.attributes),
                     )
-                case None | PseudoType():
-                    s = "unknown"
                 case ArrayType():
-                    s = Array(self.shape(t.elemtype))
+                    s = ArrayShape(self.shape(t.elemtype))
                 case _:
-                    s = "scalar"
+                    s = "opaque"
 
             self._shapes[key] = s
         return s
