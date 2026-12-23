@@ -140,6 +140,10 @@ stored unchecked (CREATE DOMAIN's documentation, Notes): `INSERT INTO pz.t2 (id,
 (1, 1, (SELECT n FROM pz.t2 WHERE false))` stores a NULL in `n`, a `pz.nnint`
 (`pz/bench::bench_026`).
 
+A trigger is no constraint. It never saw the rows stored before it was created (pg_restore loads
+the data first), nor those written while it was disabled: a SELECT may read a value the trigger
+would have rewritten (`public/human_existing::he_coalesce_equal_empty`).
+
 A file is read by sqlforge's loader, and each query rewritten by sqlforge's driver rewrite
 (`:name` becomes `$1`, `$2`... numbered by first use): what PostgreSQL prepares is exactly
 what sqlforge would send. `-- params:` gives the values of `:p1`, `:p2`... in that order,
@@ -372,13 +376,14 @@ excludes, in four ways:
   taken away. This reaches the long joins and the narrow filters, where random rows give nothing;
 - the 1,884 queries that read no table, most of `truth/`, ran under 40 settings, one by one.
 
-Four of the 5,634 were wrong, each found in two of these ways or more, and are corrected:
+Five of the 5,634 were wrong, each found in two of these ways or more, and are corrected:
 
 | query | was | is | what the expectation missed |
 |---|---|---|---|
 | `realistic/functions::funcs_068` | NN NN | NN ⊤ | `payload ? 'items'` is true for the JSON array `["items"]` too, whose `-> 'items'` is NULL |
 | `public/features::fn_160` | NN | ⊤ | the same, with `meta ? 'lang'` |
 | `pz/bench::bench_026` | NN NN | NN ⊤ | a column of a NOT NULL domain can hold a NULL |
+| `public/human_existing::he_coalesce_equal_empty` | NUL | ⊤ | a trigger says nothing of the rows already stored |
 | `truth/casts::cases_cast_030_false` | ⊥ | NN | a date's text follows DateStyle |
 
 Every hand-written expectation that excludes something was tried on 30 databases or more where its

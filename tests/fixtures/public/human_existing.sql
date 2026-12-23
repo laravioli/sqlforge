@@ -170,8 +170,9 @@ SELECT u.id FROM users u WHERE u.bio = 'a' AND u.bio IS NULL;
 SELECT u.bio FROM users u WHERE coalesce(u.bio, 'x') <> 'x';
 
 -- name: he_coalesce_equal_empty :many
--- expect: NUL
--- note: the trigger users_touch stores nullif(btrim(bio), ''), so no stored bio is '': only a NULL bio passes the WHERE (corrected 2026-12-17, was ⊤)
+-- expect: ⊤
+-- witness: ALTER TABLE users DISABLE TRIGGER users_touch; INSERT INTO users (id, name, bio) VALUES (1, 'a', ''); ALTER TABLE users ENABLE TRIGGER users_touch
+-- note: a bio '' passes the WHERE too: the trigger users_touch stores none, but a trigger never checks the rows already stored, written before it was created (pg_restore loads the data first) or while it was disabled (corrected 2026-12-23, was NUL)
 SELECT u.bio FROM users u WHERE coalesce(u.bio, '') = '';
 
 -- name: he_nullif_where_greater :many
