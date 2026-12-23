@@ -1,9 +1,10 @@
-"""Specific: the precision file's comparison and update, in pytest sessions of their own
+"""Specific: the precision file's comparison and update, the random seed, in pytest sessions of their own
 (pytester, with this suite's conftest and support; no SQL)."""
 
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -118,3 +119,19 @@ def test_broken(broken):
     code, out = run(inner, "--precision-update")
     assert code == 1 and "not recorded: the run stopped or 1 tests errored" in out
     assert recorded(inner) == {q("q1"): "NN"}
+
+
+def test_random_seed(inner: pytest.Pytester) -> None:
+    """--seed random: a new seed at each run, shown, and shown again when given back"""
+    queries(inner, {"q1": "NN"})
+    outs = [run(inner, "-q", "--seed", "random")[1] for _ in range(2)]
+    first, second = (re.findall(r"--seed (\d+) --fuzz 25", out) for out in outs)
+    assert len(first) == len(second) == 1 and first != second
+    assert not any("compared with the last run" in out for out in outs)
+    assert (
+        f"--seed {first[0]} --fuzz 7"
+        in run(inner, "--seed", first[0], "--fuzz", "7")[1]
+    )
+    # the default seed, the same queries at each run: nothing to show
+    out = run(inner)[1]
+    assert "--seed" not in out and "compared with the last run" in out

@@ -600,6 +600,13 @@ the same `--seed`. sqlforge rewrites them, PostgreSQL drops those it rejects (a 
 of step with the database fails when it loses more than 9 in 10), and the engine's claims on
 the others are checked on the data sets, as the soundness test does.
 
+The suite keeps one seed (`--seed 0`), so it draws the same queries at each run: a failure
+comes from the code, never from a new query, but it looks for no new bug. `make fuzz` does:
+`--seed random` draws a new seed at each run, for the queries and the rows, `--fuzz 200`
+eight times as many queries. The end of the run shows its seed, and `make fuzz SEED=<seed>`
+runs the same ones again. A failure there may be older than the change being tested: run the
+same seed on the commit before it. Such a run isn't compared with the last one, nor saved as it.
+
 - `test_generators.py` runs: `general` and `general_casts` (the evaluator's differential
   fuzzer over pz), `notebook` (a pool of expressions reused across a scope), `functions` and
   `function_calls*` (calls of built-in and user functions, shadowing names), `predicates`,
@@ -630,6 +637,7 @@ From the project folder, `make test`, which runs:
 uv run pytest tests -p no:cacheprovider -q --tb=no -rN
 ```
 
+`make fuzz` runs the fuzzer alone, on new queries each time (section "The fuzzer").
 `make precision` runs the three precision tests and rewrites their file (section
 "Precision"); `make lint` runs ruff format, ruff check and pyright on `sqlforge/` and
 `tests/` (pyproject.toml's `include`).
@@ -648,7 +656,7 @@ Each run has its own container, so runs side by side don't meet; a run that cras
 container, which the next run removes once that pytest is gone (labels `owner=sqlforge-tests`
 and `sqlforge-tests.pid`). `--dsn` takes a database of its own,
 named `sqlforge_tests` (its schemas are dropped and recreated). `--seed`, `--datasets` and
-`--fuzz` set the random data and the generated queries.
+`--fuzz` set the random data and the generated queries (`--seed random`: new ones).
 
 A failure is an unsound claim or a part that broke; the engine's open gaps are the precision
 report's (section "Precision"): `make precision` lists each claim that changed since its

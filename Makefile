@@ -1,4 +1,4 @@
-.PHONY: lint precision test
+.PHONY: lint precision test fuzz
 
 lint:
 	uv run ruff format
@@ -12,3 +12,7 @@ precision:
 
 test:
 	uv run pytest tests -p no:cacheprovider -q --tb=no -rN
+
+SEED ?= random
+fuzz:
+	uv run pytest tests/fuzzer -p no:cacheprovider -q --tb=short -rN --seed $(SEED) --fuzz 200

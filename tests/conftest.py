@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import subprocess
 import time
 from collections import Counter
@@ -32,6 +33,11 @@ PRECISION = Path(__file__).resolve().parent / "precision"
 _server: dict[str, int] = {}
 
 
+def _seed(value: str) -> int:
+    """--seed: a number, or random for a new one at each run"""
+    return 1 + secrets.randbelow(10**9) if value == "random" else int(value)
+
+
 def pytest_addoption(parser: pytest.Parser) -> None:
     g = parser.getgroup("sqlforge")
     g.addoption(
@@ -54,9 +60,10 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     )
     g.addoption(
         "--seed",
-        type=int,
+        type=_seed,
         default=0,
-        help="seed of the data sets and of the generated queries",
+        help="seed of the data sets and of the generated queries (default 0), or random: "
+        "a new one, shown at the end of the run",
     )
     g.addoption(
         "--fuzz",
@@ -395,9 +402,38 @@ def _witness_report(w: pytest.TerminalReporter) -> None:
         w.line(f"  ... and {len(loose) - 30} more (the JUnit report's properties)")
 
 
-def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
+def pytest_terminal_summary(
+    terminalreporter: pytest.TerminalReporter, config: pytest.Config
+) -> None:
     if not _outcomes:
         return
+    w = terminalreporter
+    _group_report(w)
+    # another seed draws other queries on other rows: shown to run them again, and kept
+    # out of the last run's file, which compares the same queries
+    options = config.option
+    if options.seed:
+        w.section("seed")
+        w.line(f"the same queries again: --seed {options.seed} --fuzz {options.fuzz}")
+    else:
+        _compare_with_last_run(w)
+
+
+def _group_report(w: pytest.TerminalReporter) -> None:
+    w.section("failures by group")
+    for group in ("core", "functions"):
+        ids = [k for k in _outcomes if (k in _function_ids) == (group == "functions")]
+        failed = sum(_outcomes[k] == "failed" for k in ids)
+        w.line(f"{group}: {failed} failed, out of {len(ids)} tests run")
+    # an imprecise claim passes its test: the precision tests' verdicts are counted here
+    if _precision:
+        _precision_table(w)
+        _precision_against_file(w)
+    if _unwitnessed:
+        _witness_report(w)
+
+
+def _compare_with_last_run(w: pytest.TerminalReporter) -> None:
     branch = _branch()
     major = _server.get("major", 18)
     if major != 18:
@@ -414,18 +450,6 @@ def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
     )
     file.write_text(json.dumps(last | _outcomes, indent=0, sort_keys=True))
 
-    w = terminalreporter
-    w.section("failures by group")
-    for group in ("core", "functions"):
-        ids = [k for k in _outcomes if (k in _function_ids) == (group == "functions")]
-        failed = sum(_outcomes[k] == "failed" for k in ids)
-        w.line(f"{group}: {failed} failed, out of {len(ids)} tests run")
-    # an imprecise claim passes its test: the precision tests' verdicts are counted here
-    if _precision:
-        _precision_table(w)
-        _precision_against_file(w)
-    if _unwitnessed:
-        _witness_report(w)
     w.section(f"compared with the last run on {branch}")
     if not last:
         w.line(f"first run on {branch}: saved as the baseline")
