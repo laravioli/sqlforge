@@ -11,15 +11,21 @@ from sqlforge.tree.nodefuncs import walk
 from sqlforge.tree.nodes import (
     Aggref,
     CaseTestExpr,
+    DistinctExpr,
     Expr,
     FuncExpr,
+    Node,
+    NullIfExpr,
+    OpExpr,
     Param,
     Query,
+    ScalarArrayOpExpr,
     SubLink,
     WindowFunc,
 )
 
 PRED = "pred"
+FIRST_USER_OID = 16384
 
 type HoldFact = Literal["pred"]
 type Order = tuple[Oid, Oid]  # (family,collation)
@@ -100,11 +106,28 @@ class Notebook:
         """whitelist that allow storing a fact"""
         found = self._reusables.get(expr)
         if found is None:
-            found = self._reusables[expr] = not any(
-                isinstance(
-                    n, (SubLink, Query, FuncExpr, Aggref, WindowFunc, CaseTestExpr)
-                )
-                or (isinstance(n, Param) and n.paramkind != ParamKind.PARAM_EXTERN)
-                for n in walk(expr)
-            )
+            found = self._reusables[expr] = not any(map(_may_differ, walk(expr)))
         return found
+
+
+def _may_differ(node: Node) -> bool:
+    """whether two reads of node on one row may give two answers"""
+    # will change with functions feature
+    match node:
+        # a call may be volatile, a subquery or CASE x WHEN's x depends on its place
+        case (
+            SubLink() | Query() | FuncExpr() | Aggref() | WindowFunc() | CaseTestExpr()
+        ):
+            return True
+        # the user's $1 never changes, a subquery's column (x IN (SELECT y)) does
+        case Param(paramkind=kind):
+            return kind != ParamKind.PARAM_EXTERN
+        # an operator runs a function: only a user's may be volatile
+        case (
+            OpExpr(opno=oid)
+            | DistinctExpr(opno=oid)
+            | NullIfExpr(opno=oid)
+            | ScalarArrayOpExpr(opno=oid)
+        ):
+            return oid >= FIRST_USER_OID
+    return False
