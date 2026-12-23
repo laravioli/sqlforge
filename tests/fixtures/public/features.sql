@@ -650,8 +650,9 @@ SELECT jsonb_strip_nulls(po.meta) FROM posts po;
 SELECT (po.meta->>'n')::int FROM posts po;
 
 -- name: fn_160 :many
--- expect: NN
--- note: JSON: ? 'lang' keeps the rows that have the key; the engine reads no JSON facts
+-- expect: ⊤
+-- witness: INSERT INTO users (id, name) VALUES (1, 'a'); INSERT INTO posts (author_id, title, meta) VALUES (1, 't', '{"lang": "en"}'), (1, 't', '["lang"]')
+-- note: ? 'lang' is true for a JSON array holding the string "lang" too, where -> 'lang' is NULL (corrected 2026-12-23, was NN)
 SELECT po.meta->'lang' FROM posts po WHERE po.meta ? 'lang';
 
 -- name: fn_161 :many

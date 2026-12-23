@@ -368,7 +368,9 @@ SELECT 1 AS c WHERE ('2026-01-01'::date < '2026-01-02'::date) IS NULL;
 SELECT 1 AS c WHERE '2026-01-01'::date::text = '2026-01-01';
 
 -- name: cases_cast_030_false :many
--- expect: ⊥
+-- expect: NN
+-- witness: SET LOCAL DateStyle = 'German'
+-- note: a date's text follows the session's DateStyle: 01.01.2026 under German, so NOT (P) returns its row there, P's own query under ISO (corrected 2026-12-23, was ⊥)
 SELECT 1 AS c WHERE NOT ('2026-01-01'::date::text = '2026-01-01');
 
 -- name: cases_cast_030_null :many

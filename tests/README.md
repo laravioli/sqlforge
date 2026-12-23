@@ -133,6 +133,12 @@ settings a database or a session may differ in (the database's collation, TimeZo
 DateStyle) are not the schema: an answer that depends on them allows each outcome
 (`cmp/targeted::D2`).
 
+A domain's NOT NULL doesn't hold on a column of the domain. PostgreSQL checks it when it casts a
+value to the domain, and the NULL of an empty scalar subquery that is of the domain already is
+stored unchecked (CREATE DOMAIN's documentation, Notes): `INSERT INTO pz.t2 (id, b, n) VALUES
+(1, 1, (SELECT n FROM pz.t2 WHERE false))` stores a NULL in `n`, a `pz.nnint`
+(`pz/bench::bench_026`).
+
 A file is read by sqlforge's loader, and each query rewritten by sqlforge's driver rewrite
 (`:name` becomes `$1`, `$2`... numbered by first use): what PostgreSQL prepares is exactly
 what sqlforge would send. `-- params:` gives the values of `:p1`, `:p2`... in that order,
@@ -143,7 +149,9 @@ Some topic folders hold queries written in a special form:
 - `truth/`: each constant condition P is three queries, `SELECT 1 AS c WHERE P`,
   `... WHERE NOT (P)` and `... WHERE (P) IS NULL`. The query of PostgreSQL's value of P
   returns its one row (expect NN), the two others none (expect ⊥). A volatile condition has
-  no expectation; an expression that is no boolean is one value query, `SELECT P AS c`.
+  no expectation; an expression that is no boolean is one value query, `SELECT P AS c`. A
+  condition that follows a setting has several values: the query of each expects NN
+  (`casts::cases_cast_030`: a date's text follows DateStyle).
 - `specific/params.sql`: `-- rewrite:` is the text the driver must write (`\n` a line break),
   `-- error:` the driver's error on a query it refuses. Its tables are `VALUES` lists, so that
   each rule also runs the general tests.

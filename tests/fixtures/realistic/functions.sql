@@ -282,9 +282,9 @@ SELECT u.id, u.settings FROM app.users u WHERE u.settings ->> 'theme' = 'dark';
 SELECT e.id, e.payload -> 'items' AS items FROM app.events e WHERE e.payload IS NOT NULL;
 
 -- name: funcs_068 :many
--- expect: NN NN
--- witness: INSERT INTO app.events (kind, happened_at, payload) VALUES ('k', now(), '{"items": [1]}')
--- note: JSON: ? 'items' keeps the rows that have the key; the engine reads no JSON facts
+-- expect: NN ⊤
+-- witness: INSERT INTO app.events (kind, happened_at, payload) VALUES ('k', now(), '{"items": [1]}'), ('k', now(), '["items"]')
+-- note: ? 'items' is true for a JSON array holding the string "items" too, where -> 'items' is NULL (corrected 2026-12-23, was NN NN)
 SELECT e.id, jsonb_array_length(e.payload -> 'items') AS n FROM app.events e WHERE e.payload ? 'items';
 
 -- name: funcs_069 :many

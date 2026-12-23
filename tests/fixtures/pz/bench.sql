@@ -107,8 +107,9 @@ SELECT t1.id FROM pz.t1 WHERE t1.a NOT IN (SELECT t2.a FROM pz.t2);
 SELECT t1.id, t2.id AS id2 FROM pz.t1 FULL JOIN pz.t2 ON t1.id = t2.id WHERE t1.id IS NOT NULL;
 
 -- name: bench_026 :many
--- expect: NN NN
--- note: t2.n is of the NOT NULL domain pz.nnint
+-- expect: NN ⊤
+-- witness: INSERT INTO pz.t1 (id, b, d) VALUES (1, 1, 'd'); INSERT INTO pz.td (id, a) VALUES (1, 1); INSERT INTO pz.t2 (id, b, n) VALUES (1, 1, (SELECT n FROM pz.t2 WHERE false))
+-- note: t2.n is of the NOT NULL domain pz.nnint, but the NULL of an empty scalar subquery is stored unchecked (CREATE DOMAIN's documentation, Notes; corrected 2026-12-23, was NN NN)
 SELECT t1.id, t2.n FROM pz.t1 JOIN pz.t2 ON t1.id = t2.id JOIN pz.td ON td.id = t1.id WHERE td.a IS NOT NULL;
 
 -- name: bench_027 :many
