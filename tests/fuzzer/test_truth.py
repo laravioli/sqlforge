@@ -23,7 +23,7 @@ def postgres(suite: Suite, p: str, path: tuple[str, ...]) -> object:
         suite.db.execute(statements(CATALOG)["reset_search_path"])
 
 
-def where_problems(runs: dict[str, Run], cid: str, value: object) -> list[str]:
+def where_problems(runs: dict[str, Run], cid: str, value: bool | None) -> list[str]:
     """the engine must not call the query of PostgreSQL's outcome empty"""
     out = []
     for o in WHERE:
@@ -56,7 +56,8 @@ def _generated(
     out = []
     for cid, p in ids.items():
         value = postgres(suite, p, path)
-        if isinstance(value, str) or value not in OUTCOME:
+        # a truth value; an error ("error: ...") checks nothing
+        if not (value is None or isinstance(value, bool)):
             continue
         if form == "where":
             lines = where_problems(runs, cid, value)

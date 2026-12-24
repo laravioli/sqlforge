@@ -9,15 +9,18 @@ license-files = ["LICENSE"]
 requires-python = ">=3.13"
 dependencies = [
     "asyncpg>=0.32.0",
-    "msgspec>=0.21.1",
-    "dd>=0.6.0",
     "click>=8.1",
+    "dd>=0.6.0",
+    "msgspec>=0.21.1",
     "pglast>=8.9",
 ]
 
 [project.urls]
 Repository = "https://github.com/laravioli/sqlforge"
 Issues = "https://github.com/laravioli/sqlforge/issues"
+
+[[tool.pyrefly.sub-config]]
+matches = "tests"
 
 [project.scripts]
 sqlforge = "sqlforge.main:cli"
@@ -33,17 +36,17 @@ dev = [
     "setuptools>=75",
 ]
 coverage = ["coverage[toml]>=7.15.2"]
-pyright = ["asyncpg-stubs>=0.31.3", "pyright>=1.1.411"]
+pyrefly = ["asyncpg-stubs>=0.31.3", "pyrefly>=1.5"]
 
 [tool.ruff]
 line-length = 88
 include = ["sqlforge/**/*.py", "sqlforge/**/*.pyi", "tests/**/*.py"]
 
-[tool.pyright]
-include = ["sqlforge", "tests"]
-pythonVersion = "3.13"
-typeCheckingMode = "standard"
-executionEnvironments = [{ root = "tests", extraPaths = ["."] }]
+[tool.pyrefly]
+project-includes = ["sqlforge", "tests"]
+python-version = "3.13.0"
+infer-with-first-use = false
+search-path = [".", "tests"]
 
 [tool.cyright]
 ignore = ["**/*.pyx"]
@@ -61,6 +64,7 @@ cache-keys = [
     { file = "setup.py" },
     { file = "**/*.pyx" },
 ]
+
 
 [build-system]
 requires = ["cython>=3.1", "setuptools>=75"]

@@ -41,7 +41,7 @@ def write(value: object, rng: random.Random) -> str:
         case bool():
             return "true" if value else "false"
         case int():
-            return str(int(value))
+            return str(value)
         case float():
             return repr(value)
         case str():  # a String node (_outString): quoted, the empty one too

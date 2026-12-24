@@ -213,6 +213,6 @@ async def get_conn(dsn: str | None):
         )
         raise ConnectionError(f"could not connect to PostgreSQL: {e}{hint}") from e
     try:
-        yield cast(asyncpg.Connection, conn)
+        yield conn
     finally:
         await conn.close()

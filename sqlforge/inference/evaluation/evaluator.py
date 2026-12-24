@@ -383,6 +383,9 @@ class Evaluator:
                         holds = holds & alike
                     case CompareType.COMPARE_NE:
                         holds = holds | ~alike
+                    case _:
+                        pass
+
         return Boolean.binary(holds)
 
     def _quantified(self, e: ScalarArrayOpExpr, left: Expr, right: Expr) -> Boolean:

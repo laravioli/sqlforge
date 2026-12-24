@@ -3,13 +3,27 @@
 from __future__ import annotations
 
 import random
+from typing import TypedDict
 
 PATH = ()
 
 rng = random.Random(0)
 pick = rng.choice
 
-SOURCES = [  # FROM clause, then typed column lists
+
+class Source(TypedDict):
+    """a FROM clause and the columns it offers by kind"""
+
+    frm: str
+    ints: list[str]
+    texts: list[str]
+    bools: list[str]
+    arrays: list[str]
+    comps: list[str]
+    others: list[str]
+
+
+SOURCES: list[Source] = [  # FROM clause, then typed column lists
     {
         "frm": "pz.t t",
         "ints": ["t.a", "t.b", "t.c", "t.id"],
@@ -69,7 +83,7 @@ SOURCES = [  # FROM clause, then typed column lists
 
 
 class G:
-    def __init__(self, src: dict[str, list[str]]) -> None:
+    def __init__(self, src: Source) -> None:
         self.s = src
 
     def int_(self, k: int = 2) -> str:
@@ -231,7 +245,7 @@ class G:
 
 
 def query():
-    src = dict(pick(SOURCES))
+    src = pick(SOURCES)
     g = G(src)
     frm = src["frm"].replace("{on}", g.pred(1)) if "{on}" in src["frm"] else src["frm"]
     plain = src["ints"] + src["texts"] + src["bools"] + src["arrays"] + src["comps"]

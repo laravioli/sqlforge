@@ -61,7 +61,8 @@ class Notebook:
                 return greater
             case CompareType.COMPARE_NE:
                 return ~equal
-        raise AssertionError()
+            case _:
+                raise AssertionError()
 
     def _compare(
         self, order: Order, left: Expr, right: Expr

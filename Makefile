@@ -3,7 +3,7 @@
 lint:
 	uv run ruff format
 	uv run ruff check
-	uv run --group pyright pyright
+	uv run --group pyrefly pyrefly check
 
 precision:
 	uv run pytest tests/test_inference_engine.py tests/test_introspection_catalog.py \
