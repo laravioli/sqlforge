@@ -182,7 +182,7 @@ def clear(db: Db, tables: list[Table]) -> None:
     """the empty data set: every table emptied, but the FIXED ones"""
     names = ", ".join(t.qname for t in tables if (t.schema, t.name) not in FIXED)
     truncate = f"TRUNCATE {names} RESTART IDENTITY CASCADE"
-    # autovacuum's ANALYZE of a table may deadlock with it: run it again
+    # on a --dsn server, autovacuum's ANALYZE of a table may deadlock with it: run it again
     for attempt in range(3):
         try:
             db.execute(truncate)

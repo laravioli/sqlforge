@@ -186,6 +186,9 @@ def _container(request: pytest.FixtureRequest) -> str:
         "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-e", "POSTGRES_DB=sqlforge_tests",
         "-p", "127.0.0.1::5432", "--tmpfs", "/var/lib/postgresql",
         "--memory", "1g", image,
+        # its ANALYZE of a parent table deadlocks with a TRUNCATE (data.clear), which
+        # locks the child first
+        "-c", "autovacuum=off",
     )  # fmt: skip
     request.addfinalizer(lambda: _docker("rm", "-f", name, check=False))
     # 127.0.0.1:<port>

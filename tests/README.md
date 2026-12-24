@@ -647,7 +647,7 @@ uv run pytest tests -p no:cacheprovider -q --tb=no -rN
 
 Without `--dsn`, the suite starts a throwaway PostgreSQL container
 (`sqlforge-tests-pg18-<pid of pytest>`, a free port of 127.0.0.1, database `sqlforge_tests`,
-data in RAM) and removes it at the end. Its image is PostgreSQL 18 with the `sqlforge_tree`
+data in RAM, no autovacuum) and removes it at the end. Its image is PostgreSQL 18 with the `sqlforge_tree`
 extension, built once from the project folder:
 
 ```sh
