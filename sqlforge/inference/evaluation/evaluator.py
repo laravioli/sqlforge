@@ -32,7 +32,7 @@ from sqlforge.tree.nodefuncs import BOOL_OID
 from sqlforge.tree.nodes import *
 
 from .env import Env
-from .notebook import PRED, Notebook
+from .notebook import Notebook
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,7 +57,7 @@ class Evaluator:
         shape = self.catalog.shape_of(e)
         # a boolean the engine can't read has one truth, the same at each use of e
         if shape == "boolean":
-            return Boolean.binary(self.notebook.holds(PRED, e)).null_when(null)
+            return Boolean.binary(self.notebook.holds(e)).null_when(null)
         return lift(null, self.catalog.shape_of(e), self.ctx)
 
     def to_operand(self, e: Expr) -> Operand:
@@ -115,7 +115,7 @@ class Evaluator:
 
             # a scalar subquery: its one column, NULL when it has no row too
             case SubLink(subLinkType=SubLinkType.EXPR_SUBLINK, subselect=query):
-                sub = self._subquery(query)
+                sub = self.env.analyzer.subquery(query, self.env)
                 c = sub.relation.columns[0]
                 return c.null_when(sub.empty)
 
@@ -194,8 +194,8 @@ class Evaluator:
             # subquery, its columns PARAM_SUBLINK params. ANY ORs the rows' answers, ALL
             # ANDs them; no row gives false (ANY), true (ALL) or NULL (ROWCOMPARE, one
             # row at most) (ExecScanSubPlan). One row stands for the one that decides
-            # (true, else NULL, else false for ANY): a row the subquery may give, its
-            # invariant added by _subquery, as for a scalar subquery
+            # (true, else NULL, else false for ANY): any row the subquery may give, as
+            # for a scalar subquery
             case SubLink(
                 subLinkType=(
                     SubLinkType.ANY_SUBLINK
@@ -205,7 +205,7 @@ class Evaluator:
                 testexpr=test,
                 subselect=query,
             ) if test is not None:
-                sub = self._subquery(query)
+                sub = self.env.analyzer.subquery(query, self.env)
                 one = Evaluator(self.env, sub, self.caseval).pred(test)
                 match kind:
                     case SubLinkType.ANY_SUBLINK:
@@ -227,7 +227,7 @@ class Evaluator:
                 return Boolean(((l.null | r.null) & ~both) | equal.f, both | equal.t)
 
             case SubLink(subLinkType=SubLinkType.EXISTS_SUBLINK, subselect=query):
-                sub = self._subquery(query)
+                sub = self.env.analyzer.subquery(query, self.env)
                 return Boolean.binary(~sub.empty)
 
             # in x op ANY (SELECT ...)'s test, the subquery's column paramid (from 1),
@@ -307,13 +307,21 @@ class Evaluator:
             ):
                 return self.to_value(ctx.false, e)
 
+            # count(x), count(*) (2147, 2803, pg_proc.dat), never NULL: its state starts
+            # at 0 and only grows, with no final function (pg_aggregate.dat), so 0 over
+            # no row; "except for count, these functions return a null value when no
+            # rows are selected" (the docs' aggregate functions). As a window function,
+            # 0 over an empty frame
+            case Aggref(aggfnoid=oid) | WindowFunc(winfnoid=oid) if oid in (2147, 2803):
+                return self.to_value(ctx.false, e)
+
             # this block should stay here
             # rewritten tree: the call's routine (FuncExpr.funcid, Aggref.aggfnoid):
             # now() is never NULL. A cast that runs a function is a call too: of the
             # built-ins, only a cast to time or timetz gives NULL from a value (an
             # infinite timestamp)
             case FuncExpr() | Aggref() | WindowFunc():
-                return self.to_value(self._func(e), e)
+                return self.to_value(ctx.fresh(Kind.MAYBE), e)
 
             # rewritten tree: the NULL of what isn't read could be one fact at each use
             # of e, as a boolean's truth is (to_value), but for what is volatile
@@ -489,24 +497,3 @@ class Evaluator:
         for test, then in reversed(whens):
             result = ite(test, then, result)
         return result
-
-    def _func(self, e: Expr):
-        match e:
-            # count(x), count(*) (2147, 2803, pg_proc.dat): its state starts at 0 and
-            # only grows, with no final function (pg_aggregate.dat), so 0 over no row;
-            # "except for count, these functions return a null value when no rows are
-            # selected" (the docs' aggregate functions). As a window function, 0 over an
-            # empty frame
-            case Aggref(aggfnoid=oid) | WindowFunc(winfnoid=oid) if oid in (2147, 2803):
-                return self.ctx.false
-        # rewritten tree: a call is maybe NULL until the function work
-        # (the tree names its routine: funcid)
-        return self.ctx.fresh(Kind.MAYBE)
-
-    def _subquery(self, expr: Query):
-        # rewritten tree: a SubLink's query (a Query in the tree)
-        # analysed one level down; it may be empty, its invariant added for when it
-        # isn't
-        sub = self.env.analyzer.subquery(expr, self.env)
-        self.env.analyzer.side.append((~sub.empty).implies(sub.relation.invariant))
-        return sub

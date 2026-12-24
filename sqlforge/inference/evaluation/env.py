@@ -5,7 +5,7 @@ from functools import reduce
 from typing import Protocol
 
 from sqlforge.inference.catalog import Catalog
-from sqlforge.inference.context import Context, Formula
+from sqlforge.inference.context import Context
 from sqlforge.inference.structures.relation import Relation, Row, RtIndex, Subquery
 from sqlforge.inference.structures.value import Record
 from sqlforge.tree.nodes import Query
@@ -15,7 +15,6 @@ from .notebook import Notebook
 
 class AnalyzerProtocol(Protocol):
     ctx: Context
-    side: list[Formula]
     notebook: Notebook
     catalog: Catalog
 

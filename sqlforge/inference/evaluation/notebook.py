@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Hashable
 from dataclasses import dataclass
-from typing import Literal
 
 from sqlforge.inference.context import Context, Formula, Kind
 from sqlforge.introspection.structures import Oid
@@ -24,10 +22,8 @@ from sqlforge.tree.nodes import (
     WindowFunc,
 )
 
-PRED = "pred"
 FIRST_USER_OID = 16384
 
-type HoldFact = Literal["pred"]
 type Order = tuple[Oid, Oid]  # (family,collation)
 type Less = Formula
 type Equal = Formula
@@ -43,17 +39,9 @@ class Notebook:
 
     def __init__(self, ctx: Context):
         self.ctx = ctx
-        self._vars: dict[tuple[Hashable, ...], Formula] = {}
+        self._holds: dict[Expr, Formula] = {}
         self._cmps: dict[tuple[Order, Expr, Expr], tuple[Less, Equal, Greater]] = {}
         self._reusables: dict[Expr, bool] = {}
-
-    def _var(self, fact: tuple[str, *tuple[Expr, ...]], kind: Kind) -> Formula:
-        tag, *operands = fact
-        k = (tag, *operands)
-        var = self._vars.get(k)
-        if var is None:
-            var = self._vars[k] = self.ctx.fresh(kind)
-        return var
 
     def compare(
         self, order: Order, cmptype: CompareType, left: Expr, right: Expr
@@ -94,13 +82,14 @@ class Notebook:
             self._cmps[(order, left, right)] = cmp
         return cmp
 
-    def holds(self, tag: HoldFact, *operands: Expr):
-        """
-        2-valued boolean fact
-        """
-        if not all(self._reusable(o) for o in operands):
+    def holds(self, expr: Expr) -> Formula:
+        """whether expr, a boolean the engine can't look into, is true"""
+        if not self._reusable(expr):
             return self.ctx.fresh(Kind.TRUTH)
-        return self._var((tag, *operands), Kind.TRUTH)
+        holds = self._holds.get(expr)
+        if holds is None:
+            holds = self._holds[expr] = self.ctx.fresh(Kind.TRUTH)
+        return holds
 
     def _reusable(self, expr: Expr):
         """whitelist that allow storing a fact"""

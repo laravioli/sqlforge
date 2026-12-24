@@ -222,7 +222,9 @@ class ScopedAnalyzer:
                 ),
                 self.ctx.true,
             )
-        return Subquery(relation, self.ctx.fresh(Kind.EMPTY))
+        sub = Subquery(relation, self.ctx.fresh(Kind.EMPTY))
+        self.side.append((~sub.empty).implies(relation.invariant))
+        return sub
 
 
 class Analyzer:
