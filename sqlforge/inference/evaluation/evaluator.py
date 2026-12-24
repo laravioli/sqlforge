@@ -54,19 +54,12 @@ class Evaluator:
         return self.env.analyzer.catalog
 
     def to_value(self, null: Formula, e: Expr) -> Value:
-        shape = self.catalog.shape_of(e)
-        # a boolean the engine can't read has one truth, the same at each use of e
-        if shape == "boolean":
-            return Boolean.binary(self.notebook.holds(e)).null_when(null)
         return lift(null, self.catalog.shape_of(e), self.ctx)
 
     def to_operand(self, e: Expr) -> Operand:
         if isinstance(e, CaseTestExpr) and self.caseval is not None:
             return self.caseval
         return Operand(self.eval(e), e)
-
-    def pred(self, e: Expr) -> Boolean:
-        return cast(Boolean, self.eval(e))
 
     def eval(self, e: Expr) -> Value:
         ctx = self.ctx
@@ -138,7 +131,7 @@ class Evaluator:
             # (EEOP_NULLIF)
             case NullIfExpr(opno=opno, inputcollid=coll, args=(left, right)):
                 l, r = self.to_operand(left), self.to_operand(right)
-                equal = self._compare(opno, coll, l, r).t
+                equal = self._compare_values(opno, coll, l, r).t
                 return l.value.null_when(~r.null & equal)
 
             case CaseExpr():
@@ -177,7 +170,7 @@ class Evaluator:
                 opno in self.catalog.btree
             ):
                 l, r = self.to_operand(left), self.to_operand(right)
-                return self._compare(opno, coll, l, r).null_when(l.null | r.null)
+                return self._compare_values(opno, coll, l, r).null_when(l.null | r.null)
 
             # x op ANY|ALL (array), x [NOT] IN (1, 2) (= ANY, <> ALL), for a btree
             # comparison. x LIKE ANY (array) waits for the function work
@@ -223,7 +216,9 @@ class Evaluator:
             case DistinctExpr(opno=opno, inputcollid=coll, args=(left, right)):
                 l, r = self.to_operand(left), self.to_operand(right)
                 both = l.null & r.null
-                equal = self._compare(opno, coll, l, r).null_when(l.null | r.null)
+                equal = self._compare_values(opno, coll, l, r).null_when(
+                    l.null | r.null
+                )
                 return Boolean(((l.null | r.null) & ~both) | equal.f, both | equal.t)
 
             case SubLink(subLinkType=SubLinkType.EXISTS_SUBLINK, subselect=query):
@@ -358,7 +353,9 @@ class Evaluator:
         )
         return Record(t, ctx.false, tuple(cols))
 
-    def _compare(self, opno: Oid, collation: Oid, l: Operand, r: Operand) -> Boolean:
+    def _compare_values(
+        self, opno: Oid, collation: Oid, l: Operand, r: Operand
+    ) -> Boolean:
         """
         l op r on two values: what a NULL side gives is the caller's rule, as each
         executor step decides it before calling the operator (EEOP_FUNCEXPR_STRICT,
@@ -406,7 +403,7 @@ class Evaluator:
                 # btree treats its operators as strict: a NULL x or element gives NULL
                 for i in items or ():
                     y = self.to_operand(i)
-                    compared = self._compare(e.opno, e.inputcollid, x, y)
+                    compared = self._compare_values(e.opno, e.inputcollid, x, y)
                     each.append(compared.null_when(x.null | y.null))
                 return reduce(combine, each, none)
         array = self.eval(right)
@@ -500,3 +497,6 @@ class Evaluator:
         for test, then in reversed(whens):
             result = ite(test, then, result)
         return result
+
+    def pred(self, e: Expr) -> Boolean:
+        return cast(Boolean, self.eval(e))

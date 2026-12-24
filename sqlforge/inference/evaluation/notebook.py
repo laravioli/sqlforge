@@ -39,7 +39,6 @@ class Notebook:
 
     def __init__(self, ctx: Context):
         self.ctx = ctx
-        self._holds: dict[Expr, Formula] = {}
         self._cmps: dict[tuple[Order, Expr, Expr], tuple[Less, Equal, Greater]] = {}
         self._reusables: dict[Expr, bool] = {}
 
@@ -81,15 +80,6 @@ class Notebook:
             cmp = (~equal & below, equal, ~equal & ~below)
             self._cmps[(order, left, right)] = cmp
         return cmp
-
-    def holds(self, expr: Expr) -> Formula:
-        """whether expr, a boolean the engine can't look into, is true"""
-        if not self._reusable(expr):
-            return self.ctx.fresh(Kind.TRUTH)
-        holds = self._holds.get(expr)
-        if holds is None:
-            holds = self._holds[expr] = self.ctx.fresh(Kind.TRUTH)
-        return holds
 
     def _reusable(self, expr: Expr):
         """whitelist that allow storing a fact"""

@@ -132,7 +132,7 @@ class Boolean:
 
 
 def lift(null: Formula, shape: Shape, ctx: Context) -> Value:
-    """a value of shape, NULL where null holds, nothing known of what it holds"""
+    """from null"""
     match shape:
         case Composite():
             fields = tuple(lift(ctx.fresh(Kind.MAYBE), s, ctx) for _, s in shape.fields)
