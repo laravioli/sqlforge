@@ -177,7 +177,7 @@ class Evaluator:
                 opno in self.catalog.btree
             ):
                 l, r = self.to_operand(left), self.to_operand(right)
-                return self._compare(opno, coll, l, r)
+                return self._compare(opno, coll, l, r).null_when(l.null | r.null)
 
             # x op ANY|ALL (array), x [NOT] IN (1, 2) (= ANY, <> ALL), for a btree
             # comparison. x LIKE ANY (array) waits for the function work
@@ -360,10 +360,11 @@ class Evaluator:
 
     def _compare(self, opno: Oid, collation: Oid, l: Operand, r: Operand) -> Boolean:
         """
-        l op r. A btree comparison (or its <>) is NULL exactly when l or r is, and
-        true or false by the notebook's facts on l and r in its family's order. Any
-        other operator is unknown, NULLs included: a user's = need be neither strict
-        nor reflexive (H.65)
+        l op r on two values: what a NULL side gives is the caller's rule, as each
+        executor step decides it before calling the operator (EEOP_FUNCEXPR_STRICT,
+        EEOP_DISTINCT, EEOP_NULLIF). A btree comparison (or its <>) is true or false by
+        the notebook's facts on l and r in its family's order. Any other operator is
+        unknown, NULL too: a user's = need be neither strict nor reflexive (H.65)
         """
         match self.catalog.btree.get(opno):
             case Operator(family=int() as family, cmptype=CompareType() as cmptype):
@@ -385,7 +386,7 @@ class Evaluator:
                         holds = holds & alike
                     case CompareType.COMPARE_NE:
                         holds = holds | ~alike
-        return Boolean.binary(holds).null_when(l.null | r.null)
+        return Boolean.binary(holds)
 
     def _quantified(self, e: ScalarArrayOpExpr, left: Expr, right: Expr) -> Boolean:
         """
@@ -401,10 +402,12 @@ class Evaluator:
         combine = Boolean.__or__ if e.useOr else Boolean.__and__
         match right:
             case ArrayExpr(elements=items, multidims=False):
-                each = [
-                    self._compare(e.opno, e.inputcollid, x, self.to_operand(i))
-                    for i in items or ()
-                ]
+                each = []
+                # btree treats its operators as strict: a NULL x or element gives NULL
+                for i in items or ():
+                    y = self.to_operand(i)
+                    compared = self._compare(e.opno, e.inputcollid, x, y)
+                    each.append(compared.null_when(x.null | y.null))
                 return reduce(combine, each, none)
         array = self.eval(right)
         empty, element = ctx.fresh(Kind.EMPTY), ctx.fresh(Kind.MAYBE)
