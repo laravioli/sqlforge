@@ -5,7 +5,7 @@ import time
 from collections.abc import Sequence
 
 from sqlforge.introspection.structures import (
-    Operator,
+    PGData,
     PGTypeRegister,
     PreparedSQL,
     ViewType,
@@ -23,8 +23,8 @@ logger = logging.getLogger(__name__)
 
 
 class Engine:
-    def __init__(self, pg_types: PGTypeRegister, operators: Sequence[Operator]):
-        self.catalog = Catalog(pg_types, operators)
+    def __init__(self, data: PGData):
+        self.catalog = Catalog(data.types, data.btree_cmps)
 
     def analyze(self, statements: Sequence[PreparedSQL]) -> Sequence[AnalyzedSQL]:
 

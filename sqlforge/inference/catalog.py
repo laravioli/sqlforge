@@ -7,11 +7,11 @@ from typing import cast
 from sqlforge.introspection.structures import (
     ArrayType,
     BaseType,
+    BtreeCmpOp,
     CompositeKind,
     CompositeType,
     DomainType,
     Oid,
-    Operator,
     PGType,
     PGTypeRegister,
     ViewType,
@@ -69,14 +69,12 @@ def sources(
 
 
 class Catalog:
-    def __init__(self, pg_types: PGTypeRegister, operators: Iterable[Operator]):
+    def __init__(self, pg_types: PGTypeRegister, cmps: Iterable[BtreeCmpOp]):
         self.views = ViewStore()
         self._types = pg_types
         self._shapes: dict[Oid, Shape] = {}
         self.relations = dict(sources(pg_types, self.shape))
-        self.btree: dict[Oid, Operator] = {
-            op.opno: op for op in operators if op.family is not None
-        }
+        self.btree: dict[Oid, BtreeCmpOp] = {c.opno: c for c in cmps}
 
     def shape_of(self, e: Expr) -> Shape:
         oid = expr_type(e)

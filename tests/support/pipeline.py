@@ -123,7 +123,7 @@ async def _analyze(
     finally:
         await conn.close()
     fetched = await Fetcher.fetch(dsn_with(dsn, path), kept)
-    engine = Engine(fetched.types, fetched.operators)
+    engine = Engine(fetched)
     for p in fetched.prepared:
         analysis = engine.analyze_one(p)
         runs[p.name].analysis = analysis

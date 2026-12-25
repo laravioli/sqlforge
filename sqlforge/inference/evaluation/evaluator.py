@@ -19,7 +19,7 @@ from sqlforge.inference.structures.value import (
     ite,
     lift,
 )
-from sqlforge.introspection.structures import Operator
+from sqlforge.introspection.structures import BtreeCmpOp
 from sqlforge.tree.enums import (
     BoolTestType,
     CompareType,
@@ -364,7 +364,7 @@ class Evaluator:
         unknown, NULL too: a user's = need be neither strict nor reflexive (H.65)
         """
         match self.catalog.btree.get(opno):
-            case Operator(family=int() as family, cmptype=CompareType() as cmptype):
+            case BtreeCmpOp(opfamily=family, cmptype=cmptype):
                 holds = self.notebook.compare(
                     (family, collation), cmptype, l.key, r.key
                 )
@@ -434,11 +434,9 @@ class Evaluator:
         for opno, coll, left, right in reversed(list(pairs)):
             c = self.catalog.btree[opno]
             l, r = self.to_operand(left), self.to_operand(right)
-            order, known = (cast(Oid, c.family), coll), ~l.null & ~r.null
+            order, known = (c.opfamily, coll), ~l.null & ~r.null
             equal = self.notebook.compare(order, CompareType.COMPARE_EQ, l.key, r.key)
-            decides = self.notebook.compare(
-                order, cast(CompareType, c.cmptype), l.key, r.key
-            )
+            decides = self.notebook.compare(order, c.cmptype, l.key, r.key)
             rest = Boolean(
                 known & ((equal & rest.t) | (~equal & decides)),
                 known & ((equal & rest.f) | (~equal & ~decides)),

@@ -80,7 +80,7 @@ def test_lookup_types_domain_base(
 
 def test_lookup_types_array_of_domain(db: Db, types: dict[int, dict]) -> None:
     arr = types[oid(db, "intro.pos[]")]
-    assert arr["category"] == "A" and arr["elemtype"] == oid(db, "intro.pos")
+    assert arr["is_array"] and arr["elemtype"] == oid(db, "intro.pos")
 
 
 @pytest.mark.parametrize(

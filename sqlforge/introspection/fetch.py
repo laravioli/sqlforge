@@ -1,6 +1,5 @@
 from collections.abc import Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
 from typing import cast
 
 import asyncpg
@@ -13,29 +12,38 @@ from sqlforge.structures import QueryKind, TransformedSQL
 from sqlforge.tree import SUPPORTED_MAJORS
 
 from .stmt import (
-    OPERATORS,
+    BTREE_COMPARISONS,
+    COMPARISON_SUPPORT_FUNCTIONS,
     PREPARED_RESULT_TYPES,
+    ROUTINES,
     STATEMENT_TREES,
     TREE_EXTENSION,
     TYPE_ENUM,
     TYPES,
 )
 from .structures import (
+    Aggregate,
     ArrayType,
     BaseType,
+    BtreeCmpOp,
+    ComparisonSupportFunction,
     CompositeType,
     DomainType,
     EnumType,
+    Function,
     Oid,
-    Operator,
     PGAttribute,
+    PGData,
     PGTypeRegister,
     PreparedSQL,
     PseudoType,
     RangeType,
+    Routine,
+    SubscriptableType,
     TypeKind,
     TypeRecord,
     ViewType,
+    WindowFunction,
 )
 
 _ATTR_DECODER = Decoder(type=list[PGAttribute])
@@ -45,13 +53,6 @@ _PREPARE_ERRORS = (
     asyncpg.InternalClientError,
 )
 _NO_ROWS = (QueryKind.EXEC, QueryKind.EXECMANY)
-
-
-@dataclass(frozen=True)
-class FetchedData:
-    types: PGTypeRegister
-    operators: Sequence[Operator]
-    prepared: Sequence[PreparedSQL]
 
 
 class Fetcher:
@@ -64,16 +65,20 @@ class Fetcher:
             fetcher = cls(conn)
             return await fetcher._fetch(transformed)
 
-    async def _fetch(self, transformed: list[TransformedSQL]) -> FetchedData:
-        self._check_version()
-        await self._check_extension()
-        prepared = await self._prepare_stmts(transformed)
-        types = await self._fetch_types()
-        operators = await self._fetch_operators()
-        return FetchedData(types, operators, prepared)
-
-    def _check_version(self) -> None:
+    async def _fetch(self, transformed: list[TransformedSQL]) -> PGData:
         major = self._conn.get_server_version().major
+        self._check_version(major)
+        await self._check_extension()
+        return PGData(
+            major,
+            prepared=await self._prepare_stmts(transformed),
+            types=await self._fetch_types(),
+            routines=await self._fetch_routines(),
+            btree_cmps=await self._fetch_btree_cmps(),
+            cmp_support_functions=await self._fetch_cmp_support_functions(),
+        )
+
+    def _check_version(self, major: int) -> None:
         if major not in SUPPORTED_MAJORS:
             versions = ", ".join(map(str, sorted(SUPPORTED_MAJORS)))
             raise IntrospectionError(
@@ -133,9 +138,19 @@ class Fetcher:
             enums,
         )
 
-    async def _fetch_operators(self) -> Sequence[Operator]:
-        rows = await self._conn.fetch(OPERATORS)
-        return [convert(r, Operator) for r in rows]
+    async def _fetch_routines(self) -> Sequence[Routine]:
+        rows = await self._conn.fetch(ROUTINES)
+        return [_convert_routine_record(r) for r in rows]
+
+    async def _fetch_btree_cmps(self) -> Sequence[BtreeCmpOp]:
+        rows = await self._conn.fetch(BTREE_COMPARISONS)
+        return [convert(r, BtreeCmpOp) for r in rows]
+
+    async def _fetch_cmp_support_functions(
+        self,
+    ) -> Sequence[ComparisonSupportFunction]:
+        rows = await self._conn.fetch(COMPARISON_SUPPORT_FUNCTIONS)
+        return [convert(r, ComparisonSupportFunction) for r in rows]
 
 
 def _convert_type_records(
@@ -148,8 +163,14 @@ def _convert_type_records(
         kind = TypeKind(rec["kind"].decode())
         match kind:
             case TypeKind.BASE:
-                # arrays are base types with typcategory 'A'; typelem alone also matches name, point
-                cls = ArrayType if rec["category"] == "A" else BaseType
+                # an array by PostgreSQL's test (IsTrueArrayType), a base type with a
+                # subscript handler of its own (jsonb, point), or a plain one
+                if rec["is_array"]:
+                    cls = ArrayType
+                elif rec["subscript"] is not None:
+                    cls = SubscriptableType
+                else:
+                    cls = BaseType
                 register[rec["oid"]] = cls.convert(rec, kind=kind)
 
             case TypeKind.COMPOSITE:
@@ -199,6 +220,16 @@ def _convert_type_records(
                 )
 
     return register
+
+
+def _convert_routine_record(rec: asyncpg.Record) -> Routine:
+    match rec["kind"]:
+        case "a":
+            return convert(rec, Aggregate)
+        case "w":
+            return convert(rec, WindowFunction)
+        case _:
+            return convert(rec, Function)
 
 
 @asynccontextmanager

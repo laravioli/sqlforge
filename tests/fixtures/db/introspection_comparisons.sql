@@ -27,7 +27,8 @@ CREATE OPERATOR intro_cmp.~~~ (
     LEFTARG = int, RIGHTARG = int, FUNCTION = int4ge, NEGATOR = OPERATOR(intro_cmp.<<<)
 );
 -- pt's operators are in first_ops (created first: the lower OID) and in second_ops, pt's
--- default class: they are read in second_ops, the default class's family, not the lowest
+-- default class: they are read in first_ops, the one of smallest OID, PostgreSQL's
+-- tie-break
 CREATE TYPE intro_cmp.pt AS (x int);
 CREATE FUNCTION intro_cmp.pt_lt(intro_cmp.pt, intro_cmp.pt) RETURNS bool
     LANGUAGE sql IMMUTABLE STRICT AS 'SELECT $1.x < $2.x';

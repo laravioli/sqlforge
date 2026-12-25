@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import cached_property
@@ -17,6 +17,16 @@ type Oid = int
 type PGTypeRegister = dict[Oid, PGType]
 
 
+@dataclass(frozen=True)
+class PGData:
+    major: int
+    prepared: Sequence[PreparedSQL]
+    types: PGTypeRegister
+    routines: Sequence[Routine]
+    btree_cmps: Sequence[BtreeCmpOp]
+    cmp_support_functions: Sequence[ComparisonSupportFunction]
+
+
 class TypeRecord(TypedDict):
     oid: int
     ns: str
@@ -27,9 +37,10 @@ class TypeRecord(TypedDict):
     basetype: int | None
     notnull: bool
     elemtype: int
-    category: str
+    is_array: bool
     range_subtype: int | None
     attributes: str | None
+    subscript: int | None
 
 
 class TypeKind(StrEnum):
@@ -82,11 +93,15 @@ class BaseType(PGType):
     pass
 
 
+class SubscriptableType(BaseType):
+    subscript: Oid
+
+
 class PseudoType(PGType):
     pass  # record, void, …: no structure
 
 
-class ArrayType(PGType):
+class ArrayType(SubscriptableType):
     elemtype: Oid
 
 
@@ -120,10 +135,50 @@ class EnumType(PGType):
     values: list[str]
 
 
-class Operator(Struct, frozen=True):
+class Function(Struct, frozen=True):
+    oid: Oid
+    strict: bool
+    volatility: Volatility
+
+
+class Aggregate(Struct, frozen=True):
+    oid: Oid
+    volatility: Volatility
+    transfn: Oid
+    initnull: bool
+    finalfn: Oid | None
+    mtransfn: Oid | None
+    minitnull: bool
+    mfinalfn: Oid | None
+
+
+class WindowFunction(Struct, frozen=True):
+    oid: Oid
+    volatility: Volatility
+
+
+type Routine = Function | Aggregate | WindowFunction
+
+
+class BtreeCmpOp(Struct, frozen=True):
     opno: Oid
-    family: Oid | None
-    cmptype: CompareType | None
+    opfamily: Oid  # smallest oid if several families
+    cmptype: CompareType
+    lefttype: Oid
+    righttype: Oid
+
+
+class ComparisonSupportFunction(Struct, frozen=True):
+    opfamily: Oid
+    lefttype: Oid
+    righttype: Oid
+    proc: Oid
+
+
+class Volatility(StrEnum):
+    IMMUTABLE = "i"
+    STABLE = "s"
+    VOLATILE = "v"
 
 
 @dataclass(frozen=True)
