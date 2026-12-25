@@ -10,7 +10,7 @@ from support.suite import Suite
 
 from sqlforge.inference.catalog import Catalog
 from sqlforge.introspection.fetch import Fetcher
-from sqlforge.introspection.structures import BtreeCmpOp, Oid
+from sqlforge.introspection.structures import BtreeCmpOp, Oid, PGData
 from sqlforge.tree.enums import CompareType
 
 LT, LE, EQ, GE, GT, NE = (
@@ -37,14 +37,18 @@ WHERE NOT EXISTS (
 
 
 @pytest.fixture(scope="module")
-def fetched(suite: Suite) -> dict[Oid, BtreeCmpOp]:
-    comparisons = asyncio.run(Fetcher.fetch(suite.dsn, [])).btree_cmps
-    return {c.opno: c for c in comparisons}
+def data(suite: Suite) -> PGData:
+    return asyncio.run(Fetcher.fetch(suite.dsn, []))
 
 
 @pytest.fixture(scope="module")
-def catalog(fetched: dict[Oid, BtreeCmpOp]) -> Catalog:
-    return Catalog({}, list(fetched.values()))
+def fetched(data: PGData) -> dict[Oid, BtreeCmpOp]:
+    return {c.opno: c for c in data.btree_cmps}
+
+
+@pytest.fixture(scope="module")
+def catalog(data: PGData) -> Catalog:
+    return Catalog(data)
 
 
 def op(suite: Suite, signature: str) -> int:
@@ -139,7 +143,8 @@ def test_comparison(
     """an operator's family and comparison; one in several families (int4's = is
     integer_ops' and also_ops', text's = text_ops' and text_pattern_ops', pt's first_ops'
     and second_ops') read in the one of smallest OID"""
-    o = catalog.btree[op(suite, signature)]
+    o = catalog.btree_cmp_op(op(suite, signature))
+    assert o is not None
     assert (o.opfamily, o.cmptype) == (family(suite, family_name), cmptype)
 
 
@@ -157,7 +162,8 @@ def test_types(
     suite: Suite, catalog: Catalog, signature: str, types: tuple[str, str]
 ) -> None:
     """a comparison's two types, a <>'s too (its negator ='s, the same)"""
-    o = catalog.btree[op(suite, signature)]
+    o = catalog.btree_cmp_op(op(suite, signature))
+    assert o is not None
     left, right = (suite.db.fetchval("SELECT $1::regtype::oid", t) for t in types)
     assert (o.lefttype, o.righttype) == (left, right)
 
@@ -182,7 +188,7 @@ def test_no_comparison(
     not in the Catalog's btree comparisons"""
     opno = op(suite, signature)
     assert opno not in fetched
-    assert opno not in catalog.btree
+    assert catalog.btree_cmp_op(opno) is None
 
 
 def test_smallest_before_default(suite: Suite, catalog: Catalog) -> None:
@@ -190,5 +196,6 @@ def test_smallest_before_default(suite: Suite, catalog: Catalog) -> None:
     class's family: the two rules differ on this case"""
     first, second = family(suite, "first_ops"), family(suite, "second_ops")
     assert first < second
-    eq = catalog.btree[op(suite, "intro_cmp.=(intro_cmp.pt,intro_cmp.pt)")]
+    eq = catalog.btree_cmp_op(op(suite, "intro_cmp.=(intro_cmp.pt,intro_cmp.pt)"))
+    assert eq is not None
     assert eq.opfamily == first

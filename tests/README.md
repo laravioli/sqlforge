@@ -464,6 +464,9 @@ try every way to store a NULL).
 - `boolean_truths.sql`: schema `truths`, for `expressions/boolean_truths.sql`: a view of
   `pz.t` with a NULL test, a boolean column and a CASE on it, and two domains over boolean,
   one NOT NULL.
+- `lax_btree.sql`: schema `lax_btree`, for `expressions/operators.sql`: a btree family of the
+  user's over int whose `<#` isn't strict and is true on a NULL, so the executor calls it on
+  a NULL side: a btree comparison is strict by its function, not by its family.
 - `volatile_operators.sql`: schema `volatile_ops`, for `expressions/volatile_operators.sql`:
   a user's operators on volatile functions, which draw from a sequence (of four calls in a
   row three answer true, one false), so that two reads of one expression give two answers.

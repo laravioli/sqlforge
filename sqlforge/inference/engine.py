@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 class Engine:
     def __init__(self, data: PGData):
-        self.catalog = Catalog(data.types, data.btree_cmps)
+        self.catalog = Catalog(data)
 
     def analyze(self, statements: Sequence[PreparedSQL]) -> Sequence[AnalyzedSQL]:
 

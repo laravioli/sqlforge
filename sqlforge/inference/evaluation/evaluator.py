@@ -127,12 +127,14 @@ class Evaluator:
                 return self.to_value(ctx.all(self.eval(x).null for x in args or ()), e)
 
             # NULLIF(l, r): l itself, or NULL when l = r. The operator (opno, the type's
-            # =) is never called on a NULL: a NULL l gives NULL, a NULL r gives l
-            # (EEOP_NULLIF)
+            # =) is never called on a NULL: "if either argument is NULL they can't be
+            # equal", and l is returned (EEOP_NULLIF)
             case NullIfExpr(opno=opno, inputcollid=coll, args=(left, right)):
                 l, r = self.to_operand(left), self.to_operand(right)
-                equal = self._compare_values(opno, coll, l, r).t
-                return l.value.null_when(~r.null & equal)
+                equal = self._compare(
+                    opno, coll, l, r, on_null=Boolean.binary(ctx.false)
+                )
+                return l.value.null_when(equal.t)
 
             case CaseExpr():
                 return self._case(e)
@@ -162,21 +164,18 @@ class Evaluator:
                 }[test]
                 return Boolean.binary(holds)
 
-            # a comparison: a = b, a < b, a <> b, BETWEEN's two, x IN (a, b) with a column
-            # among a, b. An OpExpr of a btree comparison or its negator, NULL exactly when
-            # an operand is (btree treats all its operators as strict), true or false by
-            # the facts of its family's order
-            case OpExpr(opno=opno, inputcollid=coll, args=(left, right)) if (
-                opno in self.catalog.btree
-            ):
-                l, r = self.to_operand(left), self.to_operand(right)
-                return self._compare_values(opno, coll, l, r).null_when(l.null | r.null)
+            # an operator runs its function (opfuncid) as a call (ExecInitFunc), a
+            # comparison too: a = b, a < b, BETWEEN's two, x IN (a, b) with a column among
+            # a, b, CASE x WHEN v's test
+            case OpExpr(args=(left, right)):
+                return self._binary(e, self.to_operand(left), self.to_operand(right))
 
-            # x op ANY|ALL (array), x [NOT] IN (1, 2) (= ANY, <> ALL), for a btree
-            # comparison. x LIKE ANY (array) waits for the function work
-            case ScalarArrayOpExpr(opno=opno, args=(left, right)) if (
-                opno in self.catalog.btree
-            ):
+            # -x, ~x, @x
+            case OpExpr(opfuncid=fn, args=args):
+                return self._call(fn, [self.eval(a) for a in args or ()], e)
+
+            # x op ANY|ALL (array), x [NOT] IN (1, 2) (= ANY, <> ALL), x LIKE ANY (array)
+            case ScalarArrayOpExpr(args=(left, right)):
                 return self._quantified(e, left, right)
 
             case RowCompareExpr():
@@ -207,7 +206,7 @@ class Evaluator:
                         none = Boolean.binary(ctx.true)
                     case _:
                         none = Boolean(ctx.false, ctx.false)
-                return ite(sub.empty, none, one)
+                return none.ite(sub.empty, one)
 
             # a IS DISTINCT FROM b: two NULLs aren't distinct, a NULL and a value are; two
             # values are by the operator (opno, the type's =), whose NULL it returns
@@ -215,11 +214,10 @@ class Evaluator:
             # constant a NullTest (make_nulltest_from_distinct)
             case DistinctExpr(opno=opno, inputcollid=coll, args=(left, right)):
                 l, r = self.to_operand(left), self.to_operand(right)
-                both = l.null & r.null
-                equal = self._compare_values(opno, coll, l, r).null_when(
-                    l.null | r.null
+                # where a side is NULL, equal when both are
+                return ~self._compare(
+                    opno, coll, l, r, on_null=Boolean.binary(l.null & r.null)
                 )
-                return Boolean(((l.null | r.null) & ~both) | equal.f, both | equal.t)
 
             case SubLink(subLinkType=SubLinkType.EXISTS_SUBLINK, subselect=query):
                 sub = self.env.analyzer.subquery(query, self.env)
@@ -237,11 +235,9 @@ class Evaluator:
             case CaseTestExpr() if self.caseval is not None:
                 return self.caseval.value
 
-            # rewritten tree: an operator is an OpExpr, a call a FuncExpr, its routine by OID
-            # (opno, funcid). NULL when an operand is, for the strict ones: -x, ~x, +x,
-            # a + b, a LIKE b, power(a, b); a || b only when a side is NULL, an array or
-            # jsonb side aside. The function work: a rule by symbol is wrong for a
-            # user's +
+            # rewritten tree: a call is a FuncExpr, its routine by OID (funcid). NULL when
+            # an argument is, for the strict ones: power(a, b), lower(s); concat(a, b)
+            # never. The function work: a rule by name is wrong for a user's lower
 
             # a cast to a domain declared NOT NULL, or over one, is never NULL: its NOT
             # NULL check raises on a NULL (ExecInitCoerceToDomain; load_domaintype_info
@@ -353,94 +349,154 @@ class Evaluator:
         )
         return Record(t, ctx.false, tuple(cols))
 
-    def _compare_values(
-        self, opno: Oid, collation: Oid, l: Operand, r: Operand
+    def _call(self, funcid: Oid, args: Sequence[Value], e: Expr) -> Value:
+        """
+        a call of function funcid, as the executor makes it (ExecInitFunc): a strict
+        one isn't called when an argument is NULL, and the call is NULL
+        (EEOP_FUNCEXPR_STRICT); called, any function may return NULL: what it does
+        with values is its C code's (int4pl never, to_char on 'infinity' does)
+        """
+        ctx = self.ctx
+        skipped = ctx.false
+        if self.catalog.strict(funcid):
+            skipped = ctx.any(a.null for a in args)
+        return self.to_value(skipped | ctx.fresh(Kind.MAYBE), e)
+
+    def _binary(self, e: OpExpr | ScalarArrayOpExpr, l: Operand, r: Operand) -> Value:
+        """
+        l op r, a call of the operator's function (_call): a + b, a LIKE b, b1 = b2 on
+        boxes, a user's. A btree comparison (or its <>) is that call too, true or false
+        on two values by the notebook's facts in its family's order, and on a NULL side
+        as its function's strictness says (a user's btree family may hold one that
+        isn't strict)
+        """
+        if not self.catalog.is_btree_cmp_op(e):
+            return self._call(e.opfuncid, [l.value, r.value], e)
+        return self._compare(
+            e.opno, e.inputcollid, l, r, on_null=self._on_null(e.opfuncid)
+        )
+
+    def _on_null(self, funcid: Oid) -> Boolean:
+        """
+        what a boolean call of funcid gives where an argument is NULL: NULL for a
+        strict function, which isn't called, and anything for one that is
+        (EEOP_FUNCEXPR_STRICT, ExecEvalScalarArrayOp, EEOP_ROWCOMPARE_STEP)
+        """
+        if self.catalog.strict(funcid):
+            return Boolean(self.ctx.false, self.ctx.false)
+        return Boolean.fresh(self.ctx)
+
+    def _compare(
+        self, opno: Oid, collation: Oid, l: Operand, r: Operand, *, on_null: Boolean
     ) -> Boolean:
         """
-        l op r on two values: what a NULL side gives is the caller's rule, as each
-        executor step decides it before calling the operator (EEOP_FUNCEXPR_STRICT,
-        EEOP_DISTINCT, EEOP_NULLIF). A btree comparison (or its <>) is true or false by
-        the notebook's facts on l and r in its family's order. Any other operator is
-        unknown, NULL too: a user's = need be neither strict nor reflexive (H.65)
+        l op r as an executor step runs it. Where a side is NULL, on_null: what the
+        step gives there, decided before it would call the operator, each step its
+        own (EEOP_FUNCEXPR_STRICT, EEOP_DISTINCT, EEOP_NULLIF). On two values, a btree
+        comparison (or its <>) is true or false by the notebook's facts on l and r in
+        its family's order. Any other operator is unknown, NULL too: a user's = need
+        be neither strict nor reflexive (H.65)
         """
-        match self.catalog.btree.get(opno):
-            case BtreeCmpOp(opfamily=family, cmptype=cmptype):
-                holds = self.notebook.compare(
-                    (family, collation), cmptype, l.key, r.key
+        cmp = self.catalog.btree_cmp_op(opno)
+        if cmp is None:
+            on_value = Boolean.fresh(self.ctx)
+        else:
+            holds = self.notebook.compare(
+                (cmp.opfamily, collation), cmp.cmptype, l.key, r.key
+            )
+            # PostgreSQL's own = of two rows (record_eq, record_image_eq) compares them
+            # field by field, two NULL fields alike, a NULL and a value not: equal rows
+            # have their NULLs at the same fields. NULLIF(ROW(1, NULL), ROW(1, 1)) is a row.
+            # Both sides must show their fields: a record a call returns is opaque, and
+            # its = says nothing the engine can read
+            if (
+                cmp.opfamily in (2994, 3194)
+                and type(l.value) == Record
+                and type(r.value) == Record
+            ):  # compare rows
+                alike = self.ctx.all(
+                    a.equiv(b) for a, b in zip(l.value.nulls, r.value.nulls)
                 )
-            case _:
-                return Boolean.fresh(self.ctx)
-        # PostgreSQL's own = of two rows (record_eq, record_image_eq) compares them
-        # field by field, two NULL fields alike, a NULL and a value not: equal rows
-        # have their NULLs at the same fields. NULLIF(ROW(1, NULL), ROW(1, 1)) is a row.
-        # Both sides must show their fields: a record a call returns is opaque, and
-        # its = says nothing the engine can read
-        match l.value, r.value:
-            case Record() as lrow, Record() as rrow if family in (2994, 3194):
-                alike = self.ctx.all(a.equiv(b) for a, b in zip(lrow.nulls, rrow.nulls))
-                match cmptype:
+                match cmp.cmptype:
                     case CompareType.COMPARE_EQ:
                         holds = holds & alike
                     case CompareType.COMPARE_NE:
                         holds = holds | ~alike
                     case _:
                         pass
+            on_value = Boolean.binary(holds)
 
-        return Boolean.binary(holds)
+        return on_null.ite(l.null | r.null, on_value)
 
     def _quantified(self, e: ScalarArrayOpExpr, left: Expr, right: Expr) -> Boolean:
         """
-        x op ANY (array) (useOr), x op ALL (array), op a btree comparison: a NULL array
-        gives NULL; an empty one false (ANY) or true (ALL), even for a NULL x; else x
-        against each element, ORed (ANY) or ANDed (ALL) in three-valued logic
-        (ExecEvalScalarArrayOp). ARRAY[a, b] (x IN (a, b)) shows its elements. Any
-        other array's are unseen: one of them stands for the one that decides, maybe
-        NULL, compared by a truth of its own
+        x op ANY (array) (useOr), x op ALL (array): a NULL array gives NULL; an empty
+        one false (ANY) or true (ALL), even for a NULL x; else x against each element,
+        as l op r (_binary: a strict operator gives NULL on a NULL x or element),
+        ORed (ANY) or ANDed (ALL) in three-valued logic (ExecEvalScalarArrayOp).
+        ARRAY[a, b] (x IN (a, b)) shows its elements. Any other array's are unseen: one
+        of them stands for the one that decides, maybe NULL, compared by a truth of
+        its own
         """
         ctx, x = self.ctx, self.to_operand(left)
         none = Boolean.binary(ctx.false if e.useOr else ctx.true)
         combine = Boolean.__or__ if e.useOr else Boolean.__and__
         match right:
             case ArrayExpr(elements=items, multidims=False):
-                each = []
-                # btree treats its operators as strict: a NULL x or element gives NULL
-                for i in items or ():
-                    y = self.to_operand(i)
-                    compared = self._compare_values(e.opno, e.inputcollid, x, y)
-                    each.append(compared.null_when(x.null | y.null))
+                each = (
+                    cast(Boolean, self._binary(e, x, self.to_operand(i)))
+                    for i in items or ()
+                )
                 return reduce(combine, each, none)
         array = self.eval(right)
         empty, element = ctx.fresh(Kind.EMPTY), ctx.fresh(Kind.MAYBE)
-        one = Boolean.binary(ctx.fresh(Kind.TRUTH)).null_when(x.null | element)
-        return cast(Boolean, ite(empty, none, one)).null_when(array.null)
+        # the unseen element against x: true or false on two values for a btree
+        # comparison, else unknown
+        if self.catalog.is_btree_cmp_op(e):
+            values = Boolean.binary(ctx.fresh(Kind.TRUTH))
+        else:
+            values = Boolean.fresh(ctx)
+
+        one = self._on_null(e.opfuncid).ite(x.null | element, values)
+        return none.ite(empty, one).null_when(array.null)
 
     def _row_compare(self, e: RowCompareExpr) -> Boolean:
         """
-        (a, b) < (c, d), as the executor's one step per pair (EEOP_ROWCOMPARE_STEP): a
-        NULL in the pair gives NULL, a pair that isn't equal decides by its operator, an
-        equal one hands over to the next pair. Past the last, all equal: true for <=
-        and >=, false for < and > (EEOP_ROWCOMPARE_FINAL). Read from the last pair back.
-        Each operator is a btree comparison (make_row_comparison_op)
+        (a, b) < (c, d), as the executor's one step per pair (EEOP_ROWCOMPARE_STEP): the
+        comparison support function of the family the tree names (opfamilies), for the
+        pair operator's two types, not the operator, is called; a pair that isn't equal
+        decides, an equal one hands over to the next pair. Past the last, all equal:
+        true for <= and >=, false for < and > (EEOP_ROWCOMPARE_FINAL). Read from the
+        last pair back. Each operator is a btree comparison (make_row_comparison_op)
         """
         ties = e.cmptype in (CompareType.COMPARE_LE, CompareType.COMPARE_GE)
         rest = Boolean.binary(self.ctx.true if ties else self.ctx.false)
         pairs = zip(
             e.opnos or (),
+            e.opfamilies or (),
             e.inputcollids or (),
             e.largs or (),
             e.rargs or (),
             strict=True,
         )
-        for opno, coll, left, right in reversed(list(pairs)):
-            c = self.catalog.btree[opno]
+        for opno, family, coll, left, right in reversed(list(pairs)):
+            # a row comparison's operators are btree comparisons (make_row_comparison_op)
+            c = cast(BtreeCmpOp, self.catalog.btree_cmp_op(opno))
             l, r = self.to_operand(left), self.to_operand(right)
-            order, known = (c.opfamily, coll), ~l.null & ~r.null
+            order = (c.opfamily, coll)
             equal = self.notebook.compare(order, CompareType.COMPARE_EQ, l.key, r.key)
             decides = self.notebook.compare(order, c.cmptype, l.key, r.key)
-            rest = Boolean(
-                known & ((equal & rest.t) | (~equal & decides)),
-                known & ((equal & rest.f) | (~equal & ~decides)),
+            # on two values the comparison support function answers, never NULL
+            # (btree.sgml: "a null result is disallowed")
+            on_values = Boolean(
+                (equal & rest.t) | (~equal & decides),
+                (equal & rest.f) | (~equal & ~decides),
             )
+            # on a NULL side, by its strictness (lax_ops' takes a NULL as equal). The
+            # operator's types are the same in every family that holds it
+            support = self.catalog.cmp_support_fn(family, c.lefttype, c.righttype)
+            rest = self._on_null(support).ite(l.null | r.null, on_values)
+
         return rest
 
     def _null_test(self, e: NullTest) -> Formula:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from typing import cast
 
@@ -11,16 +11,87 @@ from sqlforge.introspection.structures import (
     CompositeKind,
     CompositeType,
     DomainType,
+    Function,
     Oid,
+    PGData,
     PGType,
     PGTypeRegister,
     ViewType,
 )
 from sqlforge.tree.nodefuncs import BOOL_OID, expr_type
-from sqlforge.tree.nodes import Expr
+from sqlforge.tree.nodes import Expr, OpExpr, ScalarArrayOpExpr
 
 from .structures.relation import ViewStore
 from .structures.value import ArrayShape, Composite, Shape
+
+
+class Catalog:
+    def __init__(self, data: PGData):
+        self.views = ViewStore()
+        self._types = data.types
+        self._shapes: dict[Oid, Shape] = {}
+        self.relations = dict(sources(data.types, self.shape))
+        self._functions: dict[Oid, Function] = {
+            r.oid: r for r in data.routines if isinstance(r, Function)
+        }
+        self._btree_cmp_ops: dict[Oid, BtreeCmpOp] = {
+            c.opno: c for c in data.btree_cmps
+        }
+        self._comparison_support_fns: dict[tuple[Oid, Oid, Oid], Oid] = {
+            (s.opfamily, s.lefttype, s.righttype): s.proc
+            for s in data.cmp_support_functions
+        }
+
+    def strict(self, funcid: Oid) -> bool:
+        return self._functions[funcid].strict
+
+    def is_btree_cmp_op(self, op: OpExpr | ScalarArrayOpExpr):
+        return op.opno in self._btree_cmp_ops
+
+    def btree_cmp_op(self, opno: Oid):
+        return self._btree_cmp_ops.get(opno)
+
+    def cmp_support_fn(self, opfamily: Oid, lefttype: Oid, righttype: Oid) -> Oid:
+        return self._comparison_support_fns[(opfamily, lefttype, righttype)]
+
+    def shape_of(self, e: Expr) -> Shape:
+        oid = expr_type(e)
+        return "opaque" if oid is None else self.shape(oid)
+
+    def shape(self, key: Oid) -> Shape:
+        s = self._shapes.get(key)
+        if s is None:
+            t = self._unwrap_domain(key)
+
+            match t:
+                case CompositeType():
+                    s = Composite(
+                        tuple((a.name, self.shape(a.attr_type)) for a in t.attributes),
+                        tuple(a.position for a in t.attributes),
+                    )
+                case ArrayType():
+                    s = ArrayShape(self.shape(t.elemtype))
+                case BaseType(oid=oid) if oid == BOOL_OID:
+                    s = "boolean"
+                case _:
+                    s = "opaque"
+
+            self._shapes[key] = s
+        return s
+
+    def domain_not_null(self, oid: Oid) -> bool:
+        """whether oid is a domain NOT NULL, its own or a domain's it is over"""
+        t = self._types.get(oid)
+        return isinstance(t, DomainType) and t.notnull
+
+    def _unwrap_domain(self, oid: Oid) -> PGType | None:
+        """
+        Unwrap domains down to the real type; None if the OID isn't in the register.
+        """
+        t = self._types.get(oid)
+        while isinstance(t, DomainType):
+            t = self._types.get(t.basetype)
+        return t
 
 
 @dataclass(frozen=True)
@@ -66,51 +137,3 @@ def sources(
 
             case ViewType():
                 yield t.relid, View(t.oid, row, columns)
-
-
-class Catalog:
-    def __init__(self, pg_types: PGTypeRegister, cmps: Iterable[BtreeCmpOp]):
-        self.views = ViewStore()
-        self._types = pg_types
-        self._shapes: dict[Oid, Shape] = {}
-        self.relations = dict(sources(pg_types, self.shape))
-        self.btree: dict[Oid, BtreeCmpOp] = {c.opno: c for c in cmps}
-
-    def shape_of(self, e: Expr) -> Shape:
-        oid = expr_type(e)
-        return "opaque" if oid is None else self.shape(oid)
-
-    def shape(self, key: Oid) -> Shape:
-        s = self._shapes.get(key)
-        if s is None:
-            t = self._unwrap_domain(key)
-
-            match t:
-                case CompositeType():
-                    s = Composite(
-                        tuple((a.name, self.shape(a.attr_type)) for a in t.attributes),
-                        tuple(a.position for a in t.attributes),
-                    )
-                case ArrayType():
-                    s = ArrayShape(self.shape(t.elemtype))
-                case BaseType(oid=oid) if oid == BOOL_OID:
-                    s = "boolean"
-                case _:
-                    s = "opaque"
-
-            self._shapes[key] = s
-        return s
-
-    def domain_not_null(self, oid: Oid) -> bool:
-        """whether oid is a domain NOT NULL, its own or a domain's it is over"""
-        t = self._types.get(oid)
-        return isinstance(t, DomainType) and t.notnull
-
-    def _unwrap_domain(self, oid: Oid) -> PGType | None:
-        """
-        Unwrap domains down to the real type; None if the OID isn't in the register.
-        """
-        t = self._types.get(oid)
-        while isinstance(t, DomainType):
-            t = self._types.get(t.basetype)
-        return t

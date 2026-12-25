@@ -30,3 +30,8 @@ SELECT NULLIF(ROW(1, NULL)::pt, ROW(1, 1)::pt) AS r;
 -- note: never says t.d = t.d is false: t.d IS DISTINCT FROM t.d is true on a value, so
 -- a row comes back
 SELECT t.id FROM t WHERE t.d IS DISTINCT FROM t.d;
+
+-- name: ue_case_strict :many
+-- expect: NN
+-- note: never(dint, dint) is strict: on a NULL t.d it isn't called and the arm isn't taken; on a value it is false: 2 (the engine can't know never's answer, only that the arm needs t.d)
+SELECT CASE t.d WHEN 1::dint THEN t.d ELSE 2 END AS r FROM t;

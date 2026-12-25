@@ -42,6 +42,9 @@ class Opaque:
     def null_when(self, c: Formula) -> Opaque:
         return Opaque(c | self.null)
 
+    def ite(self, c: Formula, r: Value):
+        return Opaque((c & self.null) | (~c & r.null))
+
 
 @dataclass(frozen=True, slots=True)
 class Record:
@@ -69,6 +72,19 @@ class Record:
     def null_when(self, c: Formula):
         return Record(self.shape, c | self.null, self.fields, self.stored)
 
+    def ite(self, c: Formula, r: Record):
+        if self.shape == r.shape:
+            pairs = zip(self.fields, r.fields, strict=True)
+            # pyrefly: ignore[bad-argument-type]
+            fields = tuple(x.ite(c, y) for x, y in pairs)
+            return Record(
+                self.shape,
+                (c & self.null) | (~c & r.null),
+                fields,
+                self.stored and r.stored,
+            )
+        return Opaque((c & self.null) | (~c & r.null))
+
 
 @dataclass(frozen=True, slots=True)
 class Array:
@@ -83,6 +99,9 @@ class Array:
 
     def null_when(self, c: Formula) -> Array:
         return Array(self.shape, c | self.null)
+
+    def ite(self, c: Formula, r: Array):
+        return Array(self.shape, (c & self.null) | (~c & r.null))
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,6 +140,9 @@ class Boolean:
     def null_when(self, c: Formula) -> Boolean:
         return Boolean(~c & self.t, ~c & self.f)
 
+    def ite(self, c: Formula, r: Boolean):
+        return Boolean((c & self.t) | (~c & r.t), (c & self.f) | (~c & r.f))
+
     @staticmethod
     def binary(true: Formula):
         return Boolean(true, ~true)
@@ -146,21 +168,13 @@ def lift(null: Formula, shape: Shape, ctx: Context) -> Value:
 
 
 def ite(c: Formula, l: Value, r: Value) -> Value:
-    """l where c holds, else r"""
     match l, r:
-        case Record(), Record() if l.shape == r.shape:
-            pairs = zip(l.fields, r.fields, strict=True)
-            fields = tuple(ite(c, x, y) for x, y in pairs)
-            return Record(
-                l.shape, (c & l.null) | (~c & r.null), fields, l.stored and r.stored
-            )
-
+        case Record(), Record():
+            return l.ite(c, r)
         case Boolean(), Boolean():
-            return Boolean((c & l.t) | (~c & r.t), (c & l.f) | (~c & r.f))
-
+            return l.ite(c, r)
         case Array(), Array():
-            return Array(l.shape, (c & l.null) | (~c & r.null))
-
+            return l.ite(c, r)
         case _:
             return Opaque((c & l.null) | (~c & r.null))
 
