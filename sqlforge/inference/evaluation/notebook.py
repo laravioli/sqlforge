@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from sqlforge.inference.catalog import Catalog
 from sqlforge.inference.context import Context, Formula, Kind
 from sqlforge.introspection.structures import Oid
 from sqlforge.tree.enums import CompareType, ParamKind
@@ -22,8 +23,6 @@ from sqlforge.tree.nodes import (
     WindowFunc,
 )
 
-FIRST_USER_OID = 16384
-
 type Order = tuple[Oid, Oid]  # (family,collation)
 type Less = Formula
 type Equal = Formula
@@ -37,8 +36,9 @@ class Notebook:
     If a fact is not reusable, a new var is returned instead.
     """
 
-    def __init__(self, ctx: Context):
+    def __init__(self, ctx: Context, catalog: Catalog):
         self.ctx = ctx
+        self._catalog = catalog
         self._cmps: dict[tuple[Order, Expr, Expr], tuple[Less, Equal, Greater]] = {}
         self._reusables: dict[Expr, bool] = {}
 
@@ -86,28 +86,30 @@ class Notebook:
         """whitelist that allow storing a fact"""
         found = self._reusables.get(expr)
         if found is None:
-            found = self._reusables[expr] = not any(map(_may_differ, walk(expr)))
+            found = self._reusables[expr] = not any(map(self._may_differ, walk(expr)))
         return found
 
-
-def _may_differ(node: Node) -> bool:
-    """whether two reads of node on one row may give two answers"""
-    # will change with functions feature
-    match node:
-        # a call may be volatile, a subquery or CASE x WHEN's x depends on its place
-        case (
-            SubLink() | Query() | FuncExpr() | Aggref() | WindowFunc() | CaseTestExpr()
-        ):
-            return True
-        # the user's $1 never changes, a subquery's column (x IN (SELECT y)) does
-        case Param(paramkind=kind):
-            return kind != ParamKind.PARAM_EXTERN
-        # an operator runs a function: only a user's may be volatile
-        case (
-            OpExpr(opno=oid)
-            | DistinctExpr(opno=oid)
-            | NullIfExpr(opno=oid)
-            | ScalarArrayOpExpr(opno=oid)
-        ):
-            return oid >= FIRST_USER_OID
-    return False
+    def _may_differ(self, node: Node) -> bool:
+        """whether two reads of node on one row may give two answers"""
+        match node:
+            # a subquery or CASE x WHEN's x depends on its place; an aggregate or a
+            # window function on the rows around this one
+            case SubLink() | Query() | CaseTestExpr() | Aggref() | WindowFunc():
+                return True
+            # the user's $1 never changes, a subquery's column (x IN (SELECT y)) does
+            case Param(paramkind=kind):
+                return kind != ParamKind.PARAM_EXTERN
+            # a call or an operator runs a function, which may be declared volatile:
+            # random(), or a user's function created without a word (PostgreSQL's
+            # default). contain_volatile_functions reads the same nodes
+            case (
+                FuncExpr(funcid=oid)
+                | OpExpr(opfuncid=oid)
+                | DistinctExpr(opfuncid=oid)
+                | NullIfExpr(opfuncid=oid)
+                | ScalarArrayOpExpr(opfuncid=oid)
+            ):
+                return self._catalog.volatile(oid)
+            # a column, a constant, a CASE: read twice on one row, the same answer
+            case _:
+                return False

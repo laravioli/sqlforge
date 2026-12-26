@@ -32,8 +32,8 @@ class ScopedAnalyzer:
         self.outer = outer
         self.ctx = analyzer.ctx
         self.side: list[Formula] = []
-        self.notebook: Notebook = Notebook(self.ctx)
         self.catalog = self.analyzer.catalog
+        self.notebook: Notebook = Notebook(self.ctx, self.catalog)
         self._cte_cache: dict[str, Template] = {}
 
     def env(self, row: Row) -> Env:

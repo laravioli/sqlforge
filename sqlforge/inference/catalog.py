@@ -17,6 +17,7 @@ from sqlforge.introspection.structures import (
     PGType,
     PGTypeRegister,
     ViewType,
+    Volatility,
 )
 from sqlforge.tree.nodefuncs import BOOL_OID, expr_type
 from sqlforge.tree.nodes import Expr, OpExpr, ScalarArrayOpExpr
@@ -44,6 +45,9 @@ class Catalog:
 
     def strict(self, funcid: Oid) -> bool:
         return self._functions[funcid].strict
+
+    def volatile(self, funcid: Oid) -> bool:
+        return self._functions[funcid].volatility is Volatility.VOLATILE
 
     def is_btree_cmp_op(self, op: OpExpr | ScalarArrayOpExpr):
         return op.opno in self._btree_cmp_ops
