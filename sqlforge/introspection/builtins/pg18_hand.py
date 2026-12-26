@@ -513,19 +513,31 @@ FETCH_STRICT: tuple[Entry, ...] = (
     Entry(
         6179,
         "array_subscript_handler(internal)",
-        {"array_subscript_handler": "f3e25658e315b000"},
-        "fetch_strict = true",
+        {
+            "array_subscript_handler": "f3e25658e315b000",
+            "array_exec_setup": "93361108409f4a37",
+            "array_subscript_check_subscripts": "83922be5f4ead9aa",
+        },
+        "fetch_strict = true; its exec_setup's check_subscripts: NULL on a NULL subscript",
     ),
     Entry(
         6180,
         "raw_array_subscript_handler(internal)",
-        {"raw_array_subscript_handler": "5c78d21b9cebf29e"},
-        "fetch_strict = true",
+        {
+            "raw_array_subscript_handler": "5c78d21b9cebf29e",
+            "array_exec_setup": "93361108409f4a37",
+            "array_subscript_check_subscripts": "83922be5f4ead9aa",
+        },
+        "fetch_strict = true; its exec_setup's check_subscripts: NULL on a NULL subscript",
     ),
     Entry(
         6098,
         "jsonb_subscript_handler(internal)",
-        {"jsonb_subscript_handler": "2ecb9ab5371372fe"},
-        "fetch_strict = true",
+        {
+            "jsonb_subscript_handler": "2ecb9ab5371372fe",
+            "jsonb_exec_setup": "6e4130b5a6d73639",
+            "jsonb_subscript_check_subscripts": "6b7de93dccea70cf",
+        },
+        "fetch_strict = true; its exec_setup's check_subscripts: NULL on a NULL subscript",
     ),
 )

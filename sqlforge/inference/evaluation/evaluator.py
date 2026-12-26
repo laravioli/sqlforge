@@ -24,6 +24,7 @@ from sqlforge.introspection.structures import BtreeCmpOp
 from sqlforge.tree.enums import (
     BoolTestType,
     CompareType,
+    JsonConstructorType,
     NullTestType,
     ParamKind,
     SQLValueFunctionOp,
@@ -337,6 +338,39 @@ class Evaluator:
                 inputs = (container, *upper, *lower)
                 null = ctx.any(self.eval(x).null for x in inputs if x is not None)
                 return self.to_value(null | element, e)
+
+            # JSON_OBJECT(...), JSON_ARRAY(...): a value built from the arguments, even
+            # NULL ones, so never NULL (ExecEvalJsonConstructor). Only as built: an
+            # aggregate form runs its func, and a RETURNING type other than json or
+            # jsonb runs a cast (coercion), maybe a user's function
+            case JsonConstructorExpr(
+                type=JsonConstructorType.JSCTOR_JSON_OBJECT
+                | JsonConstructorType.JSCTOR_JSON_ARRAY,
+                func=None,
+                coercion=None,
+            ):
+                return self.to_value(ctx.false, e)
+
+            # JSON(x), JSON_SCALAR(x): NULL exactly when x is (ExecEvalJsonConstructor;
+            # JSON(x) without UNIQUE KEYS is x itself, ExecInitExprRec)
+            case JsonConstructorExpr(
+                type=JsonConstructorType.JSCTOR_JSON_PARSE
+                | JsonConstructorType.JSCTOR_JSON_SCALAR,
+                func=None,
+                coercion=None,
+                args=(this, *_),
+            ):
+                return self.to_value(self.eval(this).null, e)
+
+            # x FORMAT JSON, JSON(x WITH UNIQUE KEYS)'s x: the value converted to its
+            # format (formatted_expr), which the executor evaluates last
+            case JsonValueExpr(formatted_expr=this) if this is not None:
+                return self.eval(this)
+
+            # x IS JSON: NULL when x is (ExecEvalJsonIsPredicate leaves its NULL), else
+            # true or false by the text
+            case JsonIsPredicate(expr=this) if this is not None:
+                return self.to_value(self.eval(this).null, e)
 
             case WindowFunc():
                 return self._window(e)

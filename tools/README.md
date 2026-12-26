@@ -131,7 +131,9 @@ checks, in each build:
   runs instead: `aggmtransfn`, `aggminvtransfn`, `aggmfinalfn`);
 - **each body's hash is one recorded:** a body that changed fails the run until the entry
   is read again (all the builds' changes listed at once), so a hand fact can't outlive the
-  code it was read from.
+  code it was read from. A function read may take no call info (`array_exec_setup`, which
+  installs the check that makes a NULL subscript give NULL): every function of a file the
+  generator reads is hashed, and one in a file it doesn't read fails the run.
 
 Argument positions count from 0, an aggregate's being its own (`string_agg(x, d)`: x is 0).
 

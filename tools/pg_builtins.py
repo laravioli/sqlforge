@@ -363,8 +363,8 @@ class Definition:
 
 
 def read_unit(unit: Unit) -> list[Definition]:
-    """every function the unit defines that takes a call info, with its text's hash when
-    it is of the unit's own file (the hand entries' functions all take one)"""
+    """every function the unit defines that takes a call info, and every one of the
+    unit's own file: its text's hash when it is of that file, its call infos' readings"""
     tu = ci.Index.create().parse(unit.file, args=list(unit.args))
     errors = [str(d) for d in tu.diagnostics if d.severity >= ci.Diagnostic.Error]
     if errors:
@@ -372,25 +372,28 @@ def read_unit(unit: Unit) -> list[Definition]:
     text = Path(unit.file).read_bytes()
     out = []
     for c in tu.cursor.get_children():
-        # the headers bring thousands of declarations: the cheapest tests first, a
-        # definition, then its type naming the call info
-        if (
-            c.kind.name != "FUNCTION_DECL"
-            or not c.is_definition()
-            or "FunctionCallInfo" not in c.type.spelling
-        ):
+        # the headers bring thousands of declarations: the cheapest test first
+        if c.kind.name != "FUNCTION_DECL" or not c.is_definition():
             continue
-        infos = {
-            i: p
-            for i, p in enumerate(c.get_arguments())
-            if p.type.get_canonical().spelling == CALL_INFO
-        }
-        if not infos:
-            continue
+        infos: dict[int, ci.Cursor] = {}
+        if "FunctionCallInfo" in c.type.spelling:
+            infos = {
+                i: p
+                for i, p in enumerate(c.get_arguments())
+                if p.type.get_canonical().spelling == CALL_INFO
+            }
         own = c.location.file is not None and c.location.file.name == unit.file
+        # one of the unit's own file is hashed even without a call info: a hand entry
+        # may read one (array_exec_setup installs the check that makes a NULL
+        # subscript give NULL)
+        if not infos and not own:
+            continue
+        readings: dict[int, Reading] = {}
+        if infos:
+            body = next(k for k in c.get_children() if k.kind.name == "COMPOUND_STMT")
+            readings = {i: _Walk.read(body, p) for i, p in infos.items()}
         # its text, from its signature to its closing brace
         start, end = c.extent.start.offset, c.extent.end.offset
-        body = next(k for k in c.get_children() if k.kind.name == "COMPOUND_STMT")
         out.append(
             Definition(
                 c.get_usr(),
@@ -398,7 +401,7 @@ def read_unit(unit: Unit) -> list[Definition]:
                 c.linkage.name == "INTERNAL",
                 unit.file,
                 hashlib.sha256(text[start:end]).hexdigest()[:16] if own else "",
-                {i: _Walk.read(body, p) for i, p in infos.items()},
+                readings,
             )
         )
     return out

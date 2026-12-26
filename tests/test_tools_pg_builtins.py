@@ -132,6 +132,8 @@ static Datum forth(FunctionCallInfo info, int n) { return n ? back(info, n) : wr
 static Datum back(FunctionCallInfo info, int n) { return forth(info, n - 1); }
 Datum via_forth(PG_FUNCTION_ARGS) { return forth(fcinfo, 2); }
 Datum via_back(PG_FUNCTION_ARGS) { return back(fcinfo, 2); }
+
+int no_call_info(int n) { return n + 1; }
 """
 
 
@@ -186,6 +188,13 @@ def test_body_hash(readings: g.Readings) -> None:
     """a definition's hash is its text's SHA-256, its signature to its closing brace"""
     text = b"Datum value(PG_FUNCTION_ARGS) { return 1; }"
     assert readings.body("value") == hashlib.sha256(text).hexdigest()[:16]
+
+
+def test_body_hash_without_call_info(readings: g.Readings) -> None:
+    """a function of the unit's own file is hashed even without a call info: a hand entry
+    may read one (array_exec_setup installs the NULL-subscript check)"""
+    text = b"int no_call_info(int n) { return n + 1; }"
+    assert readings.body("no_call_info") == hashlib.sha256(text).hexdigest()[:16]
 
 
 def test_units_name_a_call_info(tmp_path: Path) -> None:

@@ -162,3 +162,15 @@ class FrameOption(IntFlag):
     EXCLUDE_CURRENT_ROW = 0x08000
     EXCLUDE_GROUP = 0x10000
     EXCLUDE_TIES = 0x20000
+
+
+class JsonConstructorType(IntEnum):
+    """what a JSON constructor builds (JsonConstructorExpr.type)"""
+
+    JSCTOR_JSON_OBJECT = 1
+    JSCTOR_JSON_ARRAY = 2
+    JSCTOR_JSON_OBJECTAGG = 3
+    JSCTOR_JSON_ARRAYAGG = 4
+    JSCTOR_JSON_PARSE = 5
+    JSCTOR_JSON_SCALAR = 6
+    JSCTOR_JSON_SERIALIZE = 7

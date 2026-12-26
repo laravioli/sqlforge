@@ -69,7 +69,7 @@ class Record:
         fields = tuple(x.map(fn) for x in self.fields)
         return Record(self.shape, fn(self.null), fields, self.stored)
 
-    def null_when(self, c: Formula):
+    def null_when(self, c: Formula) -> Record:
         return Record(self.shape, c | self.null, self.fields, self.stored)
 
     def ite(self, c: Formula, r: Record):
