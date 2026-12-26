@@ -688,7 +688,11 @@ same seed on the commit before it. Such a run isn't compared with the last one, 
 
 ## The functions group
 
-The engine knows no function yet (every call maybe NULL). A test is in the `functions` group
+The engine reads a call, an operator and a cast that runs a function by its function's
+strictness (`pg_proc.proisstrict`) and, called, by the built-ins file
+(`sqlforge/introspection/builtins/`, `tools/README.md`): a function the file doesn't list, a
+user's among them, may return NULL from values. The group keeps the queries whose answer
+depends on that knowledge apart. A test is in the `functions` group
 when its query calls a function, runs with user operators on its search path (`ext_ops`,
 `ext_shadow`, `user_eq`), or casts to a type with a user cast function (`ext.pair`), and so are the
 fuzzer's function tests. The summary at the end of a run counts the failures of each group,

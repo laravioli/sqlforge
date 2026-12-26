@@ -4,6 +4,7 @@ from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from typing import cast
 
+from sqlforge.introspection.builtins import Builtins, NullWhen
 from sqlforge.introspection.structures import (
     ArrayType,
     BaseType,
@@ -16,6 +17,7 @@ from sqlforge.introspection.structures import (
     PGData,
     PGType,
     PGTypeRegister,
+    SubscriptableType,
     ViewType,
     Volatility,
 )
@@ -42,9 +44,26 @@ class Catalog:
             (s.opfamily, s.lefttype, s.righttype): s.proc
             for s in data.cmp_support_functions
         }
+        self._builtins = Builtins.load(data.major)
 
     def strict(self, funcid: Oid) -> bool:
         return self._functions[funcid].strict
+
+    def never_null(self, funcid: Oid) -> bool:
+        return funcid in self._builtins.never_null
+
+    def null_when(self, funcid: Oid) -> NullWhen | None:
+        return self._builtins.null_when.get(funcid)
+
+    def fetch_strict(self, container: Oid) -> bool:
+        match self._types[container]:
+            case SubscriptableType(subscript=handler):
+                return handler in self._builtins.fetch_strict
+            # record[], a pseudo-type: its handler isn't kept, so its a[i] stays maybe
+            # NULL (a domain never comes here: the parser subscripts its base type,
+            # transformContainerType)
+            case _:
+                return False
 
     def volatile(self, funcid: Oid) -> bool:
         return self._functions[funcid].volatility is Volatility.VOLATILE

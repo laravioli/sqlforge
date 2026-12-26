@@ -235,10 +235,6 @@ class Evaluator:
             case CaseTestExpr() if self.caseval is not None:
                 return self.caseval.value
 
-            # rewritten tree: a call is a FuncExpr, its routine by OID (funcid). NULL when
-            # an argument is, for the strict ones: power(a, b), lower(s); concat(a, b)
-            # never. The function work: a rule by name is wrong for a user's lower
-
             # a cast to a domain declared NOT NULL, or over one, is never NULL: its NOT
             # NULL check raises on a NULL (ExecInitCoerceToDomain; load_domaintype_info
             # collects the constraints of the domains under it too). The cast only: a
@@ -306,16 +302,45 @@ class Evaluator:
             case Aggref(aggfnoid=oid) | WindowFunc(winfnoid=oid) if oid in (2147, 2803):
                 return self.to_value(ctx.false, e)
 
+            # a call, as an operator's (_call): lower(s), a cast that runs a function too
+            # (x::bigint is int8(x), x::numeric numeric(x)). A VARIADIC array written as
+            # such, NULL, may make it NULL, as each function's code says: concat(VARIADIC
+            # NULL) is NULL (concat_internal), format('a', VARIADIC NULL) is 'a'
+            case FuncExpr(funcretset=False, funcid=fn, args=args):
+                values = [self.eval(a) for a in args or ()]
+                call = self._call(fn, values, e)
+                if e.funcvariadic:
+                    call = call.null_when(values[-1].null & ctx.fresh(Kind.MAYBE))
+                return call
+
+            # f(x => 1)'s argument: its value, which the planner puts in its place
+            case NamedArgExpr(arg=this):
+                return self.eval(this)
+
+            # a[i], j['k'], a[i:j], a fetch: NULL when the container or a subscript
+            # written is, for a type whose subscript handler fetches strictly (arrays,
+            # jsonb: ExecInitSubscriptingRef's fetch_strict, each handler's
+            # check_subscripts); the element itself maybe: out of bounds, a NULL
+            # element, a missing key (feature 12)
+            case SubscriptingRef(refassgnexpr=None, refexpr=container):
+                element = ctx.fresh(Kind.MAYBE)
+                if not self.catalog.fetch_strict(e.refcontainertype):
+                    return self.to_value(element, e)
+                # a slice's bound left out (a[:2]) is None
+                upper, lower = e.refupperindexpr or (), e.reflowerindexpr or ()
+                inputs = (container, *upper, *lower)
+                null = ctx.any(self.eval(x).null for x in inputs if x is not None)
+                return self.to_value(null | element, e)
+
             # this block should stay here
-            # rewritten tree: the call's routine (FuncExpr.funcid, Aggref.aggfnoid):
-            # now() is never NULL. A cast that runs a function is a call too: of the
-            # built-ins, only a cast to time or timetz gives NULL from a value (an
-            # infinite timestamp)
+            # a set-returning call: its rows are feature 3's. An aggregate, a window
+            # function: by their OIDs, commits to come
             case FuncExpr() | Aggref() | WindowFunc():
                 return self.to_value(ctx.fresh(Kind.MAYBE), e)
 
             # rewritten tree: the NULL of what isn't read could be one fact at each use
-            # of e, as a boolean's truth is (to_value), but for what is volatile
+            # of e, kept by the notebook as a comparison's facts are, but for what is
+            # volatile (feature 10)
             case _:
                 return self.to_value(ctx.fresh(Kind.MAYBE), e)
 
@@ -353,14 +378,29 @@ class Evaluator:
         """
         a call of function funcid, as the executor makes it (ExecInitFunc): a strict
         one isn't called when an argument is NULL, and the call is NULL
-        (EEOP_FUNCEXPR_STRICT); called, any function may return NULL: what it does
-        with values is its C code's (int4pl never, to_char on 'infinity' does)
+        (EEOP_FUNCEXPR_STRICT); called, its NULL is its own (_called)
         """
         ctx = self.ctx
         skipped = ctx.false
         if self.catalog.strict(funcid):
             skipped = ctx.any(a.null for a in args)
-        return self.to_value(skipped | ctx.fresh(Kind.MAYBE), e)
+        return self.to_value(skipped | self._called(funcid, args), e)
+
+    def _called(self, funcid: Oid, args: Sequence[Value]) -> Formula:
+        """
+        the NULL a function returns once called: never (int4pl, lower), or exactly as
+        some arguments are (concat_ws(sep, ...) when sep is), as the built-ins file
+        says; else maybe: its C code may return NULL from values (to_char on
+        'infinity'), and a user's function may do anything
+        """
+        ctx = self.ctx
+        if self.catalog.never_null(funcid):
+            return ctx.false
+        rule = self.catalog.null_when(funcid)
+        if rule is None:
+            return ctx.fresh(Kind.MAYBE)
+        picked = [args[i].null for i in rule.args]
+        return ctx.all(picked) if rule.all else ctx.any(picked)
 
     def _binary(self, e: OpExpr | ScalarArrayOpExpr, l: Operand, r: Operand) -> Value:
         """
