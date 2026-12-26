@@ -4,8 +4,9 @@ from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from typing import cast
 
-from sqlforge.introspection.builtins import Builtins, NullWhen
+from sqlforge.introspection.builtins import AggNull, Builtins, NullWhen
 from sqlforge.introspection.structures import (
+    Aggregate,
     ArrayType,
     BaseType,
     BtreeCmpOp,
@@ -37,6 +38,9 @@ class Catalog:
         self._functions: dict[Oid, Function] = {
             r.oid: r for r in data.routines if isinstance(r, Function)
         }
+        self._aggregates: dict[Oid, Aggregate] = {
+            r.oid: r for r in data.routines if isinstance(r, Aggregate)
+        }
         self._btree_cmp_ops: dict[Oid, BtreeCmpOp] = {
             c.opno: c for c in data.btree_cmps
         }
@@ -54,6 +58,26 @@ class Catalog:
 
     def null_when(self, funcid: Oid) -> NullWhen | None:
         return self._builtins.null_when.get(funcid)
+
+    # when an aggregate of nargs arguments is NULL over its rows: the file's rule (avg,
+    # sum(int4), string_agg, array_agg...), else what its parts say (pg_aggregate,
+    # nodeAgg.c): with no final function and a strict transition function never NULL
+    # called, NULL when no row has its arguments if it starts with no state (max: the
+    # first row with them makes the state), never if it starts with one (count). None:
+    # unknown (stddev, an ordered-set aggregate, a user's with a final function)
+    def aggregate(self, aggfnoid: Oid, nargs: int) -> AggNull | None:
+        found = self._builtins.aggregates.get(aggfnoid)
+        if found is not None:
+            return found
+        a = self._aggregates[aggfnoid]
+        # once the state holds a value the step keeps one: a NULL row is skipped, and
+        # the call never returns NULL
+        keeps_value = self.strict(a.transfn) and self.never_null(a.transfn)
+        if a.finalfn is not None or not keeps_value:
+            return None
+        if a.initnull:
+            return AggNull.on_no_values(*range(nargs))
+        return AggNull.never()
 
     def fetch_strict(self, container: Oid) -> bool:
         match self._types[container]:

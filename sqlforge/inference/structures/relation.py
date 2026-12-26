@@ -200,6 +200,16 @@ class Row:
             real.implies(self.invariant),
         )
 
+    def group(self, empty: Formula):
+        return Group(self.items, empty | self.invariant, empty)
+
+
+@dataclass(frozen=True, slots=True)
+class Group(Row):
+    """The row representing a group"""
+
+    empty: Formula
+
 
 @dataclass(frozen=True, slots=True)
 class Subquery:

@@ -7,7 +7,7 @@ from typing import cast
 
 from sqlforge.inference.catalog import Catalog
 from sqlforge.inference.context import Formula, Kind
-from sqlforge.inference.structures.relation import Subquery
+from sqlforge.inference.structures.relation import Group
 from sqlforge.inference.structures.value import (
     Array,
     Boolean,
@@ -19,6 +19,7 @@ from sqlforge.inference.structures.value import (
     ite,
     lift,
 )
+from sqlforge.introspection.builtins import AggNull
 from sqlforge.introspection.structures import BtreeCmpOp
 from sqlforge.tree.enums import (
     BoolTestType,
@@ -38,7 +39,7 @@ from .notebook import Notebook
 @dataclass(frozen=True, slots=True)
 class Evaluator:
     env: Env
-    sub: Subquery | None = None
+    subrow: tuple[Value, ...] = ()
     caseval: Operand | None = None
 
     @property
@@ -198,7 +199,7 @@ class Evaluator:
                 subselect=query,
             ) if test is not None:
                 sub = self.env.analyzer.subquery(query, self.env)
-                one = Evaluator(self.env, sub, self.caseval).pred(test)
+                one = Evaluator(self.env, sub.relation.columns, self.caseval).pred(test)
                 match kind:
                     case SubLinkType.ANY_SUBLINK:
                         none = Boolean.binary(ctx.false)
@@ -226,9 +227,7 @@ class Evaluator:
             # in x op ANY (SELECT ...)'s test, the subquery's column paramid (from 1),
             # of the row being compared (ExecScanSubPlan loads the row into the params)
             case Param(paramkind=ParamKind.PARAM_SUBLINK, paramid=n):
-                if self.sub is None:
-                    raise AssertionError()
-                return self.sub.relation.columns[n - 1]
+                return self.subrow[n - 1]
 
             # in CASE x WHEN v's test x = v, x: the CASE evaluates it once and its tests
             # read it (ExecInitExprRec's T_CaseExpr, caseval)
@@ -294,13 +293,29 @@ class Evaluator:
             ):
                 return self.to_value(ctx.false, e)
 
-            # count(x), count(*) (2147, 2803, pg_proc.dat), never NULL: its state starts
-            # at 0 and only grows, with no final function (pg_aggregate.dat), so 0 over
-            # no row; "except for count, these functions return a null value when no
-            # rows are selected" (the docs' aggregate functions). As a window function,
-            # 0 over an empty frame
-            case Aggref(aggfnoid=oid) | WindowFunc(winfnoid=oid) if oid in (2147, 2803):
+            # count(x), count(*) (2147, 2803, pg_proc.dat) as a window function, never
+            # NULL: 0 over an empty frame (its state starts at 0, pg_aggregate.dat)
+            case WindowFunc(winfnoid=oid) if oid in (2147, 2803):
                 return self.to_value(ctx.false, e)
+
+            # an aggregate over its group's rows, the row read here standing for one of
+            # them (H.60): NULL when the group has none, or when this row brings it no
+            # value (its FILTER rejects it, an argument it needs is NULL: the transition
+            # function skips it, nodeAgg.c) and maybe no other row does. An outer
+            # query's aggregate (agglevelsup) is that query's: maybe NULL
+            case Aggref(agglevelsup=0, aggfnoid=fn, args=targets):
+                args = [t.expr for t in targets or () if not t.resjunk]
+                match self.catalog.aggregate(fn, len(args)):
+                    case None:
+                        return self.to_value(ctx.fresh(Kind.MAYBE), e)
+                    case AggNull(no_row=False):
+                        return self.to_value(ctx.false, e)
+                    case AggNull(no_values=values):
+                        brings = ctx.all(~self.eval(args[i]).null for i in values)
+                        if e.aggfilter is not None:
+                            brings &= self.pred(e.aggfilter).t
+                        none = ~brings & ctx.fresh(Kind.MAYBE)
+                        return self.to_value(cast(Group, self.env.row).empty | none, e)
 
             # a call, as an operator's (_call): lower(s), a cast that runs a function too
             # (x::bigint is int8(x), x::numeric numeric(x)). A VARIADIC array written as
@@ -333,8 +348,8 @@ class Evaluator:
                 return self.to_value(null | element, e)
 
             # this block should stay here
-            # a set-returning call: its rows are feature 3's. An aggregate, a window
-            # function: by their OIDs, commits to come
+            # a set-returning call: its rows are feature 3's. A window function: by its
+            # OID, a commit to come
             case FuncExpr() | Aggref() | WindowFunc():
                 return self.to_value(ctx.fresh(Kind.MAYBE), e)
 
@@ -586,7 +601,7 @@ class Evaluator:
         """
         tests = self
         if e.arg is not None:
-            tests = Evaluator(self.env, self.sub, self.to_operand(e.arg))
+            tests = Evaluator(self.env, self.subrow, self.to_operand(e.arg))
         whens = [(tests.pred(w.expr).t, self.eval(w.result)) for w in e.args or ()]
         # from the last WHEN back: its result where its test is true, else what
         # follows it

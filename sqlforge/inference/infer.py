@@ -19,7 +19,7 @@ from .catalog import Catalog, Table, View
 from .context import Context, Formula, Kind
 from .evaluation import Env, Evaluator, Notebook
 from .exception import Unsupported
-from .structures.relation import Relation, Row, Subquery, Template
+from .structures.relation import Group, Relation, Row, Subquery, Template
 from .structures.value import Opaque
 
 logger = logging.getLogger(__name__)
@@ -118,7 +118,7 @@ class ScopedAnalyzer:
         t_where = Evaluator(self.env(row)).pred(where).t
         return row.filter(t_where)
 
-    def _group_by(self, row: Row):
+    def _group_by(self, row: Row) -> Row | Group:
         q = self.query
         # GROUP BY: a row is a group, its columns read on an input row
         if q.groupClause:
@@ -126,13 +126,13 @@ class ScopedAnalyzer:
             for n, rte in enumerate(q.rtable or (), start=1):
                 if rte.rtekind == RTEKind.RTE_GROUP:
                     row = row.cross(self.source(n, env))
-            return row
+            return row.group(self.ctx.false)
         # no grouping: a row is an input row
         if not (q.hasAggs or q.havingQual is not None or q.groupingSets):
             return row
-        # plain aggregate: one row, even without an input row
-        no_input_row = self.ctx.fresh(Kind.EMPTY)
-        return Row(row.items, (~no_input_row).implies(row.invariant))
+        # plain aggregate: one row, even without an input row; its aggregates read
+        # that their group may have none (side effect: empty_group)
+        return row.group(self.ctx.fresh(Kind.EMPTY))
 
     def _project(self, row: Row) -> Relation:
         ev = Evaluator(self.env(row))
