@@ -27,6 +27,37 @@ SELECT t.g, max(t.a) FROM pz.t t WHERE t.a IS NOT NULL GROUP BY t.g;
 -- witness: INSERT INTO pz.t (id, c, s2, g, rn) VALUES (1, -1, 'x', true, ROW(1, 'y')::pz.pr)
 SELECT count(*) FILTER (WHERE t.c > 0), max(t.c) FILTER (WHERE t.c > 0) FROM pz.t t GROUP BY t.g;
 
+-- name: filter_always_passes :many
+-- expect: NN NN NN
+-- note: every row passes these FILTERs (c is NOT NULL; true), so the group's row brings max its c, and array_agg a row (its elements may be NULL)
+SELECT max(t.c) FILTER (WHERE t.c IS NOT NULL), max(t.c) FILTER (WHERE true),
+       array_agg(t.a) FILTER (WHERE true)
+FROM pz.t t GROUP BY t.g;
+
+-- name: filter_null_condition :many
+-- expect: ⊤ ⊤ NN
+-- note: a FILTER that is NULL skips the row as a false one does (ExecBuildAggTrans: EEOP_JUMP_IF_NOT_TRUE): a group whose a are all NULL leaves max NULL, array_agg NULL, count 0
+-- witness: INSERT INTO pz.t (id, c, s2, g, rn) VALUES (1, 1, 'x', true, ROW(1, 'y')::pz.pr)
+SELECT max(t.c) FILTER (WHERE t.a > 0), array_agg(t.c) FILTER (WHERE t.a > 0),
+       count(t.c) FILTER (WHERE t.a > 0)
+FROM pz.t t GROUP BY t.g;
+
+-- name: filter_makes_argument_value :many
+-- expect: ⊤
+-- note: the rows the FILTER keeps have a, but a group may have none of them
+-- witness: INSERT INTO pz.t (id, c, s2, g, rn) VALUES (1, 1, 'x', true, ROW(1, 'y')::pz.pr)
+SELECT max(t.a) FILTER (WHERE t.a IS NOT NULL) FROM pz.t t GROUP BY t.g;
+
+-- name: filter_where_passes :many
+-- expect: NN NN
+-- note: the WHERE keeps the rows with c > 0 only, so each passes the same FILTER: the group's row brings max its c
+SELECT t.g, max(t.c) FILTER (WHERE t.c > 0) FROM pz.t t WHERE t.c > 0 GROUP BY t.g;
+
+-- name: filter_false_plain :many
+-- expect: NN NUL
+-- note: FILTER (WHERE false) lets no row through: count is 0 and sum NULL on the one row a plain aggregate returns, rows or not
+SELECT count(*) FILTER (WHERE false), sum(t.c) FILTER (WHERE false) FROM pz.t t;
+
 -- name: sum_avg_grouped :many
 -- expect: NN NN NN ⊤
 -- note: sum(int4) and avg(int4) of a NOT NULL column (NULL only without a value: the file), avg(numeric) of a nullable one

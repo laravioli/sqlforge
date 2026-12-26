@@ -18,6 +18,9 @@ class AnalyzerProtocol(Protocol):
     notebook: Notebook
     catalog: Catalog
 
+    @property
+    def frames(self) -> tuple[bool, ...]: ...
+
     def subquery(self, expr: Query, env: Env) -> Subquery: ...
 
     def cte(self, name: str) -> Relation: ...

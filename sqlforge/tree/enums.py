@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from enum import IntEnum
+from enum import IntEnum, IntFlag
 
 
 class CmdType(IntEnum):
@@ -139,3 +139,26 @@ class SQLValueFunctionOp(IntEnum):
     SVFOP_SESSION_USER = 12
     SVFOP_CURRENT_CATALOG = 13
     SVFOP_CURRENT_SCHEMA = 14
+
+
+class FrameOption(IntFlag):
+    """a window's frame (WindowClause.frameOptions, parsenodes.h's FRAMEOPTION_*)"""
+
+    NONDEFAULT = 0x00001
+    RANGE = 0x00002
+    ROWS = 0x00004
+    GROUPS = 0x00008
+    BETWEEN = 0x00010
+    START_UNBOUNDED_PRECEDING = 0x00020
+    END_UNBOUNDED_PRECEDING = 0x00040
+    START_UNBOUNDED_FOLLOWING = 0x00080
+    END_UNBOUNDED_FOLLOWING = 0x00100
+    START_CURRENT_ROW = 0x00200
+    END_CURRENT_ROW = 0x00400
+    START_OFFSET_PRECEDING = 0x00800
+    END_OFFSET_PRECEDING = 0x01000
+    START_OFFSET_FOLLOWING = 0x02000
+    END_OFFSET_FOLLOWING = 0x04000
+    EXCLUDE_CURRENT_ROW = 0x08000
+    EXCLUDE_GROUP = 0x10000
+    EXCLUDE_TIES = 0x20000

@@ -4,7 +4,7 @@ from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from typing import cast
 
-from sqlforge.introspection.builtins import AggNull, Builtins, NullWhen
+from sqlforge.introspection.builtins import AggNull, Builtins, NullWhen, WindowNull
 from sqlforge.introspection.structures import (
     Aggregate,
     ArrayType,
@@ -59,25 +59,49 @@ class Catalog:
     def null_when(self, funcid: Oid) -> NullWhen | None:
         return self._builtins.null_when.get(funcid)
 
-    # when an aggregate of nargs arguments is NULL over its rows: the file's rule (avg,
-    # sum(int4), string_agg, array_agg...), else what its parts say (pg_aggregate,
-    # nodeAgg.c): with no final function and a strict transition function never NULL
-    # called, NULL when no row has its arguments if it starts with no state (max: the
-    # first row with them makes the state), never if it starts with one (count). None:
-    # unknown (stddev, an ordered-set aggregate, a user's with a final function)
+    # when an aggregate of nargs arguments is NULL over a group's rows: the file's rule
+    # (avg, sum(int4), string_agg, array_agg...), else what its parts say (_by_parts)
     def aggregate(self, aggfnoid: Oid, nargs: int) -> AggNull | None:
         found = self._builtins.aggregates.get(aggfnoid)
         if found is not None:
             return found
         a = self._aggregates[aggfnoid]
+        return self._by_parts(a.transfn, a.initnull, a.finalfn, nargs)
+
+    # when an aggregate over a window's frame is NULL: as over a group, but a window
+    # whose frame head moves runs the aggregate's moving-aggregate implementation when
+    # it has one (initialize_peragg), so both must give the rule (H.98). The file's
+    # entries were read on both (sum(int4) counts its values in the moving one too)
+    def window_aggregate(self, aggfnoid: Oid, nargs: int) -> AggNull | None:
+        rule = self.aggregate(aggfnoid, nargs)
+        a = self._aggregates[aggfnoid]
+        if a.mtransfn is None or aggfnoid in self._builtins.aggregates:
+            return rule
+        moving = self._by_parts(a.mtransfn, a.minitnull, a.mfinalfn, nargs)
+        return rule if moving == rule else None
+
+    # what an aggregate's parts say about its NULL (pg_aggregate, nodeAgg.c): with no
+    # final function and a strict transition function never NULL called, NULL when no
+    # row has its arguments if it starts with no state (max: the first row with them
+    # makes the state), never if it starts with one (count). None: unknown (stddev, an
+    # ordered-set aggregate, a user's with a final function)
+    def _by_parts(
+        self, transfn: Oid, initnull: bool, finalfn: Oid | None, nargs: int
+    ) -> AggNull | None:
         # once the state holds a value the step keeps one: a NULL row is skipped, and
         # the call never returns NULL
-        keeps_value = self.strict(a.transfn) and self.never_null(a.transfn)
-        if a.finalfn is not None or not keeps_value:
+        keeps_value = self.strict(transfn) and self.never_null(transfn)
+        if finalfn is not None or not keeps_value:
             return None
-        if a.initnull:
+        if initnull:
             return AggNull.on_no_values(*range(nargs))
         return AggNull.never()
+
+    # when a window function is NULL, as its C code says (the file): row_number never,
+    # first_value(x) x on a row of the frame... None: one the file doesn't list
+    # (lag(x), nth_value, a user's)
+    def window_function(self, winfnoid: Oid) -> WindowNull | None:
+        return self._builtins.window_functions.get(winfnoid)
 
     def fetch_strict(self, container: Oid) -> bool:
         match self._types[container]:

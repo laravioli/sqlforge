@@ -19,7 +19,7 @@ from sqlforge.inference.structures.value import (
     ite,
     lift,
 )
-from sqlforge.introspection.builtins import AggNull
+from sqlforge.introspection.builtins import AggNull, WindowNull
 from sqlforge.introspection.structures import BtreeCmpOp
 from sqlforge.tree.enums import (
     BoolTestType,
@@ -293,16 +293,10 @@ class Evaluator:
             ):
                 return self.to_value(ctx.false, e)
 
-            # count(x), count(*) (2147, 2803, pg_proc.dat) as a window function, never
-            # NULL: 0 over an empty frame (its state starts at 0, pg_aggregate.dat)
-            case WindowFunc(winfnoid=oid) if oid in (2147, 2803):
-                return self.to_value(ctx.false, e)
-
             # an aggregate over its group's rows, the row read here standing for one of
-            # them (H.60): NULL when the group has none, or when this row brings it no
-            # value (its FILTER rejects it, an argument it needs is NULL: the transition
-            # function skips it, nodeAgg.c) and maybe no other row does. An outer
-            # query's aggregate (agglevelsup) is that query's: maybe NULL
+            # them (H.60): NULL when the group has none, or when no row of it brings a
+            # value (_no_value). An outer query's aggregate (agglevelsup) is that
+            # query's: maybe NULL
             case Aggref(agglevelsup=0, aggfnoid=fn, args=targets):
                 args = [t.expr for t in targets or () if not t.resjunk]
                 match self.catalog.aggregate(fn, len(args)):
@@ -311,10 +305,7 @@ class Evaluator:
                     case AggNull(no_row=False):
                         return self.to_value(ctx.false, e)
                     case AggNull(no_values=values):
-                        brings = ctx.all(~self.eval(args[i]).null for i in values)
-                        if e.aggfilter is not None:
-                            brings &= self.pred(e.aggfilter).t
-                        none = ~brings & ctx.fresh(Kind.MAYBE)
+                        none = self._no_value(e, args, values)
                         return self.to_value(cast(Group, self.env.row).empty | none, e)
 
             # a call, as an operator's (_call): lower(s), a cast that runs a function too
@@ -347,10 +338,12 @@ class Evaluator:
                 null = ctx.any(self.eval(x).null for x in inputs if x is not None)
                 return self.to_value(null | element, e)
 
+            case WindowFunc():
+                return self._window(e)
+
             # this block should stay here
-            # a set-returning call: its rows are feature 3's. A window function: by its
-            # OID, a commit to come
-            case FuncExpr() | Aggref() | WindowFunc():
+            # a set-returning call: its rows are feature 3's. An outer query's aggregate
+            case FuncExpr() | Aggref():
                 return self.to_value(ctx.fresh(Kind.MAYBE), e)
 
             # rewritten tree: the NULL of what isn't read could be one fact at each use
@@ -440,6 +433,68 @@ class Evaluator:
         if self.catalog.strict(funcid):
             return Boolean(self.ctx.false, self.ctx.false)
         return Boolean.fresh(self.ctx)
+
+    def _window(self, e: WindowFunc) -> Value:
+        """
+        a window function, by its C code (the built-ins file): row_number() never NULL,
+        first_value(x) x on the frame's first row, ntile(n) NULL when n is, lag(x, n,
+        d) x on another row or d. An aggregate over a window is one over its frame
+        (eval_windowaggregates): when the frame holds the current row, that row stands
+        for it, as for a group (H.60); else the frame may be empty, and only one never
+        NULL (count) keeps its answer
+        """
+        ctx, args = self.ctx, list(e.args or ())
+        holds = self.env.analyzer.frames[e.winref - 1]
+        if e.winagg:
+            match self.catalog.window_aggregate(e.winfnoid, len(args)):
+                case AggNull(no_row=False):
+                    return self.to_value(ctx.false, e)
+                case AggNull(no_values=values) if holds:
+                    return self.to_value(self._no_value(e, args, values), e)
+            return self.to_value(ctx.fresh(Kind.MAYBE), e)
+        match self.catalog.window_function(e.winfnoid):
+            case WindowNull.NEVER:
+                return self.to_value(ctx.false, e)
+            case WindowNull.FRAME_ROW if holds:
+                return self.to_value(self._on_some_row(args[0]), e)
+            case WindowNull.PARTITION_ROW:
+                return self.to_value(self._on_some_row(args[0]), e)
+            # n and d are read on the current row, x on another: d outside the partition
+            case WindowNull.ROW_OR_DEFAULT:
+                x, n, d = args
+                elsewhere = self.eval(d).null | self._on_some_row(x)
+                null = self.eval(n).null | (elsewhere & ctx.fresh(Kind.MAYBE))
+                return self.to_value(null, e)
+            # no rule (lag(x), nth_value, a user's), or a frame that may not hold
+            # the current row: maybe NULL
+            case _:
+                return self.to_value(ctx.fresh(Kind.MAYBE), e)
+
+    def _no_value(
+        self, e: Aggref | WindowFunc, args: Sequence[Expr], values: Sequence[int]
+    ) -> Formula:
+        """
+        no row brings the aggregate a value, read on the row standing for its rows:
+        this one doesn't (its FILTER rejects it, an argument the aggregate needs is
+        NULL: a strict transition function skips it, nodeAgg.c), and maybe no other
+        row does (a fresh variable)
+        """
+        ctx = self.ctx
+        brings = ctx.all(~self.eval(args[i]).null for i in values)
+        if e.aggfilter is not None:
+            brings &= self.pred(e.aggfilter).t
+        return ~brings & ctx.fresh(Kind.MAYBE)
+
+    def _on_some_row(self, x: Expr) -> Formula:
+        """
+        maybe NULL when a row the window reads may have x NULL, else never: those rows
+        are the query's, after its WHERE and GROUP BY, which the row's invariant
+        describes; x can be NULL on one when the two can both hold
+        """
+        ctx = self.ctx
+        if ctx.sat(self.env.row.invariant & self.eval(x).null):
+            return ctx.fresh(Kind.MAYBE)
+        return ctx.false
 
     def _compare(
         self, opno: Oid, collation: Oid, l: Operand, r: Operand, *, on_null: Boolean
