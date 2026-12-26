@@ -1,4 +1,4 @@
-.PHONY: lint precision test fuzz
+.PHONY: lint precision test fuzz builtins
 
 lint:
 	uv run ruff format
@@ -16,3 +16,8 @@ test:
 SEED ?= random
 fuzz:
 	uv run pytest tests/fuzzer -p no:cacheprovider -q --tb=short -rN --seed $(SEED) --fuzz 200
+
+builtins:
+	docker build -t sqlforge-builtins tools
+	docker run --rm --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/work" -w /work \
+		sqlforge-builtins

@@ -29,6 +29,7 @@ sqlforge = "sqlforge.main:cli"
 dev = [
     "cython>=3.1",
     "ipython>=9.19.1",
+    "libclang>=18.1.1",
     "pre-commit>=4.6.1",
     "pytest>=9.1.1",
     "pytest-cov>=7.1.0",
@@ -40,10 +41,15 @@ pyrefly = ["asyncpg-stubs>=0.31.3", "pyrefly>=1.5"]
 
 [tool.ruff]
 line-length = 88
-include = ["sqlforge/**/*.py", "sqlforge/**/*.pyi", "tests/**/*.py"]
+include = [
+    "sqlforge/**/*.py",
+    "sqlforge/**/*.pyi",
+    "tests/**/*.py",
+    "tools/**/*.py",
+]
 
 [tool.pyrefly]
-project-includes = ["sqlforge", "tests"]
+project-includes = ["sqlforge", "tests", "tools"]
 python-version = "3.13.0"
 infer-with-first-use = false
 search-path = [".", "tests"]
@@ -53,6 +59,7 @@ ignore = ["**/*.pyx"]
 
 [tool.pytest]
 testpaths = ['tests']
+pythonpath = ['.']
 junit_family = "xunit1"
 
 [tool.setuptools.packages.find]

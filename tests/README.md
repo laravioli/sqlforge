@@ -75,6 +75,8 @@ fixtures/
   test_introspection_stmt.py         specific: introspection's catalog statements
   test_introspection_comparisons.py  specific: the btree comparisons the Fetcher fetches, each one's family and types
   test_introspection_routines.py     specific: the routines the Fetcher fetches, the comparison support functions, the subscript handlers
+  test_introspection_builtins.py     specific: the built-ins files against the server, its functions on edge values
+  test_tools_pg_builtins.py          specific: the built-ins file's generator, each rule on small C files (no server)
   test_introspection_domains.py      specific: a domain's NOT NULL in TYPES, its own or a domain's under it
   test_introspection_tree.py         specific: the Fetcher's trees, its stops (no extension, another major)
   test_introspection_catalog.py      specific: the catalog's NULL sources
@@ -583,6 +585,40 @@ for the witnesses on 2026-12-17: 30 random ones witnessed more, they were left o
   text or a row type), and the class it gives the type: an array by PostgreSQL's test (an
   element type and `array_subscript_handler`), a base type with a handler of its own
   (`jsonb`, `point`, `name`), or one without. And the server's major version.
+- `test_introspection_builtins.py`: the built-ins files of the server's major
+  (`sqlforge/introspection/builtins/`, the generated one and the hand one,
+  `tools/README.md`) against the server: every entry a built-in of its table's kind (a
+  function, one that isn't strict for `NULL_WHEN`, an aggregate, a window function, a
+  subscript handler), each routine named as `regprocedure` writes it (the generated file's
+  comments, the hand file's signatures), no routine of the hand file's `MAYBE_NULL`
+  (`icu_unicode_version()`, NULL without ICU) in a table saying never NULL, no aggregate both
+  in the files and decided by its catalog parts, the files of every supported major. Each
+  function the files say is never
+  NULL is called on the fuzzer's edge values (`fuzzer/values.py`, 4 calls a function drawn
+  by `--seed`), when it isn't volatile and the harness writes its argument types: a NULL
+  fails; each `NULL_WHEN` function with NULL arguments now and then, its NULL
+  the rule's. A polymorphic function's call is checked to be of it (its tree's `funcid`):
+  another function of its name may take the types drawn. A call PostgreSQL refuses (an
+  edge value out of a function's domain) checks nothing. No `NEVER_NULL` function takes an
+  `internal` argument (none is read). Each `AGGREGATES` entry, on edge values too, is NULL
+  as its rule says over no row, over a row of values, over a row with one argument NULL or
+  all, and over a moving frame of those rows (`ROWS BETWEEN 1 PRECEDING AND CURRENT ROW`:
+  its moving-aggregate implementation); its call checked by its tree's `aggfnoid`. Each of
+  the rules that PostgreSQL can tell apart was checked to fail on a wrong one (on no row or
+  never; on no row or no value at an argument); the others are alike in PostgreSQL (a NULL
+  key or array raises).
+- `test_tools_pg_builtins.py`: the generator (`tools/pg_builtins.py`) on a small C file
+  written as PostgreSQL writes its functions (fmgr.h's call info and macros, elog.h's
+  ereport), read by libclang (the `libclang` package of the dev group): each rule's case, a
+  write, a write of false, `++` and `|=`, an argument's isnull, another call info's, a
+  hand-over as first and last argument, to a function no file defines, a write after an
+  error report (dead), after a warning, after an ordinary call, after a label a goto
+  reaches, nested in a statement after the error, in a constant `if`'s branch not taken,
+  in a `case` and in the next one, in a switch after the error (dead: its cases are reached
+  through it), a loop left by a break, a call through a pointer, the call info stored, a
+  cycle of hand-overs (none writing, or one, whichever is read first); a definition's hash;
+  the bki reader. Each rule of the generator broken on purpose fails one of these cases (18
+  mutants, 2026-12-26).
 - `test_introspection_domains.py`: `TYPES`' `notnull` on schema `domain_casts`: a domain
   declared NOT NULL, a domain over it (NOT NULL through it, as PostgreSQL collects a
   domain's constraints down its chain: `load_domaintype_info`), a domain with a CHECK
