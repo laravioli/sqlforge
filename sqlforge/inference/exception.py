@@ -2,5 +2,5 @@ class Unsupported(Exception):
     """Engine Error"""
 
 
-class BudgetExceeded(Unsupported):
+class BudgetExceeded(Exception):
     """the statement is too large to analyse"""

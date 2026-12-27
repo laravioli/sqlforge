@@ -14,7 +14,7 @@ from sqlforge.tree import TreeError, decode
 
 from .catalog import Catalog
 from .context import Context
-from .exception import Unsupported
+from .exception import BudgetExceeded, Unsupported
 from .infer import Analyzer
 from .structures.result import MAYBE_NULL, Analysis, AnalyzedSQL, ColumnResult
 
@@ -50,7 +50,7 @@ class Engine:
             stmt = decode(statement.tree)
             columns = Analyzer(Context(), self.catalog).run(stmt).result()
 
-        except (TreeError, Unsupported) as e:
+        except (TreeError, Unsupported, BudgetExceeded) as e:
             columns, error = (ColumnResult(MAYBE_NULL),) * size, str(e)
 
         except Exception as e:  # bug
