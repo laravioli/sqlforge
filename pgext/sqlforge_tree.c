@@ -1,8 +1,9 @@
 /*-------------------------------------------------------------------------
  *																		  *
  * sqlforge_tree.c														  *
- *	  The query tree PostgreSQL keeps for a prepared statement, as text,  *
- *	  with the casts its planner adds at set operations.				  *
+ *	  The query tree PostgreSQL keeps for a prepared statement and add:   *
+ *		- the casts its planner adds at set operations, and the column	  *
+ *	    - types its parser gives a function in FROM.					  *
  *																		  *
  *------------------------------------------------------------------------*/
 
@@ -15,6 +16,7 @@
 #include "nodes/nodes.h"
 #include "nodes/parsenodes.h"
 #include "parser/parse_coerce.h"
+#include "parser/parse_relation.h"
 #include "parser/parsetree.h"
 #include "utils/builtins.h"
 
@@ -26,14 +28,14 @@ typedef struct SetOperationCasts
 {
 	ExtensibleNode node;
 	SetOperationStmt *stmt;
-	List *lcasts;
-	List *rcasts;
+	List	   *lcasts;
+	List	   *rcasts;
 } SetOperationCasts;
 
 static void
 casts_out(StringInfo str, const ExtensibleNode *node)
 {
-	const SetOperationCasts *casts = (const SetOperationCasts *)node;
+	const SetOperationCasts *casts = (const SetOperationCasts *) node;
 
 	appendStringInfoString(str, " :stmt ");
 	outNode(str, casts->stmt);
@@ -70,105 +72,150 @@ static const ExtensibleNodeMethods casts_methods = {
 	.nodeRead = casts_read,
 };
 
-void _PG_init(void)
+void
+_PG_init(void)
 {
 	RegisterExtensibleNodeMethods(&casts_methods);
 }
 
-/* one arm's columns as the planner reads them: its Var or constant, cast and relabelled */
 static List *
-arm_casts(Query *query, Node *arm, SetOperationStmt *op)
+build_arm_casts(Query *query, Node *arm, SetOperationStmt *op)
 {
-	List *inputs = NIL;
-	List *casts = NIL;
-	ListCell *e;
-	ListCell *t;
-	ListCell *m;
-	ListCell *c;
+	List	   *inputs = NIL;
+	List	   *casts = NIL;
+	ListCell   *lc;
+	ListCell   *lct;
+	ListCell   *lcm;
+	ListCell   *lcc;
 
 	if (IsA(arm, SetOperationStmt))
 	{
 		SetOperationStmt *nested = castNode(SetOperationStmt, arm);
-		forthree(t, nested->colTypes, m, nested->colTypmods, c, nested->colCollations)
-			inputs = lappend(inputs, makeVar(0, list_length(inputs) + 1, lfirst_oid(t), lfirst_int(m), lfirst_oid(c), 0));
+
+		forthree(lct, nested->colTypes, lcm, nested->colTypmods,
+				 lcc, nested->colCollations)
+			inputs = lappend(inputs, makeVar(0, list_length(inputs) + 1,
+											 lfirst_oid(lct), lfirst_int(lcm),
+											 lfirst_oid(lcc), 0));
 	}
 	else
 	{
-		int rtindex = castNode(RangeTblRef, arm)->rtindex;
-		foreach_node(TargetEntry, column, rt_fetch(rtindex, query->rtable)->subquery->targetList)
+		int			rtindex = castNode(RangeTblRef, arm)->rtindex;
+		Query	   *subquery = rt_fetch(rtindex, query->rtable)->subquery;
+
+		foreach_node(TargetEntry, tle, subquery->targetList)
 		{
-			Node *expr = (Node *)column->expr;
-			if (column->resjunk)
+			Node	   *expr = (Node *) tle->expr;
+
+			if (tle->resjunk)
 				continue;
-			if (IsA(expr, Const))
-				inputs = lappend(inputs, expr);
-			else
-				inputs = lappend(inputs, makeVar(rtindex, column->resno, exprType(expr), exprTypmod(expr), exprCollation(expr), 0));
+			if (!IsA(expr, Const))
+				expr = (Node *) makeVar(rtindex, tle->resno, exprType(expr),
+										exprTypmod(expr),
+										exprCollation(expr), 0);
+			inputs = lappend(inputs, expr);
 		}
 	}
-	forthree(e, inputs, t, op->colTypes, c, op->colCollations)
+	forthree(lc, inputs, lct, op->colTypes, lcc, op->colCollations)
 	{
-		Node *expr = lfirst(e);
+		Node	   *expr = lfirst(lc);
 
-		if (exprType(expr) != lfirst_oid(t))
-			expr = coerce_to_common_type(NULL, expr, lfirst_oid(t), "UNION/INTERSECT/EXCEPT");
-		if (exprCollation(expr) != lfirst_oid(c))
-			expr = applyRelabelType(expr, exprType(expr), exprTypmod(expr), lfirst_oid(c), COERCE_IMPLICIT_CAST, -1, false);
+		if (exprType(expr) != lfirst_oid(lct))
+			expr = coerce_to_common_type(NULL, expr, lfirst_oid(lct),
+										 "UNION/INTERSECT/EXCEPT");
+		if (exprCollation(expr) != lfirst_oid(lcc))
+			expr = applyRelabelType(expr, exprType(expr), exprTypmod(expr),
+									lfirst_oid(lcc), COERCE_IMPLICIT_CAST,
+									-1, false);
 		casts = lappend(casts, expr);
 	}
 	return casts;
 }
 
 static Node *
-with_casts(Query *query, SetOperationStmt *op)
+make_setop_casts(Query *query, SetOperationStmt *op)
 {
-	SetOperationCasts *casts = (SetOperationCasts *)newNode(sizeof(SetOperationCasts),
-															T_ExtensibleNode);
+	SetOperationCasts *casts;
+
+	casts = (SetOperationCasts *) newNode(sizeof(SetOperationCasts),
+										  T_ExtensibleNode);
 
 	casts->node.extnodename = casts_methods.extnodename;
 	casts->stmt = op;
-	casts->lcasts = arm_casts(query, op->larg, op);
-	casts->rcasts = arm_casts(query, op->rarg, op);
+	casts->lcasts = build_arm_casts(query, op->larg, op);
+	casts->rcasts = build_arm_casts(query, op->rarg, op);
 	if (IsA(op->larg, SetOperationStmt))
-		op->larg = with_casts(query, castNode(SetOperationStmt, op->larg));
+		op->larg = make_setop_casts(query,
+									castNode(SetOperationStmt, op->larg));
 	if (IsA(op->rarg, SetOperationStmt))
-		op->rarg = with_casts(query, castNode(SetOperationStmt, op->rarg));
-	return (Node *)casts;
+		op->rarg = make_setop_casts(query,
+									castNode(SetOperationStmt, op->rarg));
+	return (Node *) casts;
+}
+
+static void
+set_function_coltypes(RangeTblEntry *rte, int rtindex)
+{
+	List	   *vars = NIL;
+	ListCell   *lc;
+
+	expandRTE(rte, rtindex, 0, VAR_RETURNING_DEFAULT, -1, true, NULL, &vars);
+	lc = list_head(vars);
+	foreach_node(RangeTblFunction, rtfunc, rte->functions)
+	{
+		List	   *coltypes = NIL;
+
+		for (int i = 0; i < rtfunc->funccolcount; i++)
+		{
+			coltypes = lappend_oid(coltypes, exprType(lfirst(lc)));
+			lc = lnext(vars, lc);
+		}
+		rtfunc->funccoltypes = coltypes;
+	}
 }
 
 static bool
-replace_setops(Node *node, void *context)
+annotate_query_walker(Node *node, void *context)
 {
 	if (node == NULL)
 		return false;
 	if (IsA(node, Query))
 	{
-		Query *query = (Query *)node;
+		Query	   *query = (Query *) node;
+		int			rtindex = 0;
 
-		query_tree_walker(query, replace_setops, context, 0);
+		query_tree_walker(query, annotate_query_walker, context, 0);
 		if (query->setOperations != NULL)
-			query->setOperations = with_casts(query, castNode(SetOperationStmt,
-															  query->setOperations));
+			query->setOperations =
+				make_setop_casts(query, castNode(SetOperationStmt,
+												 query->setOperations));
+		foreach_node(RangeTblEntry, rte, query->rtable)
+		{
+			rtindex++;
+			if (rte->rtekind == RTE_FUNCTION)
+				set_function_coltypes(rte, rtindex);
+		}
 		return false;
 	}
-	return expression_tree_walker(node, replace_setops, context);
+	return expression_tree_walker(node, annotate_query_walker, context);
 }
 
-Datum sqlforge_tree(PG_FUNCTION_ARGS)
+Datum
+sqlforge_tree(PG_FUNCTION_ARGS)
 {
-	char *name = text_to_cstring(PG_GETARG_TEXT_PP(0));
-	PreparedStatement *statement = FetchPreparedStatement(name, true);
-	ListCell *cell;
+	char	   *name = text_to_cstring(PG_GETARG_TEXT_PP(0));
+	PreparedStatement *entry = FetchPreparedStatement(name, true);
+	ListCell   *lc;
 
-	foreach (cell, statement->plansource->query_list)
+	foreach(lc, entry->plansource->query_list)
 	{
-		Query *query = lfirst_node(Query, cell);
+		Query	   *query = lfirst_node(Query, lc);
 
 		if (query->canSetTag && query->commandType != CMD_UTILITY)
 		{
-			Query *tree = copyObject(query);
+			Query	   *tree = copyObject(query);
 
-			replace_setops((Node *)tree, NULL);
+			annotate_query_walker((Node *) tree, NULL);
 			PG_RETURN_TEXT_P(cstring_to_text(nodeToStringWithLocations(tree)));
 		}
 	}

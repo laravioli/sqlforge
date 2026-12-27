@@ -3,11 +3,17 @@
 sqlforge reads the tree PostgreSQL itself builds for each of your statements. This
 extension gives it that tree: one function, `sqlforge_tree(name)`, returns the query
 PostgreSQL prepared for a statement (parsed, analysed and rewritten: views inlined,
-defaults filled in, rules applied), as PostgreSQL writes it. It adds one thing PostgreSQL
-computes later, when it plans: the casts on a set operation's arms (UNION, INTERSECT,
-EXCEPT) of another type than the result's column, written next to each set operation, as
-PostgreSQL's own functions build them. It only reads: nothing runs, nothing is written,
-nothing goes to the server log.
+defaults filled in, rules applied), as PostgreSQL writes it. It adds two things PostgreSQL
+computes but doesn't keep in the tree, as PostgreSQL's own functions build them:
+- the casts on a set operation's arms (UNION, INTERSECT, EXCEPT) of another type than the
+  result's column, which its planner adds, written next to the set operation;
+- the column types of a function in FROM (`FROM jsonb_each(j)`, `FROM f()` of a RETURNS
+  TABLE function), which its parser works out again at each use (`expandRTE`), written
+  in the function's `funccoltypes`. PostgreSQL fills that field only from a column
+  definition list (`AS t(a int, b text)`), whose types it is then; the list's other
+  fields, `funccolnames` among them, stay as PostgreSQL writes them.
+
+It only reads: nothing runs, nothing is written, nothing goes to the server log.
 
 Install it on the server sqlforge introspects, in each database sqlforge connects to.
 

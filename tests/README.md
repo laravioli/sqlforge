@@ -70,6 +70,7 @@ fixtures/
   test_params.py                     specific: the :name rules
   test_extension_tree.py             specific: the sqlforge_tree extension's trees
   test_extension_setop_casts.py      specific: the set operations' casts in the extension's trees
+  test_extension_function_columns.py specific: a function in FROM's column types in the extension's trees
   test_tree_reader.py                specific: the reader of PostgreSQL's text, parse and msgspec (no server)
   test_tree_nodefuncs.py             specific: expr_type, each node's type against PostgreSQL's
   test_introspection_stmt.py         specific: introspection's catalog statements

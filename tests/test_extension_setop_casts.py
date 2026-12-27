@@ -172,13 +172,20 @@ def test_tree_is_the_prepares(corpus_trees: dict[str, tuple[str, str]]) -> None:
 
 
 def comparable(value: Any) -> Any:
-    """a parsed tree without the casts and opfuncid (filled after the print, H.44)"""
+    """a parsed tree without the extension's fields (a set operation's casts, the column
+    types of a function without a column definition list) and opfuncid (filled after the
+    print, H.44)"""
     match value:
         case dict():
             return {
                 k: comparable(v)
                 for k, v in value.items()
                 if k not in ("lcasts", "rcasts", "opfuncid")
+                and not (
+                    k == "funccoltypes"
+                    and value["@"] == "RANGETBLFUNCTION"
+                    and value.get("funccolnames") is None
+                )
             }
         case list():
             return [comparable(v) for v in value]
