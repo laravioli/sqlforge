@@ -5,7 +5,7 @@ from functools import cached_property, reduce
 from typing import cast
 
 from sqlforge.introspection.structures import Oid
-from sqlforge.tree.enums import FrameOption, RTEKind
+from sqlforge.tree.enums import CmdType, FrameOption, GroupingSetKind, RTEKind
 from sqlforge.tree.nodes import (
     Expr,
     JoinExpr,
@@ -40,6 +40,8 @@ class ScopedAnalyzer:
         return Env(self, row, self.outer)
 
     def analyse(self) -> Relation:
+        if self.query.commandType != CmdType.CMD_SELECT:
+            raise Unsupported("DML is not read yet")
         match self.query.setOperations:
             case SetOperationStmt() as op:
                 return self.setop(op)
@@ -73,7 +75,19 @@ class ScopedAnalyzer:
                     stmt: child to analyse, parent is paused and wait for the analysis
                     outer: the env you want the child to look for external column
         """
-        return type(self)(self.analyzer, stmt, outer).analyse()
+        try:
+            return type(self)(self.analyzer, stmt, outer).analyse()
+        except Unsupported:
+            targets = (
+                stmt.targetList
+                if stmt.commandType == CmdType.CMD_SELECT
+                else stmt.returningList
+            )
+            return Relation.from_shapes(
+                self.ctx,
+                (self.catalog.shape_of(t.expr) for t in targets or () if not t.resjunk),
+                self.ctx.true,
+            )
 
     def select(self) -> Relation:
         row = self._from()
@@ -120,7 +134,11 @@ class ScopedAnalyzer:
 
     def _group_by(self, row: Row) -> Row | Group:
         q = self.query
-        # GROUP BY: a row is a group, its columns read on an input row
+        if any(
+            g.kind != GroupingSetKind.GROUPING_SET_EMPTY for g in q.groupingSets or ()
+        ):
+            raise Unsupported("grouping sets are not read yet")
+        # group by
         if q.groupClause:
             env = self.env(row)
             for n, rte in enumerate(q.rtable or (), start=1):
@@ -130,8 +148,7 @@ class ScopedAnalyzer:
         # no grouping: a row is an input row
         if not (q.hasAggs or q.havingQual is not None or q.groupingSets):
             return row
-        # plain aggregate: one row, even without an input row; its aggregates read
-        # that their group may have none (side effect: empty_group)
+        # plain aggregate
         return row.group(self.ctx.fresh(Kind.EMPTY))
 
     def _project(self, row: Row) -> Relation:
@@ -180,12 +197,13 @@ class ScopedAnalyzer:
                     self.ctx.true,
                 ).unstored(rtindex, names)
 
-            case RTEKind.RTE_CTE if (
-                rte.ctelevelsup is not None and rte.ctename is not None
-            ):
+            case RTEKind.RTE_CTE:
+                if rte.self_reference:
+                    raise Unsupported("WITH RECURSIVE's self-reference is not read yet")
+
                 return (
-                    env.up(rte.ctelevelsup)
-                    .analyzer.cte(rte.ctename)
+                    env.up(cast(int, rte.ctelevelsup))
+                    .analyzer.cte(cast(str, rte.ctename))
                     .unstored(rtindex, names)
                 )
 
@@ -210,18 +228,7 @@ class ScopedAnalyzer:
         return relation
 
     def subquery(self, expr: Query, env: Env) -> Subquery:
-        try:
-            relation = self.child(expr, env)
-        except Unsupported:
-            relation = Relation.from_shapes(
-                self.ctx,
-                (
-                    self.catalog.shape_of(t.expr)
-                    for t in expr.targetList or ()
-                    if not t.resjunk
-                ),
-                self.ctx.true,
-            )
+        relation = self.child(expr, env)
         sub = Subquery(relation, self.ctx.fresh(Kind.EMPTY))
         self.side.append((~sub.empty).implies(relation.invariant))
         return sub

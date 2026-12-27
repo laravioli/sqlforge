@@ -284,7 +284,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         if change != "same":
             _changes.setdefault(change, []).append((nodeid, old or "", claims))
     # an entry stays when its test was deselected (-k, -m) or its file not collected; one
-    # whose test judged nothing (now skipped, bypassed) or is gone from a collected file
+    # whose test judged nothing (now skipped) or is gone from a collected file
     # drops out
     files = {nodeid.split("::")[0] for nodeid in _selected | _deselected}
 

@@ -358,7 +358,6 @@ WHERE parent_id IS NULL;
 
 -- name: parent_categories :many
 -- source: projects.sql GetParentProjects
--- engine: bypass
 -- expect: NN
 WITH RECURSIVE get_parents AS (
     SELECT id, parent_id, name
@@ -377,7 +376,6 @@ FROM get_parents;
 
 -- name: upsert_profile :one
 -- source: entities.sql UpsertProperty
--- engine: bypass
 -- expect: NN ⊤ ⊤ NN
 INSERT INTO profiles (
     user_id,
@@ -392,7 +390,6 @@ RETURNING *;
 
 -- name: update_product :one
 -- source: profiles.sql UpdateProfile
--- engine: bypass
 -- expect: NN NN NN[⊤] ⊤
 -- witness: INSERT INTO products (id, sku, name) VALUES (1, 'a', 'a')
 -- witness_params: 'a', NULL, '{{NULL},{NULL}}', 1, 'a'

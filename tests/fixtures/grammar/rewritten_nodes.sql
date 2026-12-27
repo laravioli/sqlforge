@@ -7,7 +7,6 @@ INSERT INTO tree_nodes.checked VALUES (:id, :label);
 
 -- name: returning_computed :many
 -- requires: pg18
--- engine: bypass
 -- note: old.up and new.up through the view are each a ReturningExpr, NULL when there is
 -- no such row
 UPDATE tree_nodes.computed SET label = :label WHERE id = :id RETURNING old.up, new.up;

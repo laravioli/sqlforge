@@ -146,7 +146,7 @@ CREATE TABLE public.shops (id int PRIMARY KEY, addr public.address, branches pub
 CREATE TABLE public.teams (id int NOT NULL, lead public.users, members public.users[], tags text[] NOT NULL, ids int[]);
 CREATE TABLE public.crews (id int NOT NULL, badge public.badge, badges public.badge[]);
 
--- triggers change what a DML statement returns (DML is bypassed by the engine; they stay for it)
+-- triggers change what a DML statement returns (the engine reads no DML yet; they stay for it)
 CREATE FUNCTION public.users_touch() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     NEW.updated_at := now();

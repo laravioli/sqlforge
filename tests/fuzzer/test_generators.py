@@ -1,4 +1,4 @@
-"""Each generator's queries: sound claims on the data, DML bypassed."""
+"""Each generator's queries: sound claims on the data."""
 
 from __future__ import annotations
 
@@ -84,27 +84,18 @@ def test_generator(name: str, suite: Suite, fuzz_count: int) -> None:
         f"{next(r.pg_error for r in runs.values() if r.pg_error)}"
     )
     problems = []
-    dml_only = getattr(module, "DML", False) and fn == "generate"
     for sid in kept:
         run = runs[sid]
         if run.status == "crash":
             problems.append(
                 f"{sid}: the engine failed: {run.error}\n      {texts[sid]}"
             )
-        elif dml_only and run.status not in ("bypassed", "unsupported"):
-            claims = show(run.claims)
-            problems.append(
-                f"{sid}: DML analysed ({run.status}): {claims}\n      {texts[sid]}"
-            )
-    if not dml_only:
-        seen = suite.observe({sid: (rewritten[sid].text, path, None) for sid in kept})
-        for sid in kept:
-            if runs[sid].status == "ok":
-                claims = show(runs[sid].claims)
-                for line in contradictions(runs[sid].claims, seen[sid]):
-                    problems.append(
-                        f"{sid}: {line} (claims {claims})\n      {texts[sid]}"
-                    )
+    seen = suite.observe({sid: (rewritten[sid].text, path, None) for sid in kept})
+    for sid in kept:
+        if runs[sid].status == "ok":
+            claims = show(runs[sid].claims)
+            for line in contradictions(runs[sid].claims, seen[sid]):
+                problems.append(f"{sid}: {line} (claims {claims})\n      {texts[sid]}")
     assert not problems, (
         f"{len(problems)} problems in {len(kept)} queries:\n" + "\n".join(problems[:12])
     )

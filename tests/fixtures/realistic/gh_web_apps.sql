@@ -111,7 +111,6 @@ LIMIT 1;
 
 -- name: create_post :one
 -- source: realworld articles.sql create-new-article
--- engine: bypass
 -- expect: NN NN ⊤ NN
 -- witness: INSERT INTO users (name, email) VALUES ('a', 'a@x')
 -- witness_params: 'a@x', 'a', NULL
@@ -132,7 +131,6 @@ RETURNING
 
 -- name: update_post :one
 -- source: realworld articles.sql update-article
--- engine: bypass
 -- expect: NN ⊤
 -- witness: INSERT INTO users (id, name, email) VALUES (1, 'a', 'a@x'); INSERT INTO posts (author_id, title, published_at) VALUES (1, 't', NULL), (1, 't', '2024-01-01')
 -- witness_params: 'n', NULL, NULL, 't', 'a@x'
@@ -164,7 +162,6 @@ OFFSET :skip;
 
 -- name: update_user :one
 -- source: simplebank user.sql UpdateUser
--- engine: bypass
 -- expect: NN NN ⊤ ⊤ ⊤
 -- witness: INSERT INTO users (id, name) VALUES (1, 'a')
 -- witness_params: NULL, NULL, NULL, NULL, 1
@@ -180,7 +177,6 @@ RETURNING id, name, email, age, born;
 
 -- name: add_to_counter :one
 -- source: simplebank account.sql AddAccountBalance
--- engine: bypass
 -- expect: NN NN ⊤
 -- witness: INSERT INTO counters (key) VALUES ('a')
 -- witness_params: 1, 'a'
@@ -191,7 +187,6 @@ RETURNING *;
 
 -- name: mark_notification_read :one
 -- source: simplebank verify_email.sql UpdateVerifyEmail
--- engine: bypass
 -- expect: NN NN NN ⊤ NN NN NN
 -- witness: INSERT INTO user_account (id, username, email, hashed_password) VALUES ('00000000-0000-0000-0000-000000000001', 'a', 'a@x', ''), ('00000000-0000-0000-0000-000000000002', 'b', 'b@x', ''); INSERT INTO friendship (id, sender_id, receiver_id, status) VALUES (1, '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002', 'pending'); INSERT INTO notification (id, type, created_at, friendship_id, sender_id, receiver_id) VALUES (1, 't', '2099-01-01', 1, '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002')
 -- witness: INSERT INTO user_account (id, username, email, hashed_password) VALUES ('00000000-0000-0000-0000-000000000001', 'a', 'a@x', ''), ('00000000-0000-0000-0000-000000000002', 'b', 'b@x', ''); INSERT INTO friendship (id, sender_id, receiver_id, status) VALUES (1, '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002', 'pending'); INSERT INTO notification (id, type, created_at, sender_id, receiver_id) VALUES (1, 't', '2099-01-01', '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002')
@@ -349,7 +344,6 @@ OFFSET :offset;
 
 -- name: sync_counters :one
 -- source: crates.io src/worker/jobs/downloads/sync_reverse_dependencies.sql
--- engine: bypass
 -- expect: ⊤ NN
 WITH batch AS (
     -- Select the next batch of counters, starting after the last one of the
@@ -387,7 +381,6 @@ WHERE
 
 -- name: acquire_orders :many
 -- source: quickwit shards/acquire.sql
--- engine: bypass
 -- expect: NN ⊤ NN
 -- witness: INSERT INTO orders (id, user_id) VALUES (3, 1)
 -- witness: INSERT INTO orders (id, user_id) VALUES (1, 1)
@@ -412,7 +405,6 @@ RETURNING
 
 -- name: open_counter :one
 -- source: quickwit shards/open.sql
--- engine: bypass
 -- expect: NN NN ⊤
 INSERT INTO counters(key, value, note)
     VALUES (:key, :value, :note)

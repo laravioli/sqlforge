@@ -108,7 +108,6 @@ comments under a query's name line are its directives:
 | directive | meaning |
 |---|---|
 | `-- expect: NN ⊤` | the answer of a perfect engine, per column: NN never NULL, NUL always NULL, ⊤ maybe NULL, ⊥ no row; `@schema.table` a row of that table, `[...]` an array's elements |
-| `-- engine: bypass` | the pipeline doesn't analyse it yet (DML, WITH RECURSIVE, grouping sets) |
 | `-- refused: rewrite` / `prepare` | wrong on purpose: the stage that must refuse it; it runs the general tests up to there |
 | `-- requires: pg18` | skipped unless the server has it (pg17, pg18, fdw) |
 | `-- params: 1, 'a'` | the values of :p1, :p2... in the data runs (default: drawn by type); parameters named otherwise take them in their order of first use; a comma between quotes is the value's own |
@@ -182,7 +181,7 @@ Some topic folders hold queries written in a special form:
    nullability, `NN@fz.acct` also the table, `NN[NN]` also the elements). An unsound claim
    fails; a sound one passes, perfect or a gap of the precision report (section
    "Precision"). A query whose expectation has another number of columns than the statement
-   fails, and so does a `-- engine: bypass` query the engine analyses.
+   fails.
 5. **soundness** (`test_inference_soundness.py`): whatever the expectation, no claim may be
    contradicted by PostgreSQL's rows on the random data sets: NN with a NULL returned, NUL
    with a value, ⊥ with a row, `@table` with a value that is no row of the table (one of its
@@ -232,8 +231,10 @@ below NN and NUL, both below ⊤ (`support/claims.py`, `judge`):
 | below or beside it | unsound: the test fails | ⊤, NN; NN, NUL; NN@fz.acct, NN@pz.t |
 
 A query is unsound if one of its columns is, else it is its first gap in that order. A gap
-of a query the engine didn't analyse (every column ⊤) is named by its status, `unsupported`
-or `bypassed`. Each test records its verdict and its claims (`record_property`, also in the
+of a query the engine didn't analyse (every column ⊤) is named by its status, `unsupported`:
+the statement's own query isn't read (a part the engine doesn't read inside it, a DML WITH
+query or a grouping-sets subquery, is answered by the query around it, and the rest is read).
+Each test records its verdict and its claims (`record_property`, also in the
 JUnit report's properties), and the end of the run counts them in a table, a column per
 group (core, functions, all): the queries judged, the perfect ones and their share
 (`precision`), the gaps by kind, the unsound ones.
@@ -259,7 +260,7 @@ tests/precision/pg18.json" shows them, one line per query
 `--precision-update` rewrites the file from the run, losses included: the claims of the
 queries it judged; the entries of the tests it deselected (`-k`, `-m`) and of the files it
 didn't collect, kept; those of a test gone from a file it collected, or that judged nothing
-(skipped, bypassed), dropped. A run that stopped, or where a test errored, records nothing.
+(skipped), dropped. A run that stopped, or where a test errored, records nothing.
 `make precision` (the Makefile at the project root) runs the three precision tests alone
 with `--precision-update`, in about 15 s: the report, then the file rewritten.
 
@@ -678,8 +679,9 @@ same seed on the commit before it. Such a run isn't compared with the last one, 
   `casts`, `stored` and `composites` (stored rows and composites of fz), `rv_rows`, `rv_types`
   and `row_merges` (rows, casts and type resolution), `shop_scopes` and `shop_users` (rows
   travelling through scopes), `rules` (the simplification rules' patterns over cmp), `trees*`
-  (composite trees, arrays over FROM items, aggregates and windows), and `dml*` (DML must come
-  back bypassed).
+  (composite trees, arrays over FROM items, aggregates and windows), and `dml*` (DML statements,
+  alone or as WITH queries a SELECT reads: the engine reads no DML yet, and the SELECT's claims
+  must hold).
 - `test_functions.py`: the built-in functions the corpus calls, on random edge values
   (`values.py`): the engine's claim must allow PostgreSQL's result.
 - `test_truth.py`: generated constant conditions (IN / ANY / ALL tables, coerced row fields,

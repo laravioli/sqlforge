@@ -146,7 +146,6 @@ WHERE type = 'friend_request'
 
 -- name: delete_old_friendships :many
 -- source: delete_old_jobs
--- engine: bypass
 -- expect: NN NN
 -- witness: INSERT INTO user_account (id, username, email, hashed_password) VALUES ('00000000-0000-0000-0000-000000000002', 'a', 'a', ''), ('00000000-0000-0000-0000-000000000001', 'b', 'b', ''); INSERT INTO friendship (id, sender_id, receiver_id, status) VALUES (1, '00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001', 'blocked'); INSERT INTO notification (type, friendship_id, sender_id, receiver_id) VALUES ('a', 1, '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001')
 -- witness_params: '{{pending,blocked,blocked},{pending,blocked,blocked}}', NULL, NULL

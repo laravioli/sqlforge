@@ -18,7 +18,6 @@ SELECT i.id, i.label FROM tree_ext.item i WHERE i.id = :id;
 SELECT l.id, l.label FROM tree_ext.labelled l;
 
 -- name: insert_defaults :one
--- engine: bypass
 -- note: the rewriter fills in the identity and the default
 INSERT INTO tree_ext.item (label) VALUES (:label) RETURNING *;
 
@@ -27,7 +26,6 @@ INSERT INTO tree_ext.item (label) VALUES (:label) RETURNING *;
 INSERT INTO tree_ext.also VALUES (1);
 
 -- name: insert_instead :one
--- engine: bypass
 -- note: the rule's INSERT is the statement's query, with the rule's RETURNING
 INSERT INTO tree_ext.instead VALUES (1) RETURNING *;
 
@@ -40,6 +38,5 @@ INSERT INTO tree_ext.nothing VALUES (1);
 SET work_mem = '64MB';
 
 -- name: explain :many
--- engine: bypass
 -- note: a utility statement that returns rows is no query either
 EXPLAIN SELECT 1;

@@ -81,7 +81,6 @@ order by
 
 -- name: time_to_ship :many
 -- source: devstats time_metrics.sql
--- engine: bypass
 -- expect: NN NN NN
 -- note: the CASE's ELSE is reached for a coupon that is not NULL (the HAVING), greatest(NULL, 0) is 0
 with latest as (

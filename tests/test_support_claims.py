@@ -59,7 +59,7 @@ def test_judge(want: str, got: str, verdict: str) -> None:
     assert judge(parse(want), parse(got)) == verdict
 
 
-@pytest.mark.parametrize("status", ["unsupported", "bypassed"])
+@pytest.mark.parametrize("status", ["unsupported"])
 def test_gap_of_a_query_not_analysed(status: str) -> None:
     """every column ⊤: the gap is named by the engine's status"""
     assert precision(parse("NN NN"), parse("⊤ ⊤"), status) == status

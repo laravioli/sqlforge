@@ -119,7 +119,7 @@ def judge(want: list[Claim], got: list[Claim]) -> str:
 
 
 # the engine analysed nothing (every column ⊤): the gap is named by its status
-NOT_ANALYSED = ("unsupported", "bypassed")
+NOT_ANALYSED = ("unsupported",)
 KINDS = (*GAPS, *NOT_ANALYSED)
 
 

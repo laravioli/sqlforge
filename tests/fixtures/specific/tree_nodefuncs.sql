@@ -109,23 +109,19 @@ SELECT JSON_VALUE('{}'::jsonb, '$.a' RETURNING text NULL ON EMPTY NULL ON ERROR)
 SELECT JSON_VALUE('{"a": 1}'::jsonb, '$.a' ERROR ON EMPTY ERROR ON ERROR) AS jsonexpr;
 
 -- name: insert_identity :one
--- engine: bypass
 -- note: the rewriter fills in the identity column id with a NextValueExpr
 INSERT INTO tree_nodefuncs.item (label) VALUES ('a') RETURNING id AS var;
 
 -- name: insert_on_conflict :one
--- engine: bypass
 -- note: ON CONFLICT (id) names its column in an InferenceElem
 INSERT INTO tree_nodefuncs.item (id, label) OVERRIDING SYSTEM VALUE VALUES (1, 'a')
 ON CONFLICT (id) DO NOTHING RETURNING label AS var;
 
 -- name: update_field :many
--- engine: bypass
 -- note: SET p.a = 1 assigns p a FieldStore
 UPDATE tree_nodefuncs.item SET p.a = 1 RETURNING p AS var;
 
 -- name: update_multiexpr :many
--- engine: bypass
 -- note: SET (label, n) = (SELECT ...) is a MULTIEXPR SubLink, in a junk entry
 UPDATE tree_nodefuncs.item SET (label, n) = (SELECT 'a', 1) RETURNING n AS var;
 
@@ -134,7 +130,6 @@ UPDATE tree_nodefuncs.item SET (label, n) = (SELECT 'a', 1) RETURNING n AS var;
 DELETE FROM tree_nodefuncs.item WHERE CURRENT OF c;
 
 -- name: update_view_returning :many
--- engine: bypass
 -- requires: pg18
 -- note: next_id is id + 1 in the view: old.next_id and new.next_id come wrapped in a
 -- ReturningExpr
@@ -142,7 +137,6 @@ UPDATE tree_nodefuncs.next_ids SET label = 'b'
 RETURNING old.next_id AS returningexpr, new.next_id AS returningexpr_new;
 
 -- name: merge_returning :many
--- engine: bypass
 -- requires: pg17
 MERGE INTO tree_nodefuncs.item i USING (VALUES (1)) AS s (id) ON i.id = s.id
 WHEN MATCHED THEN DELETE RETURNING merge_action() AS mergesupportfunc;

@@ -34,9 +34,6 @@ def test_claims(
     run = runs[query.id]
     assert run.pg_error is None, f"PostgreSQL rejects it: {run.pg_error}"
     assert run.status != "crash", f"the engine failed: {run.error}"
-    if query.meta.get("engine") == "bypass":
-        assert run.status == "bypassed", f"expected bypassed, got {run.status}"
-        return
     want = query.meta.get("expect")
     if want is None:
         pytest.skip("no expectation written yet")

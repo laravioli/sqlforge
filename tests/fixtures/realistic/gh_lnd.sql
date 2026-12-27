@@ -194,7 +194,6 @@ WHERE o.id IN (:order_id);
 
 -- name: next_counter_value :one
 -- source: invoices.sql NextInvoiceSettleIndex
--- engine: bypass
 -- expect: NN
 -- witness: INSERT INTO public.counters (key) VALUES ('settle_index')
 UPDATE public.counters
@@ -204,7 +203,6 @@ RETURNING value;
 
 -- name: settle_order :one
 -- source: invoices.sql UpdateInvoiceState
--- engine: bypass
 -- expect: NN NN ⊤ NN NN ⊤ ⊤ ⊤ ⊤
 -- witness: INSERT INTO users (id, email, name, nickname) VALUES (1, 'a@x', 'a', 'n'); INSERT INTO addresses (id, user_id, line1, city, zip, country) VALUES (1, 1, 'l', 'c', 'z', 'fr'); INSERT INTO orders (id, user_id, address_id, cancelled_at) VALUES (1, 1, 1, '2024-01-01')
 -- witness: INSERT INTO users (id, email, name) VALUES (1, 'a@x', 'a'); INSERT INTO orders (id, user_id) VALUES (1, 1)
@@ -220,7 +218,6 @@ RETURNING *;
 
 -- name: insert_order :one
 -- source: payments.sql InsertPayment
--- engine: bypass
 -- expect: NN NUL
 -- note: when creating an order there is no cancellation date yet: it is set to NULL
 INSERT INTO orders (

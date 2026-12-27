@@ -99,7 +99,6 @@ SELECT (SELECT o.id FROM orders o WHERE o.user_id = u.id LIMIT 1) FROM users u;
 WITH t AS (SELECT u.id, u.bio FROM users u WHERE u.bio IS NOT NULL) SELECT t.bio FROM t;
 
 -- name: he_cte_recursive :many
--- engine: bypass
 -- expect: NN
 WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 5) SELECT n FROM r;
 
@@ -232,7 +231,6 @@ SELECT u.id, c.m FROM users u CROSS JOIN LATERAL (SELECT max(o.total) AS m FROM 
 SELECT g.user_id, g.n FROM (SELECT o.user_id, count(*) AS n FROM orders o GROUP BY o.user_id HAVING count(*) > 1) g;
 
 -- name: he_rollup :many
--- engine: bypass
 -- expect: ⊤ NN
 SELECT o.status, count(*) FROM orders o GROUP BY ROLLUP (o.status);
 

@@ -10,13 +10,12 @@ from sqlforge.introspection.structures import (
     PreparedSQL,
     ViewType,
 )
-from sqlforge.tree import TreeError
+from sqlforge.tree import TreeError, decode
 
 from .catalog import Catalog
 from .context import Context
-from .exception import ByPassed, Unsupported
+from .exception import Unsupported
 from .infer import Analyzer
-from .prepare import prepare
 from .structures.result import MAYBE_NULL, Analysis, AnalyzedSQL, ColumnResult
 
 logger = logging.getLogger(__name__)
@@ -31,7 +30,7 @@ class Engine:
         s = time.perf_counter_ns()
         analyze = [AnalyzedSQL(stmt, self.analyze_one(stmt)) for stmt in statements]
         e = time.perf_counter_ns()
-        size = len([a for a in analyze if a.analysis.bypassed is False])
+        size = len([a for a in analyze if a.analysis.error is None])
         logger.debug(size)
         if size:
             logger.debug("time : %f ms", (e - s) / (size * 1000000))
@@ -40,24 +39,19 @@ class Engine:
 
     def analyze_one(self, statement: PreparedSQL) -> Analysis:
         if statement.is_empty:
-            return Analysis(columns=(), bypassed=False)
+            return Analysis(columns=())
 
         error, internal = None, False
         size = len(statement.results)
         try:
-            stmt = prepare(statement.tree)
-            bypassed = False
-
+            if statement.tree is None:
+                # SET, SHOW, EXPLAIN, CALL
+                raise Unsupported("a statement that is no query has no tree")
+            stmt = decode(statement.tree)
             columns = Analyzer(Context(), self.catalog).run(stmt).result()
-            if size != len(columns):
-                raise Unsupported(f"{len(columns)} columns inferred, {size} expected")
 
         except (TreeError, Unsupported) as e:
-            columns, bypassed, error = (
-                (ColumnResult(MAYBE_NULL),) * size,
-                isinstance(e, ByPassed),
-                str(e),
-            )
+            columns, error = (ColumnResult(MAYBE_NULL),) * size, str(e)
 
         except Exception as e:  # bug
             logger.warning(
@@ -65,16 +59,14 @@ class Engine:
                 statement.name,
                 exc_info=e,
             )
-            columns, bypassed, error, internal = (
+            columns, error, internal = (
                 (ColumnResult(MAYBE_NULL),) * size,
-                False,
                 repr(e),
                 True,
             )
 
         return Analysis(
             columns=columns,
-            bypassed=bypassed,
             error=error,
             internal=internal,
         )

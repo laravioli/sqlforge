@@ -48,7 +48,6 @@ class ColumnResult:
 @dataclass(frozen=True, slots=True)
 class Analysis:
     columns: tuple[ColumnResult, ...]
-    bypassed: bool
     error: str | None = None
     internal: bool = False
 

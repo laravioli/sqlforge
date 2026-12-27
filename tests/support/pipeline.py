@@ -62,14 +62,14 @@ class Run:
 
     @property
     def status(self) -> str:
-        """pg-error, crash, bypassed, unsupported or ok"""
+        """pg-error, crash, unsupported or ok"""
         if self.pg_error is not None:
             return "pg-error"
         a = self.analysis
         assert a is not None
         if a.internal:
             return "crash"
-        return "bypassed" if a.bypassed else "unsupported" if a.error else "ok"
+        return "unsupported" if a.error else "ok"
 
     @property
     def error(self) -> str:
