@@ -1,5 +1,5 @@
--- a subquery the engine can't analyse (a function in its FROM) is a row of maybe NULL
--- columns, maybe none: the rest of the statement is still read
+-- a subquery over a function in FROM, in an expression: a row of its columns, maybe none;
+-- the rest of the statement is read too
 
 -- name: scalar_subquery_over_function :many
 -- expect: NN ⊤

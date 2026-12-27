@@ -8,8 +8,11 @@ from sqlforge.introspection.structures import Oid
 from sqlforge.tree.enums import CmdType, GroupingSetKind, RTEKind
 from sqlforge.tree.nodes import (
     Expr,
+    FuncExpr,
     JoinExpr,
     Query,
+    RangeTblEntry,
+    RangeTblFunction,
     RangeTblRef,
     SetOperationStmt,
 )
@@ -20,7 +23,7 @@ from .context import Context, Formula, Kind
 from .evaluation import Env, Evaluator, Notebook
 from .exception import Unsupported
 from .structures.relation import Group, Relation, Row, Subquery, Template
-from .structures.value import Opaque
+from .structures.value import Composite, Opaque, Record, lift
 
 logger = logging.getLogger(__name__)
 
@@ -197,6 +200,9 @@ class ScopedAnalyzer:
                     self.ctx.true,
                 ).unstored(rtindex, names)
 
+            case RTEKind.RTE_FUNCTION:
+                return self.functions(rte, env).unstored(rtindex, names)
+
             case RTEKind.RTE_CTE:
                 if rte.self_reference:
                     raise Unsupported("WITH RECURSIVE's self-reference is not read yet")
@@ -217,6 +223,55 @@ class ScopedAnalyzer:
 
             case _:
                 raise Unsupported(f"FROM item of kind {rte.rtekind.name}")
+
+    def functions(self, rte: RangeTblEntry, env: Env) -> Relation:
+        """
+        a function in FROM: its rows (_function), several side by side (ROWS FROM,
+        unnest(a, b)); WITH ORDINALITY's column last, the row's number, never NULL
+        (FunctionNext)
+        """
+        ctx = self.ctx
+        rows = t.rows_from(ctx, [self._function(f, env) for f in rte.functions or ()])
+        if rte.funcordinality:
+            return Relation(ctx, (*rows.columns, Opaque(ctx.false)), rows.invariant)
+        return rows
+
+    def _function(self, f: RangeTblFunction, env: Env) -> Relation:
+        """
+        one function's rows (ExecMakeTableFunctionResult), each column of the type the
+        parser gives it (funccoltypes, the extension's). A set-returning call gives its
+        rows, each column maybe NULL; a strict one gives none when an argument is NULL.
+        Any other expression (a call that returns no set, COALESCE(1, 2), a constant)
+        gives one row, its value; a row type's columns are its fields, a NULL row a row
+        of NULLs
+        """
+        ctx, ev = self.ctx, Evaluator(env)
+        shapes = [self.catalog.shape(oid) for oid in f.funccoltypes or ()]
+        # the parser always sets it (transformRangeFunction)
+        e = cast(Expr, f.funcexpr)
+        if isinstance(e, FuncExpr) and e.funcretset:
+            rows = ctx.true
+            if self.catalog.strict(e.funcid):
+                rows = ~ctx.any(ev.eval(a).null for a in e.args or ())
+            return Relation.from_shapes(ctx, shapes, rows)
+        value = ev.eval(e)
+        if not self.catalog.is_row_type(e):
+            return Relation(ctx, (value,), ctx.true)
+        match value:
+            # a known row type's fields, at their attribute numbers: a dropped one keeps
+            # its place, and nothing reads it
+            case Record(shape=Composite(attnums=attnums)):
+                columns = tuple(
+                    value.field(n) if n in attnums else Opaque(ctx.true)
+                    for n in range(1, len(shapes) + 1)
+                )
+            # a record a call returns has no layout the engine knows: each column maybe
+            # NULL, and NULL where the row is
+            case _:
+                columns = tuple(
+                    lift(value.null | ctx.fresh(Kind.MAYBE), s, ctx) for s in shapes
+                )
+        return Relation(ctx, columns, ctx.true)
 
     def cte(self, name: str) -> Relation:
         template = self._cte_cache.get(name)

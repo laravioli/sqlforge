@@ -22,7 +22,7 @@ from sqlforge.introspection.structures import (
     ViewType,
     Volatility,
 )
-from sqlforge.tree.nodefuncs import BOOL_OID, expr_type
+from sqlforge.tree.nodefuncs import BOOL_OID, RECORD_OID, expr_type
 from sqlforge.tree.nodes import Expr, OpExpr, ScalarArrayOpExpr
 
 from .structures.relation import ViewStore
@@ -149,6 +149,12 @@ class Catalog:
 
             self._shapes[key] = s
         return s
+
+    def is_row_type(self, e: Expr) -> bool:
+        oid = expr_type(e)
+        if oid is None:
+            return False
+        return oid == RECORD_OID or isinstance(self._unwrap_domain(oid), CompositeType)
 
     def domain_not_null(self, oid: Oid) -> bool:
         """whether oid is a domain NOT NULL, its own or a domain's it is over"""
