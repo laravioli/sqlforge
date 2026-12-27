@@ -24,6 +24,7 @@ from sqlforge.introspection.structures import BtreeCmpOp
 from sqlforge.tree.enums import (
     BoolTestType,
     CompareType,
+    FrameOption,
     JsonConstructorType,
     NullTestType,
     ParamKind,
@@ -478,7 +479,8 @@ class Evaluator:
         NULL (count) keeps its answer
         """
         ctx, args = self.ctx, list(e.args or ())
-        holds = self.env.analyzer.frames[e.winref - 1]
+        window = (self.env.analyzer.query.windowClause or ())[e.winref - 1]
+        holds = not FrameOption(window.frameOptions) & _ROW_IN_FRAME
         if e.winagg:
             match self.catalog.window_aggregate(e.winfnoid, len(args)):
                 case AggNull(no_row=False):
@@ -701,3 +703,11 @@ class Evaluator:
 
     def pred(self, e: Expr) -> Boolean:
         return cast(Boolean, self.eval(e))
+
+
+_ROW_IN_FRAME = (
+    FrameOption.START_OFFSET_FOLLOWING
+    | FrameOption.END_OFFSET_PRECEDING
+    | FrameOption.EXCLUDE_CURRENT_ROW
+    | FrameOption.EXCLUDE_GROUP
+)

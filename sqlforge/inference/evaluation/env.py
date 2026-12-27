@@ -14,12 +14,10 @@ from .notebook import Notebook
 
 
 class AnalyzerProtocol(Protocol):
+    query: Query
     ctx: Context
-    notebook: Notebook
     catalog: Catalog
-
-    @property
-    def frames(self) -> tuple[bool, ...]: ...
+    notebook: Notebook
 
     def subquery(self, expr: Query, env: Env) -> Subquery: ...
 

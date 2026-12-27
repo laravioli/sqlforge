@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import logging
-from functools import cached_property, reduce
+from functools import reduce
 from typing import cast
 
 from sqlforge.introspection.structures import Oid
-from sqlforge.tree.enums import CmdType, FrameOption, GroupingSetKind, RTEKind
+from sqlforge.tree.enums import CmdType, GroupingSetKind, RTEKind
 from sqlforge.tree.nodes import (
     Expr,
     JoinExpr,
@@ -232,18 +232,6 @@ class ScopedAnalyzer:
         sub = Subquery(relation, self.ctx.fresh(Kind.EMPTY))
         self.side.append((~sub.empty).implies(relation.invariant))
         return sub
-
-    @cached_property
-    def frames(self):
-        out = (
-            FrameOption.START_OFFSET_FOLLOWING
-            | FrameOption.END_OFFSET_PRECEDING
-            | FrameOption.EXCLUDE_CURRENT_ROW
-            | FrameOption.EXCLUDE_GROUP
-        )
-        return tuple(
-            not FrameOption(w.frameOptions) & out for w in self.query.windowClause or ()
-        )
 
 
 class Analyzer:
