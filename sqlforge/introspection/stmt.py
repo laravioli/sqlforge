@@ -115,6 +115,8 @@ SELECT p.oid AS oid
      , a.aggminitval IS NULL AS minitnull
      , NULLIF(CAST(a.aggmfinalfn AS oid)
             , 0) AS mfinalfn
+     ,     a.aggmfinalmodify = 'r'
+       AND a.aggfinalmodify <> 'r' AS moving_forced
 FROM pg_catalog.pg_proc AS p
      LEFT JOIN pg_catalog.pg_aggregate AS a ON a.aggfnoid = p.oid
 WHERE p.prokind <> 'p'

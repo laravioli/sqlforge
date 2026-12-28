@@ -1,5 +1,6 @@
 from collections.abc import Sequence
 from contextlib import asynccontextmanager
+from functools import cached_property
 from typing import cast
 
 import asyncpg
@@ -7,10 +8,11 @@ from asyncpg.prepared_stmt import PreparedStatement
 from msgspec import convert
 from msgspec.json import Decoder
 
+from sqlforge.config import SUPPORTED_MAJORS
 from sqlforge.errors import IntrospectionError
 from sqlforge.structures import QueryKind, TransformedSQL
-from sqlforge.tree import SUPPORTED_MAJORS
 
+from .builtins import Builtins
 from .stmt import (
     BTREE_COMPARISONS,
     COMPARISON_SUPPORT_FUNCTIONS,
@@ -25,21 +27,25 @@ from .structures import (
     Aggregate,
     ArrayType,
     BaseType,
-    BtreeCmpOp,
-    ComparisonSupportFunction,
+    BtreeOp,
     CompositeType,
     DomainType,
     EnumType,
     Function,
     Oid,
+    PGAggRegister,
     PGAttribute,
+    PGBtreeOpRegister,
     PGData,
+    PGRFnRegister,
+    PGSupportRegister,
     PGTypeRegister,
+    PGWinRegister,
     PreparedSQL,
     PseudoType,
     RangeType,
-    Routine,
     SubscriptableType,
+    SupportRecord,
     TypeKind,
     TypeRecord,
     ViewType,
@@ -56,38 +62,47 @@ _NO_ROWS = (QueryKind.EXEC, QueryKind.EXECMANY)
 
 
 class Fetcher:
-    def __init__(self, conn: asyncpg.Connection):
+    def __init__(self, conn: asyncpg.Connection, major: int):
         self._conn = conn
+        self._major = major
+
+    @cached_property
+    def _builtins(self):
+        return Builtins.load(self._major)
 
     @classmethod
     async def fetch(cls, dsn: str | None, transformed: list[TransformedSQL]):
         async with get_conn(dsn) as conn:
-            fetcher = cls(conn)
+            major = conn.get_server_version().major
+
+            if major not in SUPPORTED_MAJORS:
+                raise IntrospectionError(
+                    f"sqlforge supports versions "
+                    f"{', '.join(map(str, sorted(SUPPORTED_MAJORS)))} (not v{major})"
+                )
+
+            if not await conn.fetchval(TREE_EXTENSION):
+                raise IntrospectionError("missing sqlforge tree extension")
+
+            fetcher = cls(conn, major)
             return await fetcher._fetch(transformed)
 
     async def _fetch(self, transformed: list[TransformedSQL]) -> PGData:
-        major = self._conn.get_server_version().major
-        self._check_version(major)
-        await self._check_extension()
+        prepared = await self._prepare_stmts(transformed)
+        types = await self._build_type_register()
+        fns, aggs, wins = await self._build_routine_registers()
+        ops = await self._build_op_register()
+        supports = await self._build_support_register(fns)
         return PGData(
-            major,
-            prepared=await self._prepare_stmts(transformed),
-            types=await self._fetch_types(),
-            routines=await self._fetch_routines(),
-            btree_cmps=await self._fetch_btree_cmps(),
-            cmp_support_functions=await self._fetch_cmp_support_functions(),
+            self._major,
+            prepared=prepared,
+            types=types,
+            functions=fns,
+            aggregates=aggs,
+            window_functions=wins,
+            btree_ops=ops,
+            supports=supports,
         )
-
-    def _check_version(self, major: int) -> None:
-        if major not in SUPPORTED_MAJORS:
-            versions = ", ".join(map(str, sorted(SUPPORTED_MAJORS)))
-            raise IntrospectionError(
-                f"sqlforge supports versions {versions} (not v{major})"
-            )
-
-    async def _check_extension(self):
-        if not await self._conn.fetchval(TREE_EXTENSION):
-            raise IntrospectionError("missing sqlforge tree extension")
 
     async def _prepare_stmts(self, sqls: list[TransformedSQL]) -> Sequence[PreparedSQL]:
         # this way prepared stmt are not gc'ed, avoiding I/O from asyncpg
@@ -122,114 +137,145 @@ class Fetcher:
         if not stmts:
             return []
 
-        rows = await self._conn.fetch(
+        records = await self._conn.fetch(
             PREPARED_RESULT_TYPES, [stmt.get_name() for stmt in stmts]
         )
-        rows_by_name: dict[str, list[int]] = {
-            r["name"]: r["result_types"] for r in rows
+        records_by_name: dict[str, list[int]] = {
+            r["name"]: r["result_types"] for r in records
         }
-        return [rows_by_name[stmt.get_name()] for stmt in stmts]
+        return [records_by_name[stmt.get_name()] for stmt in stmts]
 
-    async def _fetch_types(self):
-        records = cast(list[TypeRecord], await self._conn.fetch(TYPES))
+    async def _build_type_register(self):
+        records = cast(Sequence[TypeRecord], await self._conn.fetch(TYPES))
         enums = {r["oid"]: r["values"] for r in await self._conn.fetch(TYPE_ENUM)}
-        return _convert_type_records(
+        return self._convert_type_records(
             records,
             enums,
         )
 
-    async def _fetch_routines(self) -> Sequence[Routine]:
-        rows = await self._conn.fetch(ROUTINES)
-        return [_convert_routine_record(r) for r in rows]
-
-    async def _fetch_btree_cmps(self) -> Sequence[BtreeCmpOp]:
-        rows = await self._conn.fetch(BTREE_COMPARISONS)
-        return [convert(r, BtreeCmpOp) for r in rows]
-
-    async def _fetch_cmp_support_functions(
+    async def _build_routine_registers(
         self,
-    ) -> Sequence[ComparisonSupportFunction]:
-        rows = await self._conn.fetch(COMPARISON_SUPPORT_FUNCTIONS)
-        return [convert(r, ComparisonSupportFunction) for r in rows]
+    ) -> tuple[PGRFnRegister, PGAggRegister, PGWinRegister]:
+        records = await self._conn.fetch(ROUTINES)
+        return self._convert_routine_records(records)
 
+    async def _build_op_register(self) -> PGBtreeOpRegister:
+        records = await self._conn.fetch(BTREE_COMPARISONS)
+        return {r["opno"]: convert(r, BtreeOp) for r in records}
 
-def _convert_type_records(
-    recs: list[TypeRecord], enums: dict[Oid, list[str]]
-) -> PGTypeRegister:
+    async def _build_support_register(self, fns: PGRFnRegister) -> PGSupportRegister:
+        supports: PGSupportRegister = {}
+        records = cast(
+            Sequence[SupportRecord],
+            await self._conn.fetch(COMPARISON_SUPPORT_FUNCTIONS),
+        )
 
-    register: PGTypeRegister = {}
+        for r in records:
+            idx = (r["opfamily"], r["lefttype"], r["righttype"])
+            supports[idx] = fns[r["proc"]]
 
-    for rec in recs:
-        kind = TypeKind(rec["kind"].decode())
-        match kind:
-            case TypeKind.BASE:
-                # an array by PostgreSQL's test (IsTrueArrayType), a base type with a
-                # subscript handler of its own (jsonb, point), or a plain one
-                if rec["is_array"]:
-                    cls = ArrayType
-                elif rec["subscript"] is not None:
-                    cls = SubscriptableType
-                else:
-                    cls = BaseType
-                register[rec["oid"]] = cls.convert(rec, kind=kind)
+        return supports
 
-            case TypeKind.COMPOSITE:
-                assert rec["comp_kind"] is not None
-                attributes = (
-                    _ATTR_DECODER.decode(rec["attributes"]) if rec["attributes"] else []
-                )
-                comp_kind = rec["comp_kind"].decode()
+    def _convert_type_records(
+        self, recs: Sequence[TypeRecord], enums: dict[Oid, list[str]]
+    ) -> PGTypeRegister:
 
-                if comp_kind in ["v", "m"]:
-                    register[rec["oid"]] = ViewType.convert(
+        register: PGTypeRegister = {}
+
+        for rec in recs:
+            kind = TypeKind(rec["kind"].decode())
+            match kind:
+                case TypeKind.BASE:
+                    if rec["subscript"] is not None:
+                        cls = ArrayType if rec["is_array"] else SubscriptableType
+                        strict = rec["subscript"] in self._builtins.fetch_strict
+                        register[rec["oid"]] = cls.convert(
+                            rec, kind=kind, fetch_strict=strict
+                        )
+                    else:
+                        register[rec["oid"]] = BaseType.convert(rec, kind=kind)
+
+                case TypeKind.COMPOSITE:
+                    assert rec["comp_kind"] is not None
+                    attributes = (
+                        _ATTR_DECODER.decode(rec["attributes"])
+                        if rec["attributes"]
+                        else []
+                    )
+                    comp_kind = rec["comp_kind"].decode()
+
+                    if comp_kind in ["v", "m"]:
+                        register[rec["oid"]] = ViewType.convert(
+                            rec,
+                            kind=kind,
+                            comp_kind=comp_kind,
+                            attributes=attributes,
+                        )
+                    else:
+                        register[rec["oid"]] = CompositeType.convert(
+                            rec,
+                            kind=kind,
+                            comp_kind=comp_kind,
+                            attributes=attributes,
+                        )
+
+                case TypeKind.DOMAIN:
+                    register[rec["oid"]] = DomainType.convert(
                         rec,
                         kind=kind,
-                        comp_kind=comp_kind,
-                        attributes=attributes,
                     )
-                else:
-                    register[rec["oid"]] = CompositeType.convert(
+
+                case TypeKind.ENUM:
+                    values = enums.get(rec["oid"], [])
+
+                    register[rec["oid"]] = EnumType.convert(
                         rec,
                         kind=kind,
-                        comp_kind=comp_kind,
-                        attributes=attributes,
+                        values=values,
                     )
 
-            case TypeKind.DOMAIN:
-                register[rec["oid"]] = DomainType.convert(
-                    rec,
-                    kind=kind,
-                )
+                case TypeKind.PSEUDO_TYPE:
+                    if rec["is_array"]:
+                        strict = rec["subscript"] in self._builtins.fetch_strict
+                        register[rec["oid"]] = ArrayType.convert(
+                            rec, kind=kind, fetch_strict=strict
+                        )
+                    else:
+                        register[rec["oid"]] = PseudoType.convert(rec, kind=kind)
 
-            case TypeKind.ENUM:
-                values = enums.get(rec["oid"], [])
+                case TypeKind.RANGE | TypeKind.MULTI_RANGE:
+                    register[rec["oid"]] = RangeType.convert(
+                        rec,
+                        kind=kind,
+                    )
 
-                register[rec["oid"]] = EnumType.convert(
-                    rec,
-                    kind=kind,
-                    values=values,
-                )
+        return register
 
-            case TypeKind.PSEUDO_TYPE:
-                register[rec["oid"]] = PseudoType.convert(rec, kind=kind)
+    def _convert_routine_records(
+        self,
+        recs: Sequence[asyncpg.Record],
+    ) -> tuple[PGRFnRegister, PGAggRegister, PGWinRegister]:
 
-            case TypeKind.RANGE | TypeKind.MULTI_RANGE:
-                register[rec["oid"]] = RangeType.convert(
-                    rec,
-                    kind=kind,
-                )
+        fns: PGRFnRegister = {}
+        aggs: PGAggRegister = {}
+        wins: PGWinRegister = {}
 
-    return register
+        for rec in recs:
+            match rec["kind"]:
+                case "a":
+                    aggs[rec["oid"]] = Aggregate.convert(
+                        rec, self._builtins.aggregates.get(rec["oid"])
+                    )
+                case "w":
+                    wins[rec["oid"]] = WindowFunction.convert(
+                        rec, self._builtins.window_functions.get(rec["oid"])
+                    )
+                case _:
+                    fns[rec["oid"]] = Function.convert(
+                        rec, self._builtins.functions.get(rec["oid"])
+                    )
 
-
-def _convert_routine_record(rec: asyncpg.Record) -> Routine:
-    match rec["kind"]:
-        case "a":
-            return convert(rec, Aggregate)
-        case "w":
-            return convert(rec, WindowFunction)
-        case _:
-            return convert(rec, Function)
+        return fns, aggs, wins
 
 
 @asynccontextmanager

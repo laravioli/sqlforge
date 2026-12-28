@@ -423,7 +423,8 @@ try every way to store a NULL).
   volatility, one with none written), a procedure, aggregates over a strict and a non-strict
   transition function, with and without an initial state, one with a final function, one
   whose moving-aggregate implementation starts with no state where its plain one starts
-  from 0 (`moving_sum`); a
+  from 0 (`moving_sum`), the same with its moving implementation forced on every frame
+  (`forced_sum`); a
   composite type `pt` whose comparisons are in two btree families, `lax_ops` (created first)
   with a comparison support function that takes a NULL as equal to any value, and
   `strict_ops` (its default class's) with a strict one;
@@ -586,7 +587,9 @@ for the witnesses on 2026-12-17: 30 random ones witnessed more, they were left o
   operator in two families has one in each (`pt`'s `<`, `lax_ops`' not strict). A type's subscript handler (an array's, jsonb's, point's; none for
   text or a row type), and the class it gives the type: an array by PostgreSQL's test (an
   element type and `array_subscript_handler`), a base type with a handler of its own
-  (`jsonb`, `point`, `name`), or one without. And the server's major version.
+  (`jsonb`, `point`, `name`), or one without; `record[]`, a pseudo-type, is an array by the
+  same test. Whether a subscripted type's handler fetches strictly (arrays, `record[]`,
+  `jsonb`, `point`, `name`). And the server's major version.
 - `test_introspection_builtins.py`: the built-ins files of the server's major
   (`sqlforge/introspection/builtins/`, the generated one and the hand one,
   `tools/README.md`) against the server: every entry a built-in of its table's kind (a

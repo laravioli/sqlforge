@@ -109,7 +109,7 @@ class Notebook:
                 | NullIfExpr(opfuncid=oid)
                 | ScalarArrayOpExpr(opfuncid=oid)
             ):
-                return self._catalog.volatile(oid)
+                return self._catalog.functions[oid].volatile
             # a column, a constant, a CASE: read twice on one row, the same answer
             case _:
                 return False

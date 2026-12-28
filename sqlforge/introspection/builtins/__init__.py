@@ -3,6 +3,37 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 from importlib import import_module
+from typing import Literal
+
+
+@dataclass(frozen=True)
+class Builtins:
+    functions: dict[int, FnNull]
+    aggregates: dict[int, AggNull]
+    window_functions: dict[int, WindowNull]
+    fetch_strict: frozenset[int]
+
+    @classmethod
+    def load(cls, major: int) -> Builtins:
+        generated = import_module(f"{__name__}.pg{major}")
+        hand = import_module(f"{__name__}.pg{major}_hand")
+
+        never: dict[int, FnNull] = dict.fromkeys(
+            generated.NEVER_NULL | {e.oid for e in hand.NEVER_NULL}, "never_null"
+        )
+        functions = never | {e.oid: e.rule for e in hand.NULL_WHEN}
+        return cls(
+            functions=functions,
+            aggregates={e.oid: e.rule for e in hand.AGGREGATES},
+            window_functions=dict.fromkeys(
+                generated.NEVER_NULL_WINDOW_FUNCTIONS, WindowNull.NEVER
+            )
+            | {e.oid: e.rule for e in hand.WINDOW_FUNCTIONS},
+            fetch_strict=frozenset(e.oid for e in hand.FETCH_STRICT),
+        )
+
+
+type FnNull = NullWhen | Literal["never_null"]
 
 
 @dataclass(frozen=True)
@@ -55,27 +86,3 @@ class WindowNull(StrEnum):
     FRAME_ROW = "frame_row"
     PARTITION_ROW = "partition_row"
     ROW_OR_DEFAULT = "row_or_default"
-
-
-@dataclass(frozen=True)
-class Builtins:
-    never_null: frozenset[int]
-    null_when: dict[int, NullWhen]
-    aggregates: dict[int, AggNull]
-    window_functions: dict[int, WindowNull]
-    fetch_strict: frozenset[int]
-
-    @classmethod
-    def load(cls, major: int) -> Builtins:
-        generated = import_module(f"{__name__}.pg{major}")
-        hand = import_module(f"{__name__}.pg{major}_hand")
-        return cls(
-            never_null=generated.NEVER_NULL | {e.oid for e in hand.NEVER_NULL},
-            null_when={e.oid: e.rule for e in hand.NULL_WHEN},
-            aggregates={e.oid: e.rule for e in hand.AGGREGATES},
-            window_functions=dict.fromkeys(
-                generated.NEVER_NULL_WINDOW_FUNCTIONS, WindowNull.NEVER
-            )
-            | {e.oid: e.rule for e in hand.WINDOW_FUNCTIONS},
-            fetch_strict=frozenset(e.oid for e in hand.FETCH_STRICT),
-        )

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from functools import reduce
+from functools import cached_property, reduce
 from typing import cast
 
 from sqlforge.inference.catalog import Catalog
@@ -20,7 +20,6 @@ from sqlforge.inference.structures.value import (
     lift,
 )
 from sqlforge.introspection.builtins import AggNull, WindowNull
-from sqlforge.introspection.structures import BtreeCmpOp
 from sqlforge.tree.enums import (
     BoolTestType,
     CompareType,
@@ -35,26 +34,31 @@ from sqlforge.tree.nodefuncs import BOOL_OID
 from sqlforge.tree.nodes import *
 
 from .env import Env
+from .functions import FEval
 from .notebook import Notebook
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class Evaluator:
     env: Env
     subrow: tuple[Value, ...] = ()
     caseval: Operand | None = None
 
-    @property
+    @cached_property
     def ctx(self):
         return self.env.analyzer.ctx
 
-    @property
+    @cached_property
     def notebook(self) -> Notebook:
         return self.env.analyzer.notebook
 
-    @property
+    @cached_property
     def catalog(self) -> Catalog:
         return self.env.analyzer.catalog
+
+    @cached_property
+    def feval(self):
+        return FEval(self.ctx, self.catalog)
 
     def to_value(self, null: Formula, e: Expr) -> Value:
         return lift(null, self.catalog.shape_of(e), self.ctx)
@@ -175,7 +179,7 @@ class Evaluator:
 
             # -x, ~x, @x
             case OpExpr(opfuncid=fn, args=args):
-                return self._call(fn, [self.eval(a) for a in args or ()], e)
+                return self.feval.call(fn, [self.eval(a) for a in args or ()], e)
 
             # x op ANY|ALL (array), x [NOT] IN (1, 2) (= ANY, <> ALL), x LIKE ANY (array)
             case ScalarArrayOpExpr(args=(left, right)):
@@ -301,7 +305,7 @@ class Evaluator:
             # query's: maybe NULL
             case Aggref(agglevelsup=0, aggfnoid=fn, args=targets):
                 args = [t.expr for t in targets or () if not t.resjunk]
-                match self.catalog.aggregate(fn, len(args)):
+                match self.feval.aggregate_rule(self.catalog.aggregates[fn], len(args)):
                     case None:
                         return self.to_value(ctx.fresh(Kind.MAYBE), e)
                     case AggNull(no_row=False):
@@ -316,7 +320,7 @@ class Evaluator:
             # NULL) is NULL (concat_internal), format('a', VARIADIC NULL) is 'a'
             case FuncExpr(funcretset=False, funcid=fn, args=args):
                 values = [self.eval(a) for a in args or ()]
-                call = self._call(fn, values, e)
+                call = self.feval.call(fn, values, e)
                 if e.funcvariadic:
                     call = call.null_when(values[-1].null & ctx.fresh(Kind.MAYBE))
                 return call
@@ -417,34 +421,6 @@ class Evaluator:
         )
         return Record(t, ctx.false, tuple(cols))
 
-    def _call(self, funcid: Oid, args: Sequence[Value], e: Expr) -> Value:
-        """
-        a call of function funcid, as the executor makes it (ExecInitFunc): a strict
-        one isn't called when an argument is NULL, and the call is NULL
-        (EEOP_FUNCEXPR_STRICT); called, its NULL is its own (_called)
-        """
-        ctx = self.ctx
-        skipped = ctx.false
-        if self.catalog.strict(funcid):
-            skipped = ctx.any(a.null for a in args)
-        return self.to_value(skipped | self._called(funcid, args), e)
-
-    def _called(self, funcid: Oid, args: Sequence[Value]) -> Formula:
-        """
-        the NULL a function returns once called: never (int4pl, lower), or exactly as
-        some arguments are (concat_ws(sep, ...) when sep is), as the built-ins file
-        says; else maybe: its C code may return NULL from values (to_char on
-        'infinity'), and a user's function may do anything
-        """
-        ctx = self.ctx
-        if self.catalog.never_null(funcid):
-            return ctx.false
-        rule = self.catalog.null_when(funcid)
-        if rule is None:
-            return ctx.fresh(Kind.MAYBE)
-        picked = [args[i].null for i in rule.args]
-        return ctx.all(picked) if rule.all else ctx.any(picked)
-
     def _binary(self, e: OpExpr | ScalarArrayOpExpr, l: Operand, r: Operand) -> Value:
         """
         l op r, a call of the operator's function (_call): a + b, a LIKE b, b1 = b2 on
@@ -453,44 +429,28 @@ class Evaluator:
         as its function's strictness says (a user's btree family may hold one that
         isn't strict)
         """
-        if not self.catalog.is_btree_cmp_op(e):
-            return self._call(e.opfuncid, [l.value, r.value], e)
+        if e.opno not in self.catalog.btree_ops:
+            return self.feval.call(e.opfuncid, [l.value, r.value], e)
         return self._compare(
-            e.opno, e.inputcollid, l, r, on_null=self._on_null(e.opfuncid)
+            e.opno,
+            e.inputcollid,
+            l,
+            r,
+            on_null=cast(Boolean, self.feval.call(e.opfuncid, [l.value, r.value], e)),
         )
 
-    def _on_null(self, funcid: Oid) -> Boolean:
-        """
-        what a boolean call of funcid gives where an argument is NULL: NULL for a
-        strict function, which isn't called, and anything for one that is
-        (EEOP_FUNCEXPR_STRICT, ExecEvalScalarArrayOp, EEOP_ROWCOMPARE_STEP)
-        """
-        if self.catalog.strict(funcid):
-            return Boolean(self.ctx.false, self.ctx.false)
-        return Boolean.fresh(self.ctx)
-
     def _window(self, e: WindowFunc) -> Value:
-        """
-        a window function, by its C code (the built-ins file): row_number() never NULL,
-        first_value(x) x on the frame's first row, ntile(n) NULL when n is, lag(x, n,
-        d) x on another row or d. An aggregate over a window is one over its frame
-        (eval_windowaggregates): when the frame holds the current row, that row stands
-        for it, as for a group (H.60); else the frame may be empty, and only one never
-        NULL (count) keeps its answer
-        """
         ctx, args = self.ctx, list(e.args or ())
         window = (self.env.analyzer.query.windowClause or ())[e.winref - 1]
-        holds = not FrameOption(window.frameOptions) & _ROW_IN_FRAME
-        if e.winagg:
-            match self.catalog.window_aggregate(e.winfnoid, len(args)):
-                case AggNull(no_row=False):
-                    return self.to_value(ctx.false, e)
-                case AggNull(no_values=values) if holds:
-                    return self.to_value(self._no_value(e, args, values), e)
-            return self.to_value(ctx.fresh(Kind.MAYBE), e)
-        match self.catalog.window_function(e.winfnoid):
-            case WindowNull.NEVER:
+        frame = FrameOption(window.frameOptions)
+        holds = not frame & _ROW_IN_FRAME
+        match self.feval.window_rule(e, frame):
+            # count over a frame, row_number: never NULL
+            case AggNull(no_row=False) | WindowNull.NEVER:
                 return self.to_value(ctx.false, e)
+            # an aggregate over a frame that holds the current row: as over a group
+            case AggNull(no_values=values) if holds:
+                return self.to_value(self._no_value(e, args, values), e)
             case WindowNull.FRAME_ROW if holds:
                 return self.to_value(self._on_some_row(args[0]), e)
             case WindowNull.PARTITION_ROW:
@@ -501,8 +461,8 @@ class Evaluator:
                 elsewhere = self.eval(d).null | self._on_some_row(x)
                 null = self.eval(n).null | (elsewhere & ctx.fresh(Kind.MAYBE))
                 return self.to_value(null, e)
-            # no rule (lag(x), nth_value, a user's), or a frame that may not hold
-            # the current row: maybe NULL
+            # no rule (lag(x), nth_value, stddev, a user's), or a frame that may not
+            # hold the current row: maybe NULL
             case _:
                 return self.to_value(ctx.fresh(Kind.MAYBE), e)
 
@@ -543,7 +503,7 @@ class Evaluator:
         its family's order. Any other operator is unknown, NULL too: a user's = need
         be neither strict nor reflexive (H.65)
         """
-        cmp = self.catalog.btree_cmp_op(opno)
+        cmp = self.catalog.btree_ops.get(opno)
         if cmp is None:
             on_value = Boolean.fresh(self.ctx)
         else:
@@ -598,12 +558,13 @@ class Evaluator:
         empty, element = ctx.fresh(Kind.EMPTY), ctx.fresh(Kind.MAYBE)
         # the unseen element against x: true or false on two values for a btree
         # comparison, else unknown
-        if self.catalog.is_btree_cmp_op(e):
+        if e.opno in self.catalog.btree_ops:
             values = Boolean.binary(ctx.fresh(Kind.TRUTH))
         else:
             values = Boolean.fresh(ctx)
 
-        one = self._on_null(e.opfuncid).ite(x.null | element, values)
+        one = cast(Boolean, self.feval.call(e.opfuncid, [x.value, Opaque(element)], e))
+        one = one.ite(x.null | element, values)
         return none.ite(empty, one).null_when(array.null)
 
     def _row_compare(self, e: RowCompareExpr) -> Boolean:
@@ -627,7 +588,7 @@ class Evaluator:
         )
         for opno, family, coll, left, right in reversed(list(pairs)):
             # a row comparison's operators are btree comparisons (make_row_comparison_op)
-            c = cast(BtreeCmpOp, self.catalog.btree_cmp_op(opno))
+            c = self.catalog.btree_ops[opno]
             l, r = self.to_operand(left), self.to_operand(right)
             order = (c.opfamily, coll)
             equal = self.notebook.compare(order, CompareType.COMPARE_EQ, l.key, r.key)
@@ -640,8 +601,9 @@ class Evaluator:
             )
             # on a NULL side, by its strictness (lax_ops' takes a NULL as equal). The
             # operator's types are the same in every family that holds it
-            support = self.catalog.cmp_support_fn(family, c.lefttype, c.righttype)
-            rest = self._on_null(support).ite(l.null | r.null, on_values)
+            support = self.catalog.supports[family, c.lefttype, c.righttype].oid
+            nulls = cast(Boolean, self.feval.call(support, [l.value, r.value], e))
+            rest = nulls.ite(l.null | r.null, on_values)
 
         return rest
 
@@ -700,6 +662,16 @@ class Evaluator:
         for test, then in reversed(whens):
             result = ite(test, then, result)
         return result
+
+    def gives_rows(self, e: Expr):
+        """does the expression return rows (set-returning fn)"""
+        match e:
+            case FuncExpr(funcretset=True, funcid=fn, args=args) if (
+                self.catalog.functions[fn].strict
+            ):
+                return ~self.ctx.any(self.eval(a).null for a in args or ())
+            case _:
+                return self.ctx.true
 
     def pred(self, e: Expr) -> Boolean:
         return cast(Boolean, self.eval(e))

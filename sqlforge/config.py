@@ -6,7 +6,9 @@ from msgspec.structs import replace
 
 from .errors import ConfigError
 
+SUPPORTED_MAJORS = frozenset({18})
 _CONFIG_LOOKUP = ["sqlforge.toml", "pyproject.toml"]
+
 
 type Format = Literal["dataclass", "msgspec", "pydantic"]
 

@@ -85,3 +85,9 @@ SELECT t.arr[1], t.arr[NULL::int] FROM pz.t t;
 -- note: jsonb fetches strictly: j['k'] is NULL when j is
 -- witness: INSERT INTO pz.t (id, c, s2, g, rn, j) VALUES (1, 1, 'x', true, ROW(1, 'y')::pz.pr, '{"k": 1}')
 SELECT t.j FROM pz.t t WHERE t.j['k'] IS NOT NULL;
+
+-- name: record_array_subscript_filter :many
+-- expect: NN
+-- note: record[] is a pseudo-type, but an array by PostgreSQL's test (IsTrueArrayType): it fetches strictly. array_agg over no row is NULL, and a NULL array gives a NULL a[1], which the filter rejects
+-- witness: INSERT INTO pz.t (id, c, s2, g, rn) VALUES (1, 1, 'x', true, ROW(1, 'y')::pz.pr)
+SELECT s.a FROM (SELECT array_agg(ROW(t.id, t.s2)) AS a FROM pz.t t) s WHERE s.a[1] IS NOT NULL;

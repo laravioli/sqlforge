@@ -822,7 +822,7 @@ class RTEPermissionInfo(Node, frozen=True):
 
 
 class RangeTblFunction(Node, frozen=True):
-    """one function of an RTE_FUNCTION: `FROM f(x)`, `FROM ROWS FROM (f(x), g(y))`"""
+    """one function in FROM, funccoltypes filled by the extension"""
 
     funcexpr: Expr | None
     funccolcount: int

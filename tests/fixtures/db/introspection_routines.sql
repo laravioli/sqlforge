@@ -30,6 +30,13 @@ CREATE AGGREGATE intro_fn.moving_sum(int) (
     SFUNC = int4pl, STYPE = int, INITCOND = '0',
     MSFUNC = int4pl, MINVFUNC = int4mi, MSTYPE = int
 );
+-- the same, but its moving implementation runs on every frame: a final function that
+-- may write its state (FINALFUNC_MODIFY, none written) and a moving one that doesn't
+-- force it (initialize_peragg's "decision forced by safety")
+CREATE AGGREGATE intro_fn.forced_sum(int) (
+    SFUNC = int4pl, STYPE = int, INITCOND = '0', FINALFUNC_MODIFY = READ_WRITE,
+    MSFUNC = int4pl, MINVFUNC = int4mi, MSTYPE = int, MFINALFUNC_MODIFY = READ_ONLY
+);
 -- pt's comparisons are in lax_ops (created first: the lower OID, the family a row
 -- comparison of pt reads and the engine files them under) and in strict_ops (its default
 -- class's). lax_ops' comparison support function takes a NULL as equal to any value;

@@ -59,11 +59,17 @@ FROM pz.t t;
 
 -- name: moving_aggregate :many
 -- expect: ⊤ NN
--- note: moving_sum's plain implementation starts from 0, its moving one from no state; a frame whose head moves runs the moving one (initialize_peragg): NULL when the frame's a are all NULL. A frame from UNBOUNDED PRECEDING runs the plain one: 0. The engine doesn't follow that choice: two implementations that disagree are unknown over any frame
+-- note: moving_sum's plain implementation starts from 0, its moving one from no state; a frame whose head moves runs the moving one (initialize_peragg): NULL when the frame's a are all NULL. A frame from UNBOUNDED PRECEDING runs the plain one: 0. The engine follows that choice: the first frame may run either, and the two disagree (unknown); the second runs the plain one
 -- witness: INSERT INTO pz.t (id, c, s2, g, rn) VALUES (1, 1, 'x', true, ROW(1, 'y')::pz.pr)
 SELECT intro_fn.moving_sum(t.a) OVER (ORDER BY t.id ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING),
        intro_fn.moving_sum(t.a) OVER (ORDER BY t.id ROWS UNBOUNDED PRECEDING)
 FROM pz.t t;
+
+-- name: moving_forced :many
+-- expect: ⊤
+-- note: forced_sum is moving_sum whose moving implementation is forced (FINALFUNC_MODIFY = READ_WRITE, MFINALFUNC_MODIFY = READ_ONLY): initialize_peragg runs it on every frame, from UNBOUNDED PRECEDING too, so the first row is NULL when its a is. Read by the plain implementation, it would never be NULL
+-- witness: INSERT INTO pz.t (id, c, s2, g, rn) VALUES (1, 1, 'x', true, ROW(1, 'y')::pz.pr)
+SELECT intro_fn.forced_sum(t.a) OVER (ORDER BY t.id ROWS UNBOUNDED PRECEDING) FROM pz.t t;
 
 -- name: lag_lead :many
 -- expect: ⊤ NN ⊤ NN

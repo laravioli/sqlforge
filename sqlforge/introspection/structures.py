@@ -6,6 +6,7 @@ from enum import StrEnum
 from functools import cached_property
 from typing import TypedDict
 
+from asyncpg import Record
 from asyncpg.prepared_stmt import PreparedStatement
 from msgspec import Struct, convert
 from msgspec.structs import replace
@@ -13,8 +14,15 @@ from msgspec.structs import replace
 from sqlforge.structures import TransformedSQL
 from sqlforge.tree.enums import CompareType
 
+from .builtins import AggNull, FnNull, WindowNull
+
 type Oid = int
 type PGTypeRegister = dict[Oid, PGType]
+type PGRFnRegister = dict[Oid, Function]
+type PGAggRegister = dict[Oid, Aggregate]
+type PGWinRegister = dict[Oid, WindowFunction]
+type PGBtreeOpRegister = dict[Oid, BtreeOp]
+type PGSupportRegister = dict[tuple[Oid, Oid, Oid], Function]
 
 
 @dataclass(frozen=True)
@@ -22,9 +30,11 @@ class PGData:
     major: int
     prepared: Sequence[PreparedSQL]
     types: PGTypeRegister
-    routines: Sequence[Routine]
-    btree_cmps: Sequence[BtreeCmpOp]
-    cmp_support_functions: Sequence[ComparisonSupportFunction]
+    functions: PGRFnRegister
+    aggregates: PGAggRegister
+    window_functions: PGWinRegister
+    btree_ops: PGBtreeOpRegister
+    supports: PGSupportRegister
 
 
 class TypeRecord(TypedDict):
@@ -95,6 +105,7 @@ class BaseType(PGType):
 
 class SubscriptableType(BaseType):
     subscript: Oid
+    fetch_strict: bool
 
 
 class PseudoType(PGType):
@@ -135,32 +146,40 @@ class EnumType(PGType):
     values: list[str]
 
 
-class Function(Struct, frozen=True):
+class PGRoutine(Struct, frozen=True):
     oid: Oid
+    volatility: Volatility
+
+    @property
+    def volatile(self):
+        return self.volatility is Volatility.VOLATILE
+
+    @classmethod
+    def convert[T: FnNull | AggNull | WindowNull](cls, rec: Record, rtn: T | None):
+        return convert(dict(rec) | {"return_null": rtn}, cls)
+
+
+class Function(PGRoutine, frozen=True):
     strict: bool
-    volatility: Volatility
+    return_null: FnNull | None
 
 
-class Aggregate(Struct, frozen=True):
-    oid: Oid
-    volatility: Volatility
+class Aggregate(PGRoutine, frozen=True):
     transfn: Oid
     initnull: bool
     finalfn: Oid | None
     mtransfn: Oid | None
     minitnull: bool
     mfinalfn: Oid | None
+    moving_forced: bool
+    return_null: AggNull | None
 
 
-class WindowFunction(Struct, frozen=True):
-    oid: Oid
-    volatility: Volatility
+class WindowFunction(PGRoutine, frozen=True):
+    return_null: WindowNull | None
 
 
-type Routine = Function | Aggregate | WindowFunction
-
-
-class BtreeCmpOp(Struct, frozen=True):
+class BtreeOp(Struct, frozen=True):
     opno: Oid
     opfamily: Oid  # smallest oid if several families
     cmptype: CompareType
@@ -168,7 +187,7 @@ class BtreeCmpOp(Struct, frozen=True):
     righttype: Oid
 
 
-class ComparisonSupportFunction(Struct, frozen=True):
+class SupportRecord(TypedDict):
     opfamily: Oid
     lefttype: Oid
     righttype: Oid

@@ -17,8 +17,8 @@ import pytest
 from fuzzer import values
 from support.suite import Suite
 
+from sqlforge.config import SUPPORTED_MAJORS
 from sqlforge.introspection.builtins import Builtins, NullWhen
-from sqlforge.tree import SUPPORTED_MAJORS
 
 # calls per function, of edge values drawn by the suite's seed
 SAMPLES = 4
@@ -55,6 +55,16 @@ def procs(suite: Suite) -> dict[int, Proc]:
     return {r[0]: Proc(*r[1:]) for r in rows}
 
 
+def never_null(builtins: Builtins) -> set[int]:
+    """the functions the files read never NULL"""
+    return {o for o, rule in builtins.functions.items() if rule == "never_null"}
+
+
+def null_when(builtins: Builtins) -> dict[int, NullWhen]:
+    """the functions the hand file reads NULL as some of their arguments are"""
+    return {o: r for o, r in builtins.functions.items() if isinstance(r, NullWhen)}
+
+
 def test_every_supported_major_has_a_file() -> None:
     """a major sqlforge reads has its file"""
     for major in SUPPORTED_MAJORS:
@@ -69,10 +79,11 @@ def test_entries_are_builtins_of_their_kind(
     handlers = {
         r[0] for r in suite.db.fetch("SELECT DISTINCT typsubscript::oid FROM pg_type")
     }
-    assert {procs[o].kind for o in builtins.never_null} == {"f"}
+    assert {procs[o].kind for o in never_null(builtins)} == {"f"}
     # no query gives an internal value to a function: such claims were never read
-    assert not [o for o in builtins.never_null if "internal" in procs[o].args]
-    assert all(procs[o].kind == "f" and not procs[o].strict for o in builtins.null_when)
+    assert not [o for o in never_null(builtins) if "internal" in procs[o].args]
+    when = null_when(builtins)
+    assert all(procs[o].kind == "f" and not procs[o].strict for o in when)
     assert {procs[o].kind for o in builtins.aggregates} == {"a"}
     assert {procs[o].kind for o in builtins.window_functions} == {"w"}
     assert builtins.fetch_strict <= handlers
@@ -108,7 +119,7 @@ def test_maybe_null_left_out(major: int, builtins: Builtins) -> None:
     hand = import_module(f"sqlforge.introspection.builtins.pg{major}_hand")
     maybe = {e.oid for e in hand.MAYBE_NULL}
     assert maybe
-    assert not maybe & (builtins.never_null | builtins.window_functions.keys())
+    assert not maybe & (never_null(builtins) | builtins.window_functions.keys())
 
 
 def test_no_aggregate_from_both(suite: Suite, builtins: Builtins) -> None:
@@ -118,8 +129,9 @@ def test_no_aggregate_from_both(suite: Suite, builtins: Builtins) -> None:
         "SELECT a.aggfnoid::oid, a.aggfinalfn::oid, a.aggtransfn::oid, p.proisstrict"
         " FROM pg_aggregate a JOIN pg_proc p ON p.oid = a.aggtransfn"
     )
+    never = never_null(builtins)
     for oid, finalfn, transfn, strict in rows:
-        decided = finalfn == 0 and strict and transfn in builtins.never_null
+        decided = finalfn == 0 and strict and transfn in never
         assert not (decided and oid in builtins.aggregates), oid
 
 
@@ -179,7 +191,7 @@ def test_never_null_on_edge_values(
     """a function the files say is never NULL returns no NULL on values"""
     rng = random.Random(f"builtins:{suite.seed}")
     wrong = []
-    for oid in sorted(builtins.never_null):
+    for oid in sorted(never_null(builtins)):
         if not _callable(procs[oid]):
             continue
         for call, _ in _calls(suite, oid, procs[oid], rng, nulls=False):
@@ -194,7 +206,7 @@ def test_null_when_on_edge_values(
     """a function the hand file reads by its arguments' NULLs is NULL as they say"""
     rng = random.Random(f"builtins_null_when:{suite.seed}")
     wrong = []
-    for oid, rule in sorted(builtins.null_when.items()):
+    for oid, rule in sorted(null_when(builtins).items()):
         if not _callable(procs[oid]):
             continue
         for call, isnull in _calls(suite, oid, procs[oid], rng, nulls=True):
