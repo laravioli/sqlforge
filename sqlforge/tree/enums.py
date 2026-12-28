@@ -164,6 +164,13 @@ class FrameOption(IntFlag):
     EXCLUDE_TIES = 0x20000
 
 
+class TableFuncType(IntEnum):
+    """the table function of an RTE_TABLEFUNC (primnodes.h)"""
+
+    TFT_XMLTABLE = 0
+    TFT_JSON_TABLE = 1
+
+
 class JsonConstructorType(IntEnum):
     """what a JSON constructor builds (JsonConstructorExpr.type)"""
 

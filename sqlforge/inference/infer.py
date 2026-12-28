@@ -13,6 +13,7 @@ from sqlforge.tree.nodes import (
     RangeTblEntry,
     RangeTblRef,
     SetOperationStmt,
+    TableFunc,
 )
 
 from . import transfer as t
@@ -201,6 +202,9 @@ class ScopedAnalyzer:
             case RTEKind.RTE_FUNCTION:
                 return self.functions(rte, env).unstored(rtindex, names)
 
+            case RTEKind.RTE_TABLEFUNC if rte.tablefunc is not None:
+                return self.table_function(rte.tablefunc, env).unstored(rtindex, names)
+
             case RTEKind.RTE_CTE:
                 if rte.self_reference:
                     raise Unsupported("WITH RECURSIVE's self-reference is not read yet")
@@ -233,6 +237,11 @@ class ScopedAnalyzer:
         if rte.funcordinality:
             return Relation(ctx, (*rows.columns, Opaque(ctx.false)), rows.invariant)
         return rows
+
+    def table_function(self, tf: TableFunc, env: Env) -> Relation:
+        """XMLTABLE, JSON_TABLE"""
+        ev = Evaluator(env)
+        return Relation(self.ctx, ev.table_columns(tf), ev.gives_rows(tf))
 
     def cte(self, name: str) -> Relation:
         template = self._cte_cache.get(name)

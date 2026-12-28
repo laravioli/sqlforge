@@ -106,7 +106,7 @@ class TableFunc(Node, frozen=True):
     colcollations: tuple[Oid, ...] | None
     colexprs: tuple[Expr | None, ...] | None
     coldefexprs: tuple[Expr | None, ...] | None
-    colvalexprs: tuple[Expr, ...] | None
+    colvalexprs: tuple[Expr | None, ...] | None
     passingvalexprs: tuple[Expr, ...] | None
     notnulls: frozenset[int]
     plan: JsonTablePlan | None  # a JSON_TABLE's, an XMLTABLE has none

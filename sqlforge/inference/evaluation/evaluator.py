@@ -377,6 +377,15 @@ class Evaluator:
             case JsonIsPredicate(expr=this) if this is not None:
                 return self.to_value(self.eval(this).null, e)
 
+            # JSON_VALUE(x, path), JSON_QUERY, JSON_EXISTS, a JSON_TABLE's document: NULL
+            # when x or the path is (ExecInitJsonExpr's jumps to its NULL); else its ON
+            # EMPTY and ON ERROR behaviours decide, maybe NULL (H.84)
+            case JsonExpr(formatted_expr=this, path_spec=path) if (
+                this is not None and path is not None
+            ):
+                null = self.eval(this).null | self.eval(path).null
+                return self.to_value(null | ctx.fresh(Kind.MAYBE), e)
+
             case WindowFunc():
                 return self._window(e)
 
@@ -663,15 +672,28 @@ class Evaluator:
             result = ite(test, then, result)
         return result
 
-    def gives_rows(self, e: Expr):
+    def gives_rows(self, e: Expr | TableFunc):
         """does the expression return rows (set-returning fn)"""
         match e:
             case FuncExpr(funcretset=True, funcid=fn, args=args) if (
                 self.catalog.functions[fn].strict
             ):
                 return ~self.ctx.any(self.eval(a).null for a in args or ())
+            case TableFunc(docexpr=doc) if doc is not None:
+                return ~self.eval(doc).null
             case _:
                 return self.ctx.true
+
+    def table_columns(self, tf: TableFunc) -> tuple[Value, ...]:
+        ctx, never = self.ctx, {tf.ordinalitycol, *tf.notnulls}
+        defaults = dict(enumerate(tf.coldefexprs or ()))
+        columns = []
+        for i, oid in enumerate(tf.coltypes or ()):
+            null = ctx.false if i in never else ctx.fresh(Kind.MAYBE)
+            if (default := defaults.get(i)) is not None:
+                null &= self.eval(default).null
+            columns.append(lift(null, self.catalog.shape(oid), ctx))
+        return tuple(columns)
 
     def pred(self, e: Expr) -> Boolean:
         return cast(Boolean, self.eval(e))

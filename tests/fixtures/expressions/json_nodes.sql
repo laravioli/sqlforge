@@ -39,3 +39,15 @@ SELECT t.s2 IS JSON, t.s IS JSON, t.j IS JSON OBJECT, NULL::text IS JSON FROM pz
 -- note: a row the filter keeps has s: IS JSON is NULL on a NULL s, and the filter drops it
 -- witness: INSERT INTO pz.t (id, c, s2, g, rn, s) VALUES (1, 1, 'x', true, ROW(1, 'y')::pz.pr, '{"k": 1}')
 SELECT t.s FROM pz.t t WHERE t.s IS JSON;
+
+-- name: json_value_inputs :many
+-- expect: NUL ⊤ NUL
+-- note: JSON_VALUE, JSON_EXISTS on a NULL input are NULL (ExecInitJsonExpr's jumps); on a value, ON EMPTY gives NULL for a missing key
+-- witness: INSERT INTO pz.t (id, c, s2, g, rn, j) VALUES (1, 1, 'x', true, ROW(1, 'y')::pz.pr, '{"a": 1}')
+SELECT JSON_VALUE(CAST(NULL AS jsonb), '$.a'), JSON_VALUE(t.j, '$.a'), JSON_EXISTS(CAST(NULL AS jsonb), '$') FROM pz.t t;
+
+-- name: json_value_filter :many
+-- expect: NN
+-- note: a row the filter keeps has j: JSON_VALUE is NULL on a NULL j
+-- witness: INSERT INTO pz.t (id, c, s2, g, rn, j) VALUES (1, 1, 'x', true, ROW(1, 'y')::pz.pr, '{"a": 1}')
+SELECT t.j FROM pz.t t WHERE JSON_VALUE(t.j, '$.a') IS NOT NULL;
