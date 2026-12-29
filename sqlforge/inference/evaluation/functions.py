@@ -40,20 +40,29 @@ class FEval:
             case NullWhen() as rule:
                 picked = [args[i].null for i in rule.args]
                 called = ctx.all(picked) if rule.all else ctx.any(picked)
+            # no rule: maybe NULL (a set-returning function's rule is result_set's)
+            case _:
+                called = ctx.fresh(Kind.MAYBE)
+        return lift(skipped | called, shape, ctx)
+
+    def retset_call(self, funcid: Oid, e: Expr) -> Value:
+        ctx = self.ctx
+        shape = self.catalog.shape_of(e)
+        match self.catalog.functions[funcid].return_null:
             case RowsNull(never=never) if never and isinstance(shape, Composite):
                 return Record(
                     shape,
-                    skipped,
+                    ctx.false,
                     tuple(
                         lift(ctx.false if i in never else ctx.fresh(Kind.MAYBE), s, ctx)
                         for i, (_, s) in enumerate(shape.fields)
                     ),
                 )
             case RowsNull(never=never):
-                called = ctx.false if never else ctx.fresh(Kind.MAYBE)
-            case None:
-                called = ctx.fresh(Kind.MAYBE)
-        return lift(skipped | called, shape, ctx)
+                return lift(ctx.false if never else ctx.fresh(Kind.MAYBE), shape, ctx)
+            # no rule, a user's function: maybe NULL
+            case _:
+                return lift(ctx.fresh(Kind.MAYBE), shape, ctx)
 
     def split(self, f: RangeTblFunction, value: Value) -> tuple[Value, ...]:
         ctx = self.ctx

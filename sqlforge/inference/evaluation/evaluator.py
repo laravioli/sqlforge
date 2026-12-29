@@ -301,12 +301,17 @@ class Evaluator:
             case Aggref(agglevelsup=0):
                 return self.notebook.aggregate(e, lambda: self._aggregate(e))
 
-            # a call (FEval.call): lower(s), -x, a cast that runs a function (x::bigint
-            # is int8(x)), a set-returning call. Several set-returning calls in the
-            # select list run side by side, one that has run out NULL while another has
-            # a row (ExecProjectSRF); which rows come out: ScopedAnalyzer._project
-            case FuncExpr(funcid=fn, args=args) | OpExpr(opfuncid=fn, args=args):
-                call = self.feval.call(fn, [self.eval(a) for a in args or ()], e)
+            # a set-returning call: its value on each row it gives (FEval.result_set).
+            # Its arguments aren't read here: a strict one isn't called on a NULL
+            # argument and gives no row (ExecMakeFunctionResultSet), so they decide its
+            # rows only (gives_rows). Several in the select list run side by side, one
+            # that has run out NULL while another has a row (ExecProjectSRF), one never
+            # called too; which rows come out: ScopedAnalyzer._project
+            case (
+                FuncExpr(funcretset=True, funcid=fn)
+                | OpExpr(opretset=True, opfuncid=fn)
+            ):
+                call = self.feval.retset_call(fn, e)
                 # this very call, by identity: set_returning holds the select list's and
                 # the GROUP BY keys' own nodes (walk yields them, decode builds one node
                 # for each occurrence, and the engine never rebuilds one), so FROM's
@@ -317,6 +322,11 @@ class Evaluator:
                 if len(calls) > 1 and any(c is e for c in calls):
                     call = call.null_when(ctx.fresh(Kind.MAYBE))
                 return call
+
+            # a call (FEval.call): lower(s), -x, a cast that runs a function (x::bigint
+            # is int8(x))
+            case FuncExpr(funcid=fn, args=args) | OpExpr(opfuncid=fn, args=args):
+                return self.feval.call(fn, [self.eval(a) for a in args or ()], e)
 
             # f(x => 1)'s argument: its value, which the planner puts in its place
             case NamedArgExpr(arg=this):
@@ -682,7 +692,9 @@ class Evaluator:
         """does the expression return rows (set-returning fn)"""
         match e:
             # a strict function skips its call on a NULL argument: an empty set
-            # (ExecMakeFunctionResultSet). An operator runs its function, opfuncid
+            # (ExecMakeFunctionResultSet). The one place the call's arguments are read:
+            # its value doesn't depend on them (FEval.result_set). An operator runs its
+            # function, opfuncid
             case (
                 FuncExpr(funcretset=True, funcid=fn, args=args)
                 | OpExpr(opretset=True, opfuncid=fn, args=args)
