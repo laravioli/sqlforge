@@ -300,20 +300,11 @@ class Evaluator:
             ):
                 return self.to_value(ctx.false, e)
 
-            # an aggregate over its group's rows, the row read here standing for one of
-            # them (H.60): NULL when the group has none, or when no row of it brings a
-            # value (_no_value). An outer query's aggregate (agglevelsup) is that
-            # query's: maybe NULL
-            case Aggref(agglevelsup=0, aggfnoid=fn, args=targets):
-                args = [t.expr for t in targets or () if not t.resjunk]
-                match self.feval.aggregate_rule(self.catalog.aggregates[fn], len(args)):
-                    case None:
-                        return self.to_value(ctx.fresh(Kind.MAYBE), e)
-                    case AggNull(no_row=False):
-                        return self.to_value(ctx.false, e)
-                    case AggNull(no_values=values):
-                        none = self._no_value(e, args, values)
-                        return self.to_value(cast(Group, self.env.row).empty | none, e)
+            # an aggregate over its group's rows (_aggregate), one value for each group
+            # however many times it is read (Notebook.aggregate). An outer query's
+            # aggregate (agglevelsup) is that query's: maybe NULL
+            case Aggref(agglevelsup=0):
+                return self.notebook.aggregate(e, lambda: self._aggregate(e))
 
             # a call, as an operator's (_call): lower(s), a cast that runs a function too
             # (x::bigint is int8(x), x::numeric numeric(x)). A VARIADIC array written as
@@ -462,6 +453,23 @@ class Evaluator:
             r,
             on_null=cast(Boolean, self.feval.call(e.opfuncid, [l.value, r.value], e)),
         )
+
+    def _aggregate(self, e: Aggref) -> Value:
+        """
+        an aggregate over its group's rows, the row read here standing for one of them
+        (H.60): NULL when the group has none, or when no row of it brings a value
+        (_no_value)
+        """
+        ctx = self.ctx
+        args = [t.expr for t in e.args or () if not t.resjunk]
+        match self.feval.aggregate_rule(self.catalog.aggregates[e.aggfnoid], len(args)):
+            case None:
+                return self.to_value(ctx.fresh(Kind.MAYBE), e)
+            case AggNull(no_row=False):
+                return self.to_value(ctx.false, e)
+            case AggNull(no_values=values):
+                none = self._no_value(e, args, values)
+                return self.to_value(cast(Group, self.env.row).empty | none, e)
 
     def _window(self, e: WindowFunc) -> Value:
         ctx, args = self.ctx, list(e.args or ())

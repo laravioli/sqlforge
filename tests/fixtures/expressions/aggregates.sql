@@ -108,3 +108,16 @@ SELECT intro_fn.sum_from_zero(t.a), intro_fn.largest(t.c) FROM pz.t t;
 -- witness: INSERT INTO store.users (id, email, name) VALUES (1, 'a@b.c', 'a'); INSERT INTO store.orders (id, user_id) VALUES (1, 1); INSERT INTO store.products (id, sku, title, price) VALUES (1, 's', 't', 1); INSERT INTO store.order_items (order_id, product_id, qty, unit_price) VALUES (1, 1, 1, 1)
 SELECT o.user_id, max(o.placed_at), count(*), avg(oi.qty)
 FROM store.orders o JOIN store.order_items oi ON oi.order_id = o.id GROUP BY o.user_id;
+
+-- name: read_twice_case :many
+-- expect: NN
+-- note: the two max(t.a) are one aggregate, computed once for the group (find_compatible_agg): the ELSE runs where it isn't NULL
+SELECT CASE WHEN max(t.a) IS NULL THEN 0 ELSE max(t.a) END AS m FROM pz.t t;
+
+-- name: read_twice_volatile :many
+-- expect: ⊤
+-- note: an aggregate with a volatile call is computed at each read (find_compatible_agg): the ELSE's max may be NULL where the WHEN's isn't
+-- witness: INSERT INTO pz.t (id, c, s2, g, rn) SELECT i, 1, 'x', true, ROW(1, 'y')::pz.pr FROM generate_series(1, 6) i
+SELECT CASE WHEN max(CASE WHEN t.id OPERATOR(volatile_ops.<~>) t.c THEN t.c END) IS NULL THEN 0
+            ELSE max(CASE WHEN t.id OPERATOR(volatile_ops.<~>) t.c THEN t.c END) END AS m
+FROM pz.t t GROUP BY t.id;

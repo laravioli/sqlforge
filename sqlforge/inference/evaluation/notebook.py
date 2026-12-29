@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from sqlforge.inference.catalog import Catalog
 from sqlforge.inference.context import Context, Formula, Kind
+from sqlforge.inference.structures.value import Value
 from sqlforge.introspection.structures import Oid
 from sqlforge.tree.enums import CompareType, ParamKind
 from sqlforge.tree.nodefuncs import walk
@@ -41,6 +43,21 @@ class Notebook:
         self._catalog = catalog
         self._cmps: dict[tuple[Order, Expr, Expr], tuple[Less, Equal, Greater]] = {}
         self._reusables: dict[Expr, bool] = {}
+        self._aggregates: dict[Aggref, Value] = {}
+
+    def aggregate(self, e: Aggref, read: Callable[[], Value]) -> Value:
+        """keep equal aggregates on its group's row"""
+        inputs = (
+            *(t.expr for t in e.args or ()),
+            *(e.aggdirectargs or ()),
+            *((e.aggfilter,) if e.aggfilter is not None else ()),
+        )
+        if not all(map(self._reusable, inputs)):
+            return read()
+        found = self._aggregates.get(e)
+        if found is None:
+            found = self._aggregates[e] = read()
+        return found
 
     def compare(
         self, order: Order, cmptype: CompareType, left: Expr, right: Expr
