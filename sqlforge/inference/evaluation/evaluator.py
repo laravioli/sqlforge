@@ -307,8 +307,14 @@ class Evaluator:
             # a row (ExecProjectSRF); which rows come out: ScopedAnalyzer._project
             case FuncExpr(funcid=fn, args=args) | OpExpr(opfuncid=fn, args=args):
                 call = self.feval.call(fn, [self.eval(a) for a in args or ()], e)
+                # this very call, by identity: set_returning holds the select list's and
+                # the GROUP BY keys' own nodes (walk yields them, decode builds one node
+                # for each occurrence, and the engine never rebuilds one), so FROM's
+                # generate_series(1, 3) is none of them, though equal to one written in
+                # the select list. Removed: an == comparing every field of every call
+                # beside each set-returning one, and FROM's own call path that avoided it
                 calls = self.env.analyzer.query.set_returning
-                if len(calls) > 1 and e in calls:
+                if len(calls) > 1 and any(c is e for c in calls):
                     call = call.null_when(ctx.fresh(Kind.MAYBE))
                 return call
 
@@ -418,21 +424,18 @@ class Evaluator:
 
     def _binary(self, e: OpExpr | ScalarArrayOpExpr, l: Operand, r: Operand) -> Value:
         """
-        l op r, a call of the operator's function (_call): a + b, a LIKE b, b1 = b2 on
-        boxes, a user's. A btree comparison (or its <>) is that call too, true or false
-        on two values by the notebook's facts in its family's order, and on a NULL side
-        as its function's strictness says (a user's btree family may hold one that
+        l op r, a call of the operator's function (FEval.call): a + b, a LIKE b, b1 = b2
+        on boxes, a user's. A btree comparison (or its <>) is that call too, true or
+        false on two values by the notebook's facts in its family's order, and on a NULL
+        side as its function's strictness says (a user's btree family may hold one that
         isn't strict)
         """
+        # one call for both readings: the answer, or a comparison's answer where a side
+        # is NULL. Removed: the same call written in each branch
+        call = self.feval.call(e.opfuncid, [l.value, r.value], e)
         if e.opno not in self.catalog.btree_ops:
-            return self.feval.call(e.opfuncid, [l.value, r.value], e)
-        return self._compare(
-            e.opno,
-            e.inputcollid,
-            l,
-            r,
-            on_null=cast(Boolean, self.feval.call(e.opfuncid, [l.value, r.value], e)),
-        )
+            return call
+        return self._compare(e.opno, e.inputcollid, l, r, on_null=cast(Boolean, call))
 
     def _aggregate(self, e: Aggref) -> Value:
         """
@@ -696,6 +699,11 @@ class Evaluator:
         no row once every call has run out (ExecProjectSRF). SELECT unnest(p.tags),
         generate_subscripts(p.tags, 1): no row for a post whose tags are NULL
         """
+        # with no call the planner adds no ProjectSet, and every row comes out
+        # (grouping_planner). Removed: _project's own match for that case, and the
+        # second Evaluator it built on the same row
+        if not calls:
+            return self.ctx.true
         return self.ctx.any(self.gives_rows(c) for c in calls)
 
     def table_columns(self, tf: TableFunc) -> tuple[Value, ...]:

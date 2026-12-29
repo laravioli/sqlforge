@@ -83,3 +83,9 @@ SELECT p.tags, unnest(p.tags) AS t, 1 OPERATOR(srf_ops.###) 2 AS n FROM public.p
 -- the third row
 SELECT generate_series(1, 2) AS a, generate_series(1, 3) AS b, count(*) AS c
 FROM (VALUES (1)) AS v(x) GROUP BY 1, 2;
+
+-- name: same_call_in_from :many
+-- expect: NN NN ⊤
+-- note: FROM's generate_series(1, 3) equals a call of the select list but is none of
+-- its calls: g never runs out; the select list's b has run out on the third row
+SELECT g, generate_series(1, 3) AS a, generate_series(1, 2) AS b FROM generate_series(1, 3) AS g;

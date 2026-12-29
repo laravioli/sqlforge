@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import cast
 
 from sqlforge.inference.catalog import Catalog
 from sqlforge.inference.context import Context, Kind
@@ -57,21 +56,21 @@ class FEval:
         return lift(skipped | called, shape, ctx)
 
     def split(self, f: RangeTblFunction, value: Value) -> tuple[Value, ...]:
-        ctx, types = self.ctx, f.funccoltypes or ()
-        if not self.catalog.is_row_type(cast(Expr, f.funcexpr)):
-            return (value,)
+        ctx = self.ctx
         match value:
             # a row type's live attributes: a dropped one has no column (Catalog.dropped
             # says where it was)
             case Record(shape=Composite(attnums=attnums)):
                 return tuple(value.field(n) for n in attnums)
-            # a record a call returns: no layout known, each column maybe NULL, and
-            # NULL where the row is
-            case _:
+            # a record a call returns
+            case _ if f.funccolnames:
                 return tuple(
                     lift(value.null | ctx.fresh(Kind.MAYBE), self.catalog.shape(o), ctx)
-                    for o in types
+                    for o in f.funccoltypes or ()
                 )
+            # any other value is the item's one column
+            case _:
+                return (value,)
 
     def aggregate_rule(self, a: Aggregate, nargs: int) -> AggNull | None:
         if a.return_null is not None:

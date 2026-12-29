@@ -37,10 +37,8 @@ class Catalog:
         self.btree_ops = data.btree_ops
 
     def fetch_strict(self, oid: Oid) -> bool:
-        typ = self._types[oid]
-        if isinstance(typ, SubscriptableType):
-            return typ.fetch_strict
-        return False
+        t = self._types[oid]
+        return isinstance(t, SubscriptableType) and t.fetch_strict
 
     def shape_of(self, e: Expr) -> Shape:
         oid = expr_type(e)
@@ -92,12 +90,6 @@ class Catalog:
                 )
             start += f.funccolcount
         return tuple(dropped)
-
-    def is_row_type(self, e: Expr) -> bool:
-        oid = expr_type(e)
-        if oid is None:
-            return False
-        return oid == RECORD_OID or isinstance(self._unwrap_domain(oid), CompositeType)
 
     def domain_not_null(self, oid: Oid) -> bool:
         """whether oid is a domain NOT NULL, its own or a domain's it is over"""
