@@ -76,3 +76,10 @@ SELECT p.reviewer_id, p.reviewer_id OPERATOR(srf_ops.###) 2 AS n FROM public.pos
 -- NULL once ### has run out
 -- witness: INSERT INTO public.users (id, name) VALUES (1, 'u'); INSERT INTO public.posts (id, author_id, title, tags) VALUES (1, 1, 't', NULL), (2, 1, 't', '{a,b,c}')
 SELECT p.tags, unnest(p.tags) AS t, 1 OPERATOR(srf_ops.###) 2 AS n FROM public.posts p;
+
+-- name: calls_in_group_by :many
+-- expect: ⊤ NN NN
+-- note: the GROUP BY keys' calls run side by side before the Agg: the first has run out on
+-- the third row
+SELECT generate_series(1, 2) AS a, generate_series(1, 3) AS b, count(*) AS c
+FROM (VALUES (1)) AS v(x) GROUP BY 1, 2;

@@ -759,10 +759,16 @@ class Query(Node, frozen=True, dict=True):
 
     @cached_property
     def set_returning(self) -> tuple[FuncExpr | OpExpr, ...]:
+        groups = (
+            e
+            for rte in self.rtable or ()
+            if rte.rtekind == RTEKind.RTE_GROUP
+            for e in rte.groupexprs or ()
+        )
         return tuple(
             n
-            for target in self.targetList or ()
-            for n in walk(target.expr, Query)
+            for root in (*(t.expr for t in self.targetList or ()), *groups)
+            for n in walk(root, Query)
             if (isinstance(n, FuncExpr) and n.funcretset)
             or (isinstance(n, OpExpr) and n.opretset)
         )
