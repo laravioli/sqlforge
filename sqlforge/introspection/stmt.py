@@ -106,6 +106,7 @@ SELECT p.oid AS oid
      , CAST(p.prokind AS text) AS kind
      , p.proisstrict AS strict
      , CAST(p.provolatile AS text) AS volatility
+     , p.proretset AS retset
      , CAST(a.aggtransfn AS oid) AS transfn
      , a.agginitval IS NULL AS initnull
      , NULLIF(CAST(a.aggfinalfn AS oid)

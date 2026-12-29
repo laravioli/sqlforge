@@ -5,6 +5,8 @@ from enum import StrEnum
 from importlib import import_module
 from typing import Literal
 
+from msgspec import Struct
+
 
 @dataclass(frozen=True)
 class Builtins:
@@ -50,26 +52,11 @@ class Entry:
 
 
 @dataclass(frozen=True)
-class RuleEntry[R: NullWhen | AggNull | WindowNull | RowsNull](Entry):
+class RuleEntry[R: AggNull | NullWhen | RowsNull | WindowNull](Entry):
     rule: R
 
 
-@dataclass(frozen=True)
-class NullWhen:
-    args: tuple[int, ...]
-    all: bool
-
-    @classmethod
-    def any_of(cls, *args: int) -> NullWhen:
-        return cls(args, False)
-
-    @classmethod
-    def all_of(cls, *args: int) -> NullWhen:
-        return cls(args, True)
-
-
-@dataclass(frozen=True)
-class AggNull:
+class AggNull(Struct, frozen=True):
     no_row: bool
     no_values: tuple[int, ...]
 
@@ -86,8 +73,20 @@ class AggNull:
         return cls(True, args)
 
 
-@dataclass(frozen=True)
-class RowsNull:
+class NullWhen(Struct, frozen=True, tag=True):
+    args: tuple[int, ...]
+    all: bool
+
+    @classmethod
+    def any_of(cls, *args: int) -> NullWhen:
+        return cls(args, False)
+
+    @classmethod
+    def all_of(cls, *args: int) -> NullWhen:
+        return cls(args, True)
+
+
+class RowsNull(Struct, frozen=True, tag=True):
     never: tuple[int, ...]
 
     @classmethod

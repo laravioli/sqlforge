@@ -13,7 +13,7 @@ from sqlforge.inference.structures.value import (
     Value,
     lift,
 )
-from sqlforge.introspection.builtins import NullWhen
+from sqlforge.introspection.builtins import NullWhen, RowsNull
 from sqlforge.introspection.structures import (
     AggNull,
     Aggregate,
@@ -21,7 +21,7 @@ from sqlforge.introspection.structures import (
     WindowNull,
 )
 from sqlforge.tree.enums import FrameOption
-from sqlforge.tree.nodes import Expr, RangeTblFunction, WindowFunc
+from sqlforge.tree.nodes import Expr, FuncExpr, RangeTblFunction, WindowFunc
 
 
 @dataclass(frozen=True)
@@ -39,11 +39,14 @@ class FEval:
             case NullWhen() as rule:
                 picked = [args[i].null for i in rule.args]
                 called = ctx.all(picked) if rule.all else ctx.any(picked)
+            case RowsNull(never=never):
+                called = ctx.false if never else ctx.fresh(Kind.MAYBE)
             case None:
                 called = ctx.fresh(Kind.MAYBE)
 
         return lift(skipped | called, self.catalog.shape_of(e), ctx)
 
+    # this is slop
     def split(self, f: RangeTblFunction, value: Value) -> tuple[Value, ...]:
         ctx, types = self.ctx, f.funccoltypes or ()
         if not self.catalog.is_row_type(cast(Expr, f.funcexpr)):
@@ -55,11 +58,24 @@ class FEval:
                     for n in range(1, len(types) + 1)
                 )
             # a record a call returns: no layout known, each column maybe NULL, and
-            # NULL where the row is
+            # NULL where the row is. A column a set-returning built-in never gives NULL
+            # is NULL only there (jsonb_each's key and value, the built-ins file)
             case _:
+                match f.funcexpr:
+                    case FuncExpr(funcretset=True, funcid=fn):
+                        rule = self.catalog.functions[fn].return_null
+                    # a call that gives one row: no rule about its columns
+                    case _:
+                        rule = None
+                never = rule.never if isinstance(rule, RowsNull) else ()
                 return tuple(
-                    lift(value.null | ctx.fresh(Kind.MAYBE), self.catalog.shape(o), ctx)
-                    for o in types
+                    lift(
+                        value.null
+                        | (ctx.false if i in never else ctx.fresh(Kind.MAYBE)),
+                        self.catalog.shape(o),
+                        ctx,
+                    )
+                    for i, o in enumerate(types)
                 )
 
     def aggregate_rule(self, a: Aggregate, nargs: int) -> AggNull | None:

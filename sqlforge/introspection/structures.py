@@ -14,7 +14,7 @@ from msgspec.structs import replace
 from sqlforge.structures import TransformedSQL
 from sqlforge.tree.enums import CompareType
 
-from .builtins import AggNull, FnNull, WindowNull
+from .builtins import AggNull, FnNull, RowsNull, WindowNull
 
 type Oid = int
 type PGTypeRegister = dict[Oid, PGType]
@@ -155,13 +155,15 @@ class PGRoutine(Struct, frozen=True):
         return self.volatility is Volatility.VOLATILE
 
     @classmethod
-    def convert[T: FnNull | AggNull | WindowNull](cls, rec: Record, rtn: T | None):
+    def convert[T: AggNull | FnNull | RowsNull | WindowNull](
+        cls, rec: Record, rtn: T | None
+    ):
         return convert(dict(rec) | {"return_null": rtn}, cls)
 
 
 class Function(PGRoutine, frozen=True):
     strict: bool
-    return_null: FnNull | None
+    return_null: FnNull | RowsNull | None
 
 
 class Aggregate(PGRoutine, frozen=True):

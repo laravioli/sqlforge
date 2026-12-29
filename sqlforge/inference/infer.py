@@ -8,6 +8,7 @@ from sqlforge.introspection.structures import Oid
 from sqlforge.tree.enums import CmdType, GroupingSetKind, RTEKind
 from sqlforge.tree.nodes import (
     Expr,
+    FuncExpr,
     JoinExpr,
     Query,
     RangeTblEntry,
@@ -244,7 +245,12 @@ class ScopedAnalyzer:
         each: list[Relation] = []
         for f in rte.functions or ():
             e = cast(Expr, f.funcexpr)  # the parser always sets it
-            columns = ev.feval.split(f, ev.eval(e))
+            match e:
+                case FuncExpr(funcretset=True, funcid=fn, args=args):
+                    value = ev.feval.call(fn, [ev.eval(a) for a in args or ()], e)
+                case _:
+                    value = ev.eval(e)
+            columns = ev.feval.split(f, value)
             each.append(Relation(ctx, columns, ev.gives_rows(e)))
         rows = t.rows_from(ctx, each)
         if rte.funcordinality:

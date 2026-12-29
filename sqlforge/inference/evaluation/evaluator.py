@@ -382,22 +382,23 @@ class Evaluator:
                 return self._window(e)
 
             # a set-returning call in the select list, a function or an operator whose
-            # function returns a set (ExecInitFunctionResultSet runs both alike): a value
-            # its rows give, maybe NULL. A strict one gives no row on a NULL argument
-            # (gives_rows), so is NULL beside the other calls' rows
-            # (ExecMakeFunctionResultSet); several run side by side, one that has run out
-            # NULL while another has a row (ExecProjectSRF). Which rows come out:
-            # ScopedAnalyzer._project_set. A call in FROM reads its value here too, its
-            # rows bound by its FROM item (ScopedAnalyzer.functions)
-            case FuncExpr(funcretset=True) | OpExpr(opretset=True):
-                null = ctx.fresh(Kind.MAYBE) | ~self.gives_rows(e)
+            # function returns a set (ExecInitFunctionResultSet runs both alike): a call
+            # (FEval.call), its value the one its rows give, never NULL where the
+            # built-ins file says so. A strict one gives no row on a NULL argument, so is
+            # NULL beside the other calls' rows (ExecMakeFunctionResultSet); several run
+            # side by side, one that has run out NULL while another has a row
+            # (ExecProjectSRF). Which rows come out: ScopedAnalyzer._project
+            case (
+                FuncExpr(funcretset=True, funcid=fn, args=args)
+                | OpExpr(opretset=True, opfuncid=fn, args=args)
+            ):
+                call = self.feval.call(fn, [self.eval(a) for a in args or ()], e)
                 if len(self.env.analyzer.query.set_returning) > 1:
-                    null |= ctx.fresh(Kind.MAYBE)
-                return self.to_value(null, e)
+                    call = call.null_when(ctx.fresh(Kind.MAYBE))
+                return call
 
-            # this block should stay here
-            # an outer query's aggregate
-            case FuncExpr() | Aggref():
+            case Aggref():
+                # an outer query's aggregate
                 return self.to_value(ctx.fresh(Kind.MAYBE), e)
 
             # rewritten tree: the NULL of what isn't read could be one fact at each use

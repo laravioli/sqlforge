@@ -271,9 +271,12 @@ class Fetcher:
                         rec, self._builtins.window_functions.get(rec["oid"])
                     )
                 case _:
-                    fns[rec["oid"]] = Function.convert(
-                        rec, self._builtins.functions.get(rec["oid"])
+                    rules = (
+                        self._builtins.set_returning
+                        if rec["retset"]
+                        else self._builtins.functions
                     )
+                    fns[rec["oid"]] = Function.convert(rec, rules.get(rec["oid"]))
 
         return fns, aggs, wins
 
