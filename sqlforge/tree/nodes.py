@@ -759,6 +759,8 @@ class Query(Node, frozen=True, dict=True):
 
     @cached_property
     def set_returning(self) -> tuple[FuncExpr | OpExpr, ...]:
+        if not self.hasTargetSRFs:
+            return ()
         groups = (
             e
             for rte in self.rtable or ()
