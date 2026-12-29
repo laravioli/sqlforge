@@ -95,6 +95,7 @@ class ScopedAnalyzer:
         row = self._from()
         row = self._where(row)
         row = self._group_by(row)
+        row = self._having(row)
         return self._project(row)
 
     def _from(self):
@@ -152,6 +153,12 @@ class ScopedAnalyzer:
             return row
         # plain aggregate
         return row.group(self.ctx.fresh(Kind.EMPTY))
+
+    def _having(self, row: Row) -> Row:
+        having = self.query.havingQual
+        if having is None:
+            return row
+        return row.filter(Evaluator(self.env(row)).pred(having).t)
 
     def _project(self, row: Row) -> Relation:
         ev = Evaluator(self.env(row))

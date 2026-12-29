@@ -210,6 +210,9 @@ class Group(Row):
 
     empty: Formula
 
+    def filter(self, on: Formula) -> Group:
+        return Group(self.items, self.invariant & on, self.empty)
+
 
 @dataclass(frozen=True, slots=True)
 class Subquery:
