@@ -40,6 +40,49 @@ extern void errfinish(void);
     } while (0)
 extern Datum undefined_helper(FunctionCallInfo fcinfo);
 extern void take_flag(_Bool *flag);
+typedef enum { ExprSingleResult, ExprMultipleResult, ExprEndResult } ExprDoneCond;
+typedef enum {
+    SFRM_ValuePerCall = 0x01, SFRM_Materialize = 0x02,
+    SFRM_Materialize_Random = 0x04, SFRM_Materialize_Preferred = 0x08,
+} SetFunctionReturnMode;
+typedef struct ReturnSetInfo {
+    int allowedModes;
+    SetFunctionReturnMode returnMode;
+    ExprDoneCond isDone;
+} ReturnSetInfo;
+typedef struct FuncCallContext { unsigned long call_cntr; } FuncCallContext;
+FuncCallContext *per_MultiFuncCall(FunctionCallInfo fcinfo) {
+    return (FuncCallContext *) fcinfo->flinfo;
+}
+void end_MultiFuncCall(FunctionCallInfo fcinfo, FuncCallContext *funcctx) {
+    fcinfo->flinfo = 0;
+}
+#define PG_RETURN_DATUM(x) return (x)
+#define SRF_PERCALL_SETUP() per_MultiFuncCall(fcinfo)
+#define SRF_RETURN_NEXT(_funcctx, _result) \\
+    do { \\
+        ReturnSetInfo *rsi; \\
+        (_funcctx)->call_cntr++; \\
+        rsi = (ReturnSetInfo *) fcinfo->context; \\
+        rsi->isDone = ExprMultipleResult; \\
+        PG_RETURN_DATUM(_result); \\
+    } while (0)
+#define SRF_RETURN_NEXT_NULL(_funcctx) \\
+    do { \\
+        ReturnSetInfo *rsi; \\
+        (_funcctx)->call_cntr++; \\
+        rsi = (ReturnSetInfo *) fcinfo->context; \\
+        rsi->isDone = ExprMultipleResult; \\
+        PG_RETURN_NULL(); \\
+    } while (0)
+#define SRF_RETURN_DONE(_funcctx) \\
+    do { \\
+        ReturnSetInfo *rsi; \\
+        end_MultiFuncCall(fcinfo, _funcctx); \\
+        rsi = (ReturnSetInfo *) fcinfo->context; \\
+        rsi->isDone = ExprEndResult; \\
+        PG_RETURN_NULL(); \\
+    } while (0)
 """
 
 CASES = """
@@ -134,6 +177,38 @@ Datum via_forth(PG_FUNCTION_ARGS) { return forth(fcinfo, 2); }
 Datum via_back(PG_FUNCTION_ARGS) { return back(fcinfo, 2); }
 
 int no_call_info(int n) { return n + 1; }
+
+static Datum end_set(FunctionCallInfo info) { return 0; }
+Datum series(PG_FUNCTION_ARGS) {
+    FuncCallContext *funcctx = SRF_PERCALL_SETUP();
+    if (funcctx->call_cntr < 3)
+        SRF_RETURN_NEXT(funcctx, funcctx->call_cntr);
+    else
+        SRF_RETURN_DONE(funcctx);
+}
+Datum series_null(PG_FUNCTION_ARGS) {
+    FuncCallContext *funcctx = SRF_PERCALL_SETUP();
+    if (funcctx->call_cntr < 3)
+        SRF_RETURN_NEXT_NULL(funcctx);
+    SRF_RETURN_DONE(funcctx);
+}
+Datum series_null_after_done(PG_FUNCTION_ARGS) {
+    FuncCallContext *funcctx = SRF_PERCALL_SETUP();
+    if (funcctx->call_cntr >= 3)
+        SRF_RETURN_DONE(funcctx);
+    PG_RETURN_NULL();
+}
+Datum materializes(PG_FUNCTION_ARGS) {
+    ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->context;
+    rsinfo->returnMode = SFRM_Materialize;
+    return 0;
+}
+static void into_tuplestore(FunctionCallInfo info) {
+    ReturnSetInfo *rsinfo = (ReturnSetInfo *) info->context;
+    rsinfo->returnMode = SFRM_Materialize;
+}
+Datum materializes_by_helper(PG_FUNCTION_ARGS) { into_tuplestore(fcinfo); return 0; }
+Datum ends_by_helper(PG_FUNCTION_ARGS) { return end_set(fcinfo); }
 """
 
 
@@ -182,6 +257,24 @@ def readings(tmp_path_factory: pytest.TempPathFactory) -> g.Readings:
 def test_rule(readings: g.Readings, function: str, never_null: bool) -> None:
     """a C function's call info: whether it may set its isnull"""
     assert readings.never_null(function) is never_null
+
+
+@pytest.mark.parametrize(
+    "function,never_null_rows",
+    [
+        ("series", True),  # SRF_RETURN_DONE's write ends the set
+        ("series_null", False),  # SRF_RETURN_NEXT_NULL gives a NULL row
+        ("series_null_after_done", False),  # a write outside SRF_RETURN_DONE's block
+        ("materializes", False),  # the rows go to a tuplestore
+        ("materializes_by_helper", False),  # through a hand-over
+        ("ends_by_helper", True),  # a helper that sets nothing
+        ("value", True),
+        ("returns_null", False),
+    ],
+)
+def test_rule_rows(readings: g.Readings, function: str, never_null_rows: bool) -> None:
+    """a set-returning C function's call info: whether it may give a NULL row"""
+    assert readings.never_null_rows(function) is never_null_rows
 
 
 def test_body_hash(readings: g.Readings) -> None:

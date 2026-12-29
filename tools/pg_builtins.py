@@ -29,7 +29,7 @@ import re
 import shlex
 import subprocess
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from functools import cache
@@ -52,6 +52,11 @@ LANGUAGE_INTERNAL = "12"
 # only a function returning internal makes one, and such a function takes one (CREATE
 # FUNCTION refuses the others, opr_sanity checks the built-ins)
 TYPE_INTERNAL = "2281"
+# SetFunctionReturnMode's (execnodes.h): a set-returning function that names it puts its
+# rows in a tuplestore, with NULLs of their own
+MATERIALIZE = "SFRM_Materialize"
+# pg_type's OID of record, a row type (type_is_rowtype)
+TYPE_RECORD = "2249"
 # cursor kinds, by their names in libclang's bindings: implicit casts and parentheses, the
 # same value
 TRANSPARENT = frozenset({"UNEXPOSED_EXPR", "PAREN_EXPR"})
@@ -103,6 +108,17 @@ KNOWN_MAYBE = (
     "path_add",  # path + path: NULL on a closed path
     "array_length",  # NULL on an empty array
     "range_lower",  # lower(anyrange): NULL on an empty range
+)
+# a set-returning function's rows, never NULL or maybe
+KNOWN_MAYBE_ROWS = (
+    "array_unnest",  # unnest(anyarray): an element, SRF_RETURN_NEXT_NULL
+    "jsonb_array_elements_text",  # a JSON null in a tuplestore, nulls[0]
+)
+KNOWN_NEVER_ROWS = (
+    "generate_series_int4",
+    "generate_series_step_int8",
+    "jsonb_object_keys",
+    "regexp_split_to_table",
 )
 KNOWN_NEVER = (
     "int4pl",
@@ -207,6 +223,10 @@ class Catalog:
         written = SQL_TYPE_NAMES.get(name) or self.quote(name)
         return f"{written}[]" if array else written
 
+    def is_row_type(self, oid: str) -> bool:
+        """record, or a composite (type_is_rowtype; no built-in returns a domain)"""
+        return oid == TYPE_RECORD or self.types[oid]["typtype"] == "c"
+
     def quote(self, name: str) -> str:
         """a name as quote_identifier writes it: as is when it is lower-case letters,
         digits and underscores, not starting with a digit, and no keyword but an
@@ -226,6 +246,20 @@ class Catalog:
                 and p["prokind"] in ("f", "w")
                 and p["proretset"] == "f"
                 and TYPE_INTERNAL not in str(p["proargtypes"]).split()
+            ):
+                yield oid, str(p["prosrc"])
+
+    def set_returning_functions(self) -> Iterator[tuple[int, str]]:
+        """each built-in set-returning C function of the postgres executable whose rows
+        are one value each (no row type), that a query can call with values, with its
+        symbol"""
+        for oid, p in sorted(self.procs.items()):
+            if (
+                p["prolang"] == LANGUAGE_INTERNAL
+                and p["prokind"] == "f"
+                and p["proretset"] == "t"
+                and TYPE_INTERNAL not in str(p["proargtypes"]).split()
+                and not self.is_row_type(str(p["prorettype"]))
             ):
                 yield oid, str(p["prosrc"])
 
@@ -342,9 +376,13 @@ def clang() -> _Clang:
 class Reading:
     """what a function does with one of its parameters, a call info: whether its own code
     may set its isnull (a write, or the call info where it can't be followed), and the
-    functions it hands it to (callee, static, the position)"""
+    functions it hands it to (callee, static, the position). Read as a set-returning
+    function's (may_row), whether it may give a NULL row: a write that doesn't end the set
+    (SRF_RETURN_DONE's), or rows it puts in a tuplestore (SFRM_Materialize), whose NULLs
+    the call info doesn't carry"""
 
     may: bool = False
+    may_row: bool = False
     handovers: set[tuple[str, bool, int]] = field(default_factory=set)
 
 
@@ -423,6 +461,9 @@ class _Walk:
     def __init__(self, param: ci.Cursor) -> None:
         self.param = param
         self.reading = Reading()
+        # in a block, after SRF_RETURN_DONE's isDone = ExprEndResult: its isnull write
+        # ends the set, no row
+        self.ending = False
 
     @classmethod
     def read(cls, body: ci.Cursor, param: ci.Cursor) -> Reading:
@@ -451,14 +492,20 @@ class _Walk:
         match c.kind.name:
             # a block: the statements a path reaches
             case "COMPOUND_STMT":
+                ending = self.ending
                 for s, _ in _live(c):
                     self.visit(s)
+                    self.ending = self.ending or _ends_set(s)
+                self.ending = ending
                 return
             # X itself where it isn't a member's base nor a call's argument: stored,
-            # cast, compared, returned... it can't be followed
+            # cast, compared, returned... it can't be followed. SFRM_Materialize: the
+            # rows go to a tuplestore (InitMaterializedSRF sets it)
             case "DECL_REF_EXPR":
                 if c.referenced == self.param:
-                    self.reading.may = True
+                    self.reading.may = self.reading.may_row = True
+                elif c.referenced is not None and c.referenced.spelling == MATERIALIZE:
+                    self.reading.may_row = True
                 return
             # X->field, read or written: X->isnull written is its operator's case
             case "MEMBER_REF_EXPR":
@@ -474,21 +521,27 @@ class _Walk:
                 lhs, rhs = c.get_children()
                 assign = clang().binary_operator(c) == ASSIGN
                 if assign and self.is_result_isnull(lhs) and clang().const(rhs) != 0:
-                    self.reading.may = True
+                    self.write()
             # X->isnull |= v...
             case "COMPOUND_ASSIGNMENT_OPERATOR":
                 if self.is_result_isnull(next(c.get_children())):
-                    self.reading.may = True
+                    self.write()
             # X->isnull++, &X->isnull...
             case "UNARY_OPERATOR":
                 writing = clang().unary_operator(c) in WRITING_UNARY
                 if writing and self.is_result_isnull(next(c.get_children())):
-                    self.reading.may = True
+                    self.write()
             # any other node: what it holds
             case _:
                 pass
         for child in c.get_children():
             self.visit(child)
+
+    def write(self) -> None:
+        """X->isnull set: the call's NULL, or in SRF_RETURN_DONE the set's end"""
+        self.reading.may = True
+        if not self.ending:
+            self.reading.may_row = True
 
     def call(self, c: ci.Cursor) -> None:
         """X as an argument: handed to a function defined somewhere, else lost (a call
@@ -502,7 +555,22 @@ class _Walk:
                 internal = callee.linkage.name == "INTERNAL"
                 self.reading.handovers.add((callee.get_usr(), internal, i))
             else:
-                self.reading.may = True
+                self.reading.may = self.reading.may_row = True
+
+
+def _ends_set(s: ci.Cursor) -> bool:
+    """rsi->isDone = ExprEndResult, SRF_RETURN_DONE's: the set's last call"""
+    if s.kind.name != "BINARY_OPERATOR" or clang().binary_operator(s) != ASSIGN:
+        return False
+    lhs, rhs = (_strip(k) for k in s.get_children())
+    field = lhs.referenced if lhs.kind.name == "MEMBER_REF_EXPR" else None
+    return (
+        field is not None
+        and field.spelling == "isDone"
+        and field.semantic_parent.spelling == "ReturnSetInfo"
+        and rhs.kind.name == "DECL_REF_EXPR"
+        and rhs.spelling == "ExprEndResult"
+    )
 
 
 def _live(block: ci.Cursor) -> Iterator[tuple[ci.Cursor, bool]]:
@@ -609,19 +677,27 @@ class Readings:
             for (scope, usr), d in self.by_key.items()
             for i, r in d.readings.items()
         }
-        # its own code first, then a hand-over to what may, until nothing changes: a
-        # cycle of hand-overs may only if one of them does by its own code
-        self._may = {k for k, (_, r) in self._infos.items() if r.may}
+        self._may = self._closure(lambda r: r.may)
+        self._may_row = self._closure(lambda r: r.may_row)
+
+    def _closure(self, own: Callable[[Reading], bool]) -> set[Key]:
+        """the call infos that may: by their own code first, then by a hand-over to one
+        that may, until nothing changes. A cycle of hand-overs may only if one of them
+        does by its own code; a call info no definition reads (none found, or not a call
+        info) may"""
+        may = {k for k, (_, r) in self._infos.items() if own(r)}
         changed = True
         while changed:
             changed = False
             for k, (d, r) in self._infos.items():
-                if k not in self._may and any(
-                    self.may_null(d.unit if internal else "", callee, i)
+                if k not in may and any(
+                    (key := (d.unit if internal else "", callee, i)) not in self._infos
+                    or key in may
                     for callee, internal, i in r.handovers
                 ):
-                    self._may.add(k)
+                    may.add(k)
                     changed = True
+        return may
 
     def may_null(self, scope: str, usr: str, position: int) -> bool:
         """a call info no definition reads (none found, or not a call info) may"""
@@ -631,6 +707,12 @@ class Readings:
     def never_null(self, symbol: str) -> bool:
         """a C function of the executable, called, never sets its isnull"""
         return not self.may_null("", f"c:@F@{symbol}", 0)
+
+    def never_null_rows(self, symbol: str) -> bool:
+        """a set-returning C function of the executable gives no NULL row: each call
+        that gives one returns its value (SRF_RETURN_NEXT), none a NULL"""
+        k = ("", f"c:@F@{symbol}", 0)
+        return k in self._infos and k not in self._may_row
 
     def body(self, name: str) -> str:
         """the hash of a function of the executable, by its name"""
@@ -653,6 +735,7 @@ class Build:
     version_num: int
     catalog: Catalog
     never: frozenset[int]
+    never_rows: frozenset[int]
     stale: tuple[str, ...]
 
 
@@ -673,6 +756,11 @@ def read_build(
         version_num,
         catalog,
         frozenset(o for o, s in catalog.c_functions() if readings.never_null(s)),
+        frozenset(
+            o
+            for o, s in catalog.set_returning_functions()
+            if readings.never_null_rows(s)
+        ),
         tuple(check_hand(catalog, readings, hand_file(version_num // 10000))),
     )
 
@@ -688,11 +776,11 @@ def check_hand(catalog: Catalog, readings: Readings, hand: ModuleType) -> list[s
     read, to read again"""
     stale: list[str] = []
 
-    def check(table: Sequence[Entry], kind: str) -> None:
+    def check(table: Sequence[Entry], kind: str, retset: str = "f") -> None:
         for e in table:
             p = catalog.procs[e.oid]
-            found = (catalog.signature(e.oid), p["prokind"])
-            if found != (e.signature, kind):
+            found = (catalog.signature(e.oid), p["prokind"], p["proretset"])
+            if found != (e.signature, kind, retset):
                 raise RuntimeError(f"{e.oid}: {found[0]} of kind {found[1]}")
             own = {str(p["prosrc"])}
             # an aggregate's steps, and those of its moving-aggregate implementation,
@@ -716,19 +804,33 @@ def check_hand(catalog: Catalog, readings: Readings, hand: ModuleType) -> list[s
     check(hand.AGGREGATES, "a")
     check(hand.WINDOW_FUNCTIONS, "w")
     check(hand.FETCH_STRICT, "f")
+    check(hand.SET_RETURNING, "f", "t")
     return stale
 
 
 # -- the file -------------------------------------------------------------------------
 
 
-def check_known(catalog: Catalog, never: frozenset[int]) -> None:
+def check_known(
+    catalog: Catalog, never: frozenset[int], never_rows: frozenset[int]
+) -> None:
     """the known cases, read as they must be"""
     symbols = {str(catalog.procs[o]["prosrc"]) for o in never}
+    rows = {str(catalog.procs[o]["prosrc"]) for o in never_rows}
     wrong = [s for s in KNOWN_MAYBE if s in symbols]
     wrong += [s for s in KNOWN_NEVER if s not in symbols]
+    wrong += [s for s in KNOWN_MAYBE_ROWS if s in rows]
+    wrong += [s for s in KNOWN_NEVER_ROWS if s not in rows]
     if wrong:
         raise RuntimeError(f"known cases read wrong: {wrong}")
+
+
+def check_set_returning(never_rows: frozenset[int], hand: ModuleType) -> None:
+    """one source per set-returning function: the hand file has none the generator
+    reads"""
+    for e in hand.SET_RETURNING:
+        if e.oid in never_rows:
+            raise RuntimeError(f"{e.signature}: the generator reads it")
 
 
 def check_aggregates(catalog: Catalog, never: frozenset[int], hand: ModuleType) -> None:
@@ -744,7 +846,12 @@ def check_aggregates(catalog: Catalog, never: frozenset[int], hand: ModuleType) 
             raise RuntimeError(f"{e.signature}: its catalog parts decide it")
 
 
-def write_file(catalog: Catalog, never: frozenset[int], builds: Sequence[Build]) -> str:
+def write_file(
+    catalog: Catalog,
+    never: frozenset[int],
+    never_rows: frozenset[int],
+    builds: Sequence[Build],
+) -> str:
     """the file: pglast's header, then sorted by OID, one routine a line with its
     signature, no date"""
     functions = sorted(o for o in never if catalog.procs[o]["prokind"] == "f")
@@ -769,6 +876,10 @@ def write_file(catalog: Catalog, never: frozenset[int], builds: Sequence[Build])
         "",
         "NEVER_NULL_WINDOW_FUNCTIONS: frozenset[int] = frozenset({",
         *(f"    {o},  # {catalog.signature(o)}" for o in windows),
+        "})",
+        "",
+        "NEVER_NULL_SET_RETURNING: frozenset[int] = frozenset({",
+        *(f"    {o},  # {catalog.signature(o)}" for o in sorted(never_rows)),
         "})",
     ]
     return "\n".join(lines) + "\n"
@@ -812,17 +923,24 @@ def main() -> None:
     # a server runs one of the builds: a claim must hold on each. What one build alone
     # makes maybe NULL is shown, for the diff's review
     held = frozenset.intersection(*(b.never for b in builds))
+    held_rows = frozenset.intersection(*(b.never_rows for b in builds))
     catalog = builds[-1].catalog
     for o in sorted(frozenset.union(*(b.never for b in builds)) - held):
         maybe = ", ".join(b.name for b in builds if o not in b.never)
         print(f"  {catalog.signature(o)}: maybe NULL in {maybe}", file=sys.stderr)
+    for o in sorted(frozenset.union(*(b.never_rows for b in builds)) - held_rows):
+        maybe = ", ".join(b.name for b in builds if o not in b.never_rows)
+        print(f"  {catalog.signature(o)}: a NULL row in {maybe}", file=sys.stderr)
     major = majors.pop()
     hand = hand_file(major)
     # and on a server built without a library the builds have: icu_unicode_version()
     never = held - {e.oid for e in hand.MAYBE_NULL}
-    check_known(catalog, never)
+    check_known(catalog, never, held_rows)
     check_aggregates(catalog, never, hand)
-    (args.out_dir / f"pg{major}.py").write_text(write_file(catalog, never, builds))
+    check_set_returning(held_rows, hand)
+    (args.out_dir / f"pg{major}.py").write_text(
+        write_file(catalog, never, held_rows, builds)
+    )
 
 
 if __name__ == "__main__":

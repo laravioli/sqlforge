@@ -22,12 +22,14 @@ without calling it), so for it this reads "NULL exactly when an argument is".
 |---|---|---|
 | `pg18.py` | `NEVER_NULL` | called, never NULL: each function the rules read so |
 | `pg18.py` | `NEVER_NULL_WINDOW_FUNCTIONS` | the same for window functions: `row_number`, `rank`... |
+| `pg18.py` | `NEVER_NULL_SET_RETURNING` | a set-returning function of one value per row whose rows are never NULL: `generate_series`, `regexp_split_to_table`, `jsonb_object_keys`... |
 | `pg18_hand.py` | `NEVER_NULL` | called, never NULL, though their code sets isnull: `concat`, `num_nulls`, the JSON builders |
 | `pg18_hand.py` | `MAYBE_NULL` | left out of `pg18.py`, though the rules read them never NULL: a NULL only a server built without one of the build's libraries returns, `icu_unicode_version()` without ICU |
 | `pg18_hand.py` | `NULL_WHEN` | not strict: NULL exactly when one (`any_of`) or each (`all_of`) of these arguments is: `concat_ws`, `format`, `array_cat`... |
 | `pg18_hand.py` | `AGGREGATES` | NULL over no row (`on_no_row`), or when no row has a value at these arguments (`on_no_values`): `avg`, `sum` over a lax step, `string_agg`, `array_agg`, the JSON aggregates |
 | `pg18_hand.py` | `WINDOW_FUNCTIONS` | `FRAME_ROW` (`first_value`), `PARTITION_ROW` (`ntile`), `ROW_OR_DEFAULT` (`lag(x, n, d)`) |
 | `pg18_hand.py` | `FETCH_STRICT` | the subscript handlers whose fetch is strict: `a[i]` is NULL when `a` or `i` is |
+| `pg18_hand.py` | `SET_RETURNING` | a set-returning function the generator can't read, its rows in a tuplestore or of a row type: the columns none of its rows has NULL (`jsonb_each`'s key and value, `jsonb_array_elements`, `pg_get_keywords`) |
 
 `Builtins.load(18)` reads both into one view, by OID.
 
@@ -115,6 +117,19 @@ in each build. Every rule errs toward "may":
 The same reading decides a function that isn't strict: no write reachable at all is never
 NULL whatever its arguments (`array_append`). Any other is a hand entry, or may.
 
+**A set-returning function** of one value per row (`proretset`, its result no row type) is
+read the same way for its rows (`never_null_rows`): a call that returns NULL while the set goes
+on is a NULL row (`SRF_RETURN_NEXT_NULL`, `unnest(anyarray)`'s NULL element). Two differences:
+
+- **The set's end:** in a block, a write that follows `isDone = ExprEndResult` ends the set,
+  no row: `SRF_RETURN_DONE`'s `PG_RETURN_NULL()`.
+- **A tuplestore:** a function whose code, or one it hands the call info to
+  (`InitMaterializedSRF`), names `SFRM_Materialize` puts its rows in a tuplestore, with NULLs
+  of their own (`nulls[i]`), which its call info doesn't carry: may. So does a row type's
+  rows, never read: `jsonb_each`, `jsonb_array_elements` and `pg_get_keywords` are the hand
+  file's `SET_RETURNING`, each column read in its worker (their `as_text` flag is a constant
+  of the caller's, which a rule without path reasoning can't follow).
+
 ## 4. What is read by hand
 
 `sqlforge/introspection/builtins/pg18_hand.py`, a table per kind. Each entry names its
@@ -125,7 +140,8 @@ report in 18.7), and why. A text holds its `#ifdef` branches: each is read. The 
 checks, in each build:
 
 - the OID is the routine of its signature, of the table's kind (function, aggregate,
-  window function);
+  window function; a set-returning function for `SET_RETURNING`, a function returning no set
+  for the others);
 - its own C function is among those read, an aggregate's transition and final functions
   (and those of its moving-aggregate implementation, which a window whose frame head moves
   runs instead: `aggmtransfn`, `aggminvtransfn`, `aggmfinalfn`);
@@ -184,8 +200,10 @@ date.
    `icu_unicode_version` (NULL without ICU), `to_char`, `extract(month ...)`, `date_part`,
    `->`, `->>`, `timestamp_time`, `jsonb_int4`, `path_add`, `array_length`,
    `lower(anyrange)`. Never NULL: `int4pl`, `int4div`, `textcat`, `lower(text)`, `textlike`,
-   `numeric_add`, `int4_numeric`, `timestamptz_date`, `now`, `arraycontains`. Any difference
-   fails the run.
+   `numeric_add`, `int4_numeric`, `timestamptz_date`, `now`, `arraycontains`. A NULL row:
+   `unnest(anyarray)`, `jsonb_array_elements_text`; none: `generate_series(int, int)`,
+   `generate_series(bigint, bigint, bigint)`, `jsonb_object_keys`, `regexp_split_to_table`.
+   Any difference fails the run.
 2. **The hand entries' checks** (section 4).
 3. **`tests/test_introspection_builtins.py`** on the server: every entry is a built-in of
    its table's kind (`NULL_WHEN`'s not strict), named as `regprocedure` writes it, no

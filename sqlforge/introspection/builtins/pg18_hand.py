@@ -4,6 +4,7 @@ from sqlforge.introspection.builtins import (
     AggNull,
     Entry,
     NullWhen,
+    RowsNull,
     RuleEntry,
     WindowNull,
 )
@@ -539,5 +540,81 @@ FETCH_STRICT: tuple[Entry, ...] = (
             "jsonb_subscript_check_subscripts": "6b7de93dccea70cf",
         },
         "fetch_strict = true; its exec_setup's check_subscripts: NULL on a NULL subscript",
+    ),
+)
+
+# a set-returning function the generator can't read: its rows in a tuplestore, or of a row type
+_JSONB_EACH = {"each_worker_jsonb": "48ec01792bf34705"}
+_JSON_EACH = {
+    "each_worker": "45a0ca024784cb31",
+    "each_object_field_end": "63a614735138c3b5",
+}
+_TEXT_MODE = (
+    "the worker sets a NULL only in text mode, where a JSON null is an SQL NULL"
+)
+SET_RETURNING: tuple[RuleEntry[RowsNull], ...] = (
+    RuleEntry(
+        3208,
+        "jsonb_each(jsonb)",
+        {"jsonb_each": "4a64256f8b762258", **_JSONB_EACH},
+        f"{_TEXT_MODE}: a key, its value as jsonb (a JSON null too)",
+        RowsNull.never_at(0, 1),
+    ),
+    RuleEntry(
+        3932,
+        "jsonb_each_text(jsonb)",
+        {"jsonb_each_text": "2f553403fe8c433e", **_JSONB_EACH},
+        f"{_TEXT_MODE}: a key, its value's text NULL on a JSON null",
+        RowsNull.never_at(0),
+    ),
+    RuleEntry(
+        3958,
+        "json_each(json)",
+        {"json_each": "15b44225ee3c2e90", **_JSON_EACH},
+        f"{_TEXT_MODE} (normalize_results): a key, its value as json",
+        RowsNull.never_at(0, 1),
+    ),
+    RuleEntry(
+        3959,
+        "json_each_text(json)",
+        {"json_each_text": "f9d428b39a2723ba", **_JSON_EACH},
+        f"{_TEXT_MODE} (normalize_results): a key, its value's text NULL on a JSON null",
+        RowsNull.never_at(0),
+    ),
+    RuleEntry(
+        3219,
+        "jsonb_array_elements(jsonb)",
+        {
+            "jsonb_array_elements": "840510f38665d6d9",
+            "elements_worker_jsonb": "bdba4a4a2dd87eac",
+        },
+        f"{_TEXT_MODE}: each element as jsonb (a JSON null too)",
+        RowsNull.never_at(0),
+    ),
+    RuleEntry(
+        3955,
+        "json_array_elements(json)",
+        {
+            "json_array_elements": "65cdef872f2039bc",
+            "elements_worker": "6e63a8e1aff2326f",
+            "elements_array_element_end": "2450212fe94162ef",
+        },
+        f"{_TEXT_MODE} (normalize_results): each element as json",
+        RowsNull.never_at(0),
+    ),
+    RuleEntry(
+        1686,
+        "pg_get_keywords()",
+        {"pg_get_keywords": "28c0a028767254b9"},
+        "a NULL catcode and catdesc in a case that shouldn't be possible; the word, "
+        "barelabel and baredesc always set",
+        RowsNull.never_at(0, 2, 4),
+    ),
+    RuleEntry(
+        3322,
+        "unnest(tsvector)",
+        {"tsvector_unnest": "3a43b439b0210b2e"},
+        "the lexeme always set; positions and weights NULL on a stripped tsvector",
+        RowsNull.never_at(0),
     ),
 )

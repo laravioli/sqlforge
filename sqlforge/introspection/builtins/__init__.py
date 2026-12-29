@@ -12,6 +12,7 @@ class Builtins:
     aggregates: dict[int, AggNull]
     window_functions: dict[int, WindowNull]
     fetch_strict: frozenset[int]
+    set_returning: dict[int, RowsNull]
 
     @classmethod
     def load(cls, major: int) -> Builtins:
@@ -30,6 +31,10 @@ class Builtins:
             )
             | {e.oid: e.rule for e in hand.WINDOW_FUNCTIONS},
             fetch_strict=frozenset(e.oid for e in hand.FETCH_STRICT),
+            set_returning=dict.fromkeys(
+                generated.NEVER_NULL_SET_RETURNING, RowsNull.never_at(0)
+            )
+            | {e.oid: e.rule for e in hand.SET_RETURNING},
         )
 
 
@@ -45,7 +50,7 @@ class Entry:
 
 
 @dataclass(frozen=True)
-class RuleEntry[R: NullWhen | AggNull | WindowNull](Entry):
+class RuleEntry[R: NullWhen | AggNull | WindowNull | RowsNull](Entry):
     rule: R
 
 
@@ -79,6 +84,15 @@ class AggNull:
     @classmethod
     def on_no_values(cls, *args: int) -> AggNull:
         return cls(True, args)
+
+
+@dataclass(frozen=True)
+class RowsNull:
+    never: tuple[int, ...]
+
+    @classmethod
+    def never_at(cls, *columns: int) -> RowsNull:
+        return cls(columns)
 
 
 class WindowNull(StrEnum):

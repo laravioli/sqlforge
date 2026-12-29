@@ -32,6 +32,7 @@ class Proc:
     volatility: str
     args: list[str]
     retset: bool
+    rowtype: bool  # its result a row type: record, a composite (type_is_rowtype)
 
 
 @pytest.fixture(scope="module")
@@ -48,9 +49,10 @@ def builtins(major: int) -> Builtins:
 @pytest.fixture(scope="module")
 def procs(suite: Suite) -> dict[int, Proc]:
     rows = suite.db.fetch(
-        "SELECT oid, proname, prokind::text, proisstrict, provolatile::text,"
-        " proargtypes::regtype[]::text[], proretset"
-        " FROM pg_proc WHERE oid < 16384"
+        "SELECT p.oid, p.proname, p.prokind::text, p.proisstrict, p.provolatile::text,"
+        " p.proargtypes::regtype[]::text[], p.proretset,"
+        " p.prorettype = 'record'::regtype OR t.typtype = 'c'"
+        " FROM pg_proc p JOIN pg_type t ON t.oid = p.prorettype WHERE p.oid < 16384"
     )
     return {r[0]: Proc(*r[1:]) for r in rows}
 
@@ -87,6 +89,7 @@ def test_entries_are_builtins_of_their_kind(
     assert {procs[o].kind for o in builtins.aggregates} == {"a"}
     assert {procs[o].kind for o in builtins.window_functions} == {"w"}
     assert builtins.fetch_strict <= handlers
+    assert all(procs[o].kind == "f" and procs[o].retset for o in builtins.set_returning)
 
 
 def test_signatures(suite: Suite, major: int) -> None:
@@ -104,6 +107,7 @@ def test_signatures(suite: Suite, major: int) -> None:
         hand.AGGREGATES,
         hand.WINDOW_FUNCTIONS,
         hand.FETCH_STRICT,
+        hand.SET_RETURNING,
     ):
         named |= {e.oid: e.signature for e in table}
     rows = suite.db.fetch(
@@ -261,4 +265,33 @@ def test_aggregates_on_edge_rows(
                 got = _is_null(suite, f"({sql})")
                 if got is not None and got != null:
                     wrong.append(f"{sql}: {'NULL' if got else 'not NULL'}")
+    assert not wrong, "\n".join(wrong[:20])
+
+
+def test_set_returning_on_edge_values(
+    suite: Suite, builtins: Builtins, procs: dict[int, Proc]
+) -> None:
+    """a set-returning function's first rows hold no NULL at the columns the files say,
+    called in a select list (a value per call stops at LIMIT: generate_series over an
+    edge range would fill a tuplestore in FROM)"""
+    rng = random.Random(f"builtins_set_returning:{suite.seed}")
+    wrong = []
+    for oid, rule in sorted(builtins.set_returning.items()):
+        p = procs[oid]
+        if p.volatility == "v" or not all(values.supported(t) for t in p.args):
+            continue
+        calls = [c for c, _ in _calls(suite, oid, p, rng, nulls=False)]
+        for call in calls if p.args else [f'pg_catalog."{p.name}"()']:
+            rows = f"(SELECT {call} AS r LIMIT 100) AS s"
+            sql = (
+                f"SELECT (s.r).* FROM {rows}"
+                if p.rowtype
+                else f"SELECT s.r FROM {rows}"
+            )
+            try:
+                found = suite.db.fetch(sql)
+            except asyncpg.PostgresError:  # refused edge values: nothing to see
+                continue
+            if any(row[i] is None for row in found for i in rule.never):
+                wrong.append(call)
     assert not wrong, "\n".join(wrong[:20])
