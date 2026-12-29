@@ -18,7 +18,7 @@ from sqlforge.introspection.structures import (
     ViewType,
 )
 from sqlforge.tree.nodefuncs import BOOL_OID, RECORD_OID, expr_type
-from sqlforge.tree.nodes import Expr
+from sqlforge.tree.nodes import Expr, FuncExpr, OpExpr
 
 from .structures.relation import ViewStore
 from .structures.value import ArrayShape, Composite, Shape
@@ -44,7 +44,15 @@ class Catalog:
 
     def shape_of(self, e: Expr) -> Shape:
         oid = expr_type(e)
-        return "opaque" if oid is None else self.shape(oid)
+        if oid is None:
+            return "opaque"
+        match e:
+            case FuncExpr(funcid=fn) | OpExpr(opfuncid=fn) if oid == RECORD_OID and (
+                out := self.functions[fn].out
+            ):
+                return Composite.positional(tuple(("", self.shape(t)) for t in out))
+            case _:
+                return self.shape(oid)
 
     def shape(self, key: Oid) -> Shape:
         s = self._shapes.get(key)

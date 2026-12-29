@@ -107,6 +107,10 @@ SELECT p.oid AS oid
      , p.proisstrict AS strict
      , CAST(p.provolatile AS text) AS volatility
      , p.proretset AS retset
+     , ARRAY(SELECT a.t
+             FROM unnest(p.proallargtypes, p.proargmodes) WITH ORDINALITY AS a(t, m, i)
+             WHERE a.m IN ('o', 'b', 't')
+             ORDER BY a.i) AS out
      , CAST(a.aggtransfn AS oid) AS transfn
      , a.agginitval IS NULL AS initnull
      , NULLIF(CAST(a.aggfinalfn AS oid)

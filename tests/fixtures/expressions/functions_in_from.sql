@@ -93,3 +93,8 @@ SELECT 1 AS one WHERE EXISTS (SELECT FROM unnest(CAST(NULL AS int[])) AS x);
 -- note: regexp_split_to_table is strict, and never gives a NULL piece
 -- witness: INSERT INTO public.users (id, name, bio) VALUES (1, 'u', 'a b')
 SELECT u.bio, w FROM public.users u, regexp_split_to_table(u.bio, ' ') AS w;
+
+-- name: variadic_null_in_from :many
+-- expect: NUL
+-- note: concat is never NULL but on a VARIADIC NULL array (concat_internal), in FROM too
+SELECT c FROM concat(VARIADIC NULL::text[]) AS c;

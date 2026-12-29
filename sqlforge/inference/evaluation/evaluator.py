@@ -173,14 +173,9 @@ class Evaluator:
 
             # an operator runs its function (opfuncid) as a call (ExecInitFunc), a
             # comparison too: a = b, a < b, BETWEEN's two, x IN (a, b) with a column among
-            # a, b, CASE x WHEN v's test. One whose function returns a set is a
-            # set-returning call (opretset, below)
+            # a, b, CASE x WHEN v's test. Any other operator is a call (below)
             case OpExpr(opretset=False, args=(left, right)):
                 return self._binary(e, self.to_operand(left), self.to_operand(right))
-
-            # -x, ~x, @x
-            case OpExpr(opretset=False, opfuncid=fn, args=args):
-                return self.feval.call(fn, [self.eval(a) for a in args or ()], e)
 
             # x op ANY|ALL (array), x [NOT] IN (1, 2) (= ANY, <> ALL), x LIKE ANY (array)
             case ScalarArrayOpExpr(args=(left, right)):
@@ -306,15 +301,15 @@ class Evaluator:
             case Aggref(agglevelsup=0):
                 return self.notebook.aggregate(e, lambda: self._aggregate(e))
 
-            # a call, as an operator's (_call): lower(s), a cast that runs a function too
-            # (x::bigint is int8(x), x::numeric numeric(x)). A VARIADIC array written as
-            # such, NULL, may make it NULL, as each function's code says: concat(VARIADIC
-            # NULL) is NULL (concat_internal), format('a', VARIADIC NULL) is 'a'
-            case FuncExpr(funcretset=False, funcid=fn, args=args):
-                values = [self.eval(a) for a in args or ()]
-                call = self.feval.call(fn, values, e)
-                if e.funcvariadic:
-                    call = call.null_when(values[-1].null & ctx.fresh(Kind.MAYBE))
+            # a call (FEval.call): lower(s), -x, a cast that runs a function (x::bigint
+            # is int8(x)), a set-returning call. Several set-returning calls in the
+            # select list run side by side, one that has run out NULL while another has
+            # a row (ExecProjectSRF); which rows come out: ScopedAnalyzer._project
+            case FuncExpr(funcid=fn, args=args) | OpExpr(opfuncid=fn, args=args):
+                call = self.feval.call(fn, [self.eval(a) for a in args or ()], e)
+                calls = self.env.analyzer.query.set_returning
+                if len(calls) > 1 and e in calls:
+                    call = call.null_when(ctx.fresh(Kind.MAYBE))
                 return call
 
             # f(x => 1)'s argument: its value, which the planner puts in its place
@@ -380,22 +375,6 @@ class Evaluator:
 
             case WindowFunc():
                 return self._window(e)
-
-            # a set-returning call in the select list, a function or an operator whose
-            # function returns a set (ExecInitFunctionResultSet runs both alike): a call
-            # (FEval.call), its value the one its rows give, never NULL where the
-            # built-ins file says so. A strict one gives no row on a NULL argument, so is
-            # NULL beside the other calls' rows (ExecMakeFunctionResultSet); several run
-            # side by side, one that has run out NULL while another has a row
-            # (ExecProjectSRF). Which rows come out: ScopedAnalyzer._project
-            case (
-                FuncExpr(funcretset=True, funcid=fn, args=args)
-                | OpExpr(opretset=True, opfuncid=fn, args=args)
-            ):
-                call = self.feval.call(fn, [self.eval(a) for a in args or ()], e)
-                if len(self.env.analyzer.query.set_returning) > 1:
-                    call = call.null_when(ctx.fresh(Kind.MAYBE))
-                return call
 
             case Aggref():
                 # an outer query's aggregate

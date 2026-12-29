@@ -32,21 +32,31 @@ class FEval:
     def call(self, funcid: Oid, args: Sequence[Value], e: Expr) -> Value:
         ctx = self.ctx
         fn = self.catalog.functions[funcid]
+        shape = self.catalog.shape_of(e)
         skipped = ctx.any(a.null for a in args) if fn.strict else ctx.false
+        if isinstance(e, FuncExpr) and e.funcvariadic:
+            skipped |= args[-1].null & ctx.fresh(Kind.MAYBE)
         match fn.return_null:
             case "never_null":
                 called = ctx.false
             case NullWhen() as rule:
                 picked = [args[i].null for i in rule.args]
                 called = ctx.all(picked) if rule.all else ctx.any(picked)
+            case RowsNull(never=never) if never and isinstance(shape, Composite):
+                return Record(
+                    shape,
+                    skipped,
+                    tuple(
+                        lift(ctx.false if i in never else ctx.fresh(Kind.MAYBE), s, ctx)
+                        for i, (_, s) in enumerate(shape.fields)
+                    ),
+                )
             case RowsNull(never=never):
                 called = ctx.false if never else ctx.fresh(Kind.MAYBE)
             case None:
                 called = ctx.fresh(Kind.MAYBE)
+        return lift(skipped | called, shape, ctx)
 
-        return lift(skipped | called, self.catalog.shape_of(e), ctx)
-
-    # this is slop
     def split(self, f: RangeTblFunction, value: Value) -> tuple[Value, ...]:
         ctx, types = self.ctx, f.funccoltypes or ()
         if not self.catalog.is_row_type(cast(Expr, f.funcexpr)):
@@ -58,24 +68,11 @@ class FEval:
                     for n in range(1, len(types) + 1)
                 )
             # a record a call returns: no layout known, each column maybe NULL, and
-            # NULL where the row is. A column a set-returning built-in never gives NULL
-            # is NULL only there (jsonb_each's key and value, the built-ins file)
+            # NULL where the row is
             case _:
-                match f.funcexpr:
-                    case FuncExpr(funcretset=True, funcid=fn):
-                        rule = self.catalog.functions[fn].return_null
-                    # a call that gives one row: no rule about its columns
-                    case _:
-                        rule = None
-                never = rule.never if isinstance(rule, RowsNull) else ()
                 return tuple(
-                    lift(
-                        value.null
-                        | (ctx.false if i in never else ctx.fresh(Kind.MAYBE)),
-                        self.catalog.shape(o),
-                        ctx,
-                    )
-                    for i, o in enumerate(types)
+                    lift(value.null | ctx.fresh(Kind.MAYBE), self.catalog.shape(o), ctx)
+                    for o in types
                 )
 
     def aggregate_rule(self, a: Aggregate, nargs: int) -> AggNull | None:

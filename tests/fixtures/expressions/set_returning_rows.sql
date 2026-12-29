@@ -57,3 +57,13 @@ SELECT t.lexeme, t.positions FROM unnest(strip('a:1 b'::tsvector) || 'c:2'::tsve
 -- note: g's call runs in FROM, apart from the select list's two, which run side by side:
 -- unnest(ARRAY[1]) runs out on the second row, g never
 SELECT g, unnest(ARRAY[1]) AS a, unnest(ARRAY[1, 2]) AS b FROM generate_series(1, 2) AS g;
+
+-- name: select_list_out_key :many
+-- expect: NN
+-- note: jsonb_each_text's row is its OUT columns (key, value): the key is never NULL
+SELECT (jsonb_each_text('{"a": null}'::jsonb)).key AS k;
+
+-- name: select_list_out_value :many
+-- expect: NUL
+-- note: the value of a JSON null in text mode is an SQL NULL: the rule names only the key
+SELECT (jsonb_each_text('{"a": null}'::jsonb)).value AS v;

@@ -164,6 +164,7 @@ class PGRoutine(Struct, frozen=True):
 class Function(PGRoutine, frozen=True):
     strict: bool
     return_null: FnNull | RowsNull | None
+    out: tuple[Oid, ...]
 
 
 class Aggregate(PGRoutine, frozen=True):
