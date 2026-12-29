@@ -65,3 +65,10 @@ SELECT j.nick, j.maybe, j.id FROM (tree_map.names a JOIN tree_map.holes b USING 
 -- expect: NN ⊤ ⊤
 -- note: a FULL JOIN's merged column is COALESCE(a.id, b.id): one side is always there
 SELECT id, a.nick, b.sure FROM tree_map.names a FULL JOIN tree_map.holes b USING (id);
+
+-- name: join_row_after_a_drop :many
+-- expect: NN
+-- note: joined's join lost y after the view was stored: its row is (x, z), both NOT NULL,
+-- so j IS NOT NULL holds on every row (flatten_join_alias_vars leaves y out)
+-- witness: INSERT INTO tree_map.join_left (x) VALUES (1); INSERT INTO tree_map.join_right (z) VALUES (2)
+SELECT v.x FROM tree_map.joined v;

@@ -98,3 +98,11 @@ SELECT u.bio, w FROM public.users u, regexp_split_to_table(u.bio, ' ') AS w;
 -- expect: NUL
 -- note: concat is never NULL but on a VARIADIC NULL array (concat_internal), in FROM too
 SELECT c FROM concat(VARIADIC NULL::text[]) AS c;
+
+-- name: row_with_a_hole_not_null :many
+-- expect: NN NN NN NN
+-- note: r is (generate_series, a, [dropped], b, ordinality): its IS NOT NULL skips the
+-- dropped attribute (ExecEvalRowNullInt), and one_pair(1) is ROW(1, 'x')
+SELECT r.generate_series, r.a, r.b, r.ordinality
+FROM ROWS FROM (generate_series(1, 1), fn_from.one_pair(1)) WITH ORDINALITY AS r
+WHERE r IS NOT NULL;

@@ -8,7 +8,6 @@ from sqlforge.inference.catalog import Catalog
 from sqlforge.inference.context import Context, Kind
 from sqlforge.inference.structures.value import (
     Composite,
-    Opaque,
     Record,
     Value,
     lift,
@@ -62,11 +61,10 @@ class FEval:
         if not self.catalog.is_row_type(cast(Expr, f.funcexpr)):
             return (value,)
         match value:
+            # a row type's live attributes: a dropped one has no column (Catalog.dropped
+            # says where it was)
             case Record(shape=Composite(attnums=attnums)):
-                return tuple(
-                    value.field(n) if n in attnums else Opaque(ctx.true)
-                    for n in range(1, len(types) + 1)
-                )
+                return tuple(value.field(n) for n in attnums)
             # a record a call returns: no layout known, each column maybe NULL, and
             # NULL where the row is
             case _:

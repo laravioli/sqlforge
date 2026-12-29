@@ -88,13 +88,19 @@ class Relation:
             self.invariant,
         )
 
-    def unstored(self, rtindex: RtIndex, names: tuple[str, ...]) -> Row:
+    def unstored(
+        self, rtindex: RtIndex, names: tuple[str, ...], dropped: tuple[int, ...] = ()
+    ) -> Row:
         """unstored FROM item rtindex"""
+        live = tuple(n for n in range(1, len(names) + 1) if n not in dropped)
         return Row(
             {
                 rtindex: Record(
-                    Composite.positional(
-                        tuple(zip(names, (c.shape for c in self.columns)))
+                    Composite(
+                        tuple(
+                            (names[n - 1], c.shape) for n, c in zip(live, self.columns)
+                        ),
+                        live,
                     ),
                     self.ctx.false,
                     self.columns,

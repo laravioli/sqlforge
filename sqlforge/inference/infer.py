@@ -204,17 +204,18 @@ class ScopedAnalyzer:
                 return self.child(rte.subquery, env).unstored(rtindex, names)
 
             case RTEKind.RTE_JOIN | RTEKind.RTE_GROUP:
+                exprs = rte.joinaliasvars or rte.groupexprs or ()
+                dropped = tuple(n for n, x in enumerate(exprs, 1) if x is None)
+                ev = Evaluator(env)
                 return Relation.from_cols(
                     self.ctx,
-                    tuple(
-                        Opaque(self.ctx.true) if x is None else Evaluator(env).eval(x)
-                        for x in rte.joinaliasvars or rte.groupexprs or ()
-                    ),
+                    tuple(ev.eval(x) for x in exprs if x is not None),
                     self.ctx.true,
-                ).unstored(rtindex, names)
+                ).unstored(rtindex, names, dropped)
 
             case RTEKind.RTE_FUNCTION:
-                return self.functions(rte, env).unstored(rtindex, names)
+                dropped = self.catalog.dropped(rte.functions or ())
+                return self.functions(rte, env).unstored(rtindex, names, dropped)
 
             case RTEKind.RTE_TABLEFUNC if rte.tablefunc is not None:
                 return self.table_function(rte.tablefunc, env).unstored(rtindex, names)

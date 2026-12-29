@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass
 from typing import cast
 
@@ -18,7 +18,7 @@ from sqlforge.introspection.structures import (
     ViewType,
 )
 from sqlforge.tree.nodefuncs import BOOL_OID, RECORD_OID, expr_type
-from sqlforge.tree.nodes import Expr, FuncExpr, OpExpr
+from sqlforge.tree.nodes import Expr, FuncExpr, OpExpr, RangeTblFunction
 
 from .structures.relation import ViewStore
 from .structures.value import ArrayShape, Composite, Shape
@@ -74,6 +74,24 @@ class Catalog:
 
             self._shapes[key] = s
         return s
+
+    def dropped(self, functions: Sequence[RangeTblFunction]) -> tuple[int, ...]:
+        """
+        the attributes dropped from the row types a FROM item's functions return,
+        numbered in the item (get_rte_attribute_is_dropped)
+        """
+        dropped: list[int] = []
+        start = 0
+        for f in functions:
+            shape = self.shape_of(cast(Expr, f.funcexpr))
+            if isinstance(shape, Composite):
+                dropped += (
+                    start + n
+                    for n in range(1, f.funccolcount + 1)
+                    if n not in shape.attnums
+                )
+            start += f.funccolcount
+        return tuple(dropped)
 
     def is_row_type(self, e: Expr) -> bool:
         oid = expr_type(e)

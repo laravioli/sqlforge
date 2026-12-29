@@ -25,3 +25,12 @@ CREATE TABLE tree_map.last_gone (a int NOT NULL, b int NOT NULL, c int);
 ALTER TABLE tree_map.last_gone DROP COLUMN c;
 CREATE TABLE tree_map.mid_gone (a int NOT NULL, x int, b int NOT NULL);
 ALTER TABLE tree_map.mid_gone DROP COLUMN x;
+-- a join stored in a view, then a column dropped from one side: the view's join keeps a NULL
+-- in its place (AcquireRewriteLocks), and no dependency stops the drop, though the view tests
+-- the join's whole row
+CREATE TABLE tree_map.join_left (x int NOT NULL, y int);
+CREATE TABLE tree_map.join_right (z int NOT NULL);
+CREATE VIEW tree_map.joined AS
+    SELECT j.x FROM (tree_map.join_left JOIN tree_map.join_right ON true) AS j
+    WHERE j IS NOT NULL;
+ALTER TABLE tree_map.join_left DROP COLUMN y;
