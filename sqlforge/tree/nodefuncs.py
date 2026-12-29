@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
-
 from .enums import SubLinkType
 from .nodes import *
 
@@ -11,17 +9,6 @@ TEXT_OID = 25
 XML_OID = 142
 RECORD_OID = 2249
 _IS_XMLSERIALIZE, _IS_DOCUMENT = 6, 7
-
-
-def walk(node: Node) -> Iterator[Node]:
-    stack: list = [node]
-    while stack:
-        n = stack.pop()
-        if isinstance(n, tuple):
-            stack.extend(n)
-        elif isinstance(n, Node):
-            yield n
-            stack.extend(getattr(n, a) for a in n.__struct_fields__)
 
 
 def expr_type(e: Node) -> Oid | None:

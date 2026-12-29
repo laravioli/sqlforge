@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+from functools import cached_property
 from typing import Literal
 
 from msgspec import Struct
@@ -702,7 +704,7 @@ class OnConflictExpr(Node, frozen=True):
 # ╚══════════════════════════════════════╝
 
 
-class Query(Node, frozen=True):
+class Query(Node, frozen=True, dict=True):
     """
     a query: a SELECT, an INSERT, an UPDATE, a DELETE, a MERGE (commandType), at the top or
     in a subquery, a WITH query, a view the rewriter expanded. Its FROM items are its range
@@ -754,6 +756,16 @@ class Query(Node, frozen=True):
     setOperations: SetOperationStmt | None
     constraintDeps: tuple[Oid, ...] | None
     withCheckOptions: tuple[WithCheckOption, ...] | None
+
+    @cached_property
+    def set_returning(self) -> tuple[FuncExpr | OpExpr, ...]:
+        return tuple(
+            n
+            for target in self.targetList or ()
+            for n in walk(target.expr, Query)
+            if (isinstance(n, FuncExpr) and n.funcretset)
+            or (isinstance(n, OpExpr) and n.opretset)
+        )
 
 
 class RangeTblEntry(Node, frozen=True):
@@ -956,3 +968,15 @@ class SetOperationStmt(Node, frozen=True):
     groupClauses: tuple[SortGroupClause, ...] | None
     lcasts: tuple[Expr, ...] | None
     rcasts: tuple[Expr, ...] | None
+
+
+def walk(node: Node, prune: type[Node] | None = None) -> Iterator[Node]:
+    stack: list = [node]
+    while stack:
+        n = stack.pop()
+        if isinstance(n, tuple):
+            stack.extend(n)
+        elif isinstance(n, Node):
+            yield n
+            if prune is None or not isinstance(n, prune):
+                stack.extend(getattr(n, a) for a in n.__struct_fields__)

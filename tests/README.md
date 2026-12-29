@@ -475,6 +475,10 @@ try every way to store a NULL).
 - `volatile_operators.sql`: schema `volatile_ops`, for `expressions/volatile_operators.sql`:
   a user's operators on volatile functions, which draw from a sequence (of four calls in a
   row three answer true, one false), so that two reads of one expression give two answers.
+- `set_returning_calls.sql`: schema `srf_ops`, for `expressions/set_returning_calls.sql`: a
+  user's operator `###` whose strict function returns a set (`a ### b` gives `a` to `b`),
+  which the executor runs as a set-returning call beside the select list's other ones.
+  PostgreSQL ships no such operator.
 
 The random data sets (`support/data.py`, `--datasets`, `--seed`) fill the base tables of the
 schemas `support/suite.py` lists (not `cm`: its rows are what its queries read). Each table
@@ -679,7 +683,9 @@ same seed on the commit before it. Such a run isn't compared with the last one, 
 
 - `test_generators.py` runs: `general` and `general_casts` (the evaluator's differential
   fuzzer over pz), `notebook` (a pool of expressions reused across a scope), `functions` and
-  `function_calls*` (calls of built-in and user functions, shadowing names), `predicates`,
+  `function_calls*` (calls of built-in and user functions, shadowing names; `functions` also
+  puts a set-returning call on `t1.arr` beside a window function, a GROUP BY, a window key or
+  another call, since random rows put a NULL `arr` beside a filled one), `predicates`,
   `casts`, `stored` and `composites` (stored rows and composites of fz), `rv_rows`, `rv_types`
   and `row_merges` (rows, casts and type resolution), `shop_scopes` and `shop_users` (rows
   travelling through scopes), `rules` (the simplification rules' patterns over cmp), `trees*`

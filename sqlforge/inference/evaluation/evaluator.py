@@ -173,12 +173,13 @@ class Evaluator:
 
             # an operator runs its function (opfuncid) as a call (ExecInitFunc), a
             # comparison too: a = b, a < b, BETWEEN's two, x IN (a, b) with a column among
-            # a, b, CASE x WHEN v's test
-            case OpExpr(args=(left, right)):
+            # a, b, CASE x WHEN v's test. One whose function returns a set is a
+            # set-returning call (opretset, below)
+            case OpExpr(opretset=False, args=(left, right)):
                 return self._binary(e, self.to_operand(left), self.to_operand(right))
 
             # -x, ~x, @x
-            case OpExpr(opfuncid=fn, args=args):
+            case OpExpr(opretset=False, opfuncid=fn, args=args):
                 return self.feval.call(fn, [self.eval(a) for a in args or ()], e)
 
             # x op ANY|ALL (array), x [NOT] IN (1, 2) (= ANY, <> ALL), x LIKE ANY (array)
@@ -389,8 +390,22 @@ class Evaluator:
             case WindowFunc():
                 return self._window(e)
 
+            # a set-returning call in the select list, a function or an operator whose
+            # function returns a set (ExecInitFunctionResultSet runs both alike): a value
+            # its rows give, maybe NULL. A strict one gives no row on a NULL argument
+            # (gives_rows), so is NULL beside the other calls' rows
+            # (ExecMakeFunctionResultSet); several run side by side, one that has run out
+            # NULL while another has a row (ExecProjectSRF). Which rows come out:
+            # ScopedAnalyzer._project_set. A call in FROM reads its value here too, its
+            # rows bound by its FROM item (ScopedAnalyzer.functions)
+            case FuncExpr(funcretset=True) | OpExpr(opretset=True):
+                null = ctx.fresh(Kind.MAYBE) | ~self.gives_rows(e)
+                if len(self.env.analyzer.query.set_returning) > 1:
+                    null |= ctx.fresh(Kind.MAYBE)
+                return self.to_value(null, e)
+
             # this block should stay here
-            # a set-returning call: its rows are feature 3's. An outer query's aggregate
+            # an outer query's aggregate
             case FuncExpr() | Aggref():
                 return self.to_value(ctx.fresh(Kind.MAYBE), e)
 
@@ -675,14 +690,25 @@ class Evaluator:
     def gives_rows(self, e: Expr | TableFunc):
         """does the expression return rows (set-returning fn)"""
         match e:
-            case FuncExpr(funcretset=True, funcid=fn, args=args) if (
-                self.catalog.functions[fn].strict
-            ):
+            # a strict function skips its call on a NULL argument: an empty set
+            # (ExecMakeFunctionResultSet). An operator runs its function, opfuncid
+            case (
+                FuncExpr(funcretset=True, funcid=fn, args=args)
+                | OpExpr(opretset=True, opfuncid=fn, args=args)
+            ) if self.catalog.functions[fn].strict:
                 return ~self.ctx.any(self.eval(a).null for a in args or ())
             case TableFunc(docexpr=doc) if doc is not None:
                 return ~self.eval(doc).null
             case _:
                 return self.ctx.true
+
+    def any_gives_rows(self, calls: Sequence[Expr]) -> Formula:
+        """
+        set-returning calls run side by side give a row while one of them still has one:
+        no row once every call has run out (ExecProjectSRF). SELECT unnest(p.tags),
+        generate_subscripts(p.tags, 1): no row for a post whose tags are NULL
+        """
+        return self.ctx.any(self.gives_rows(c) for c in calls)
 
     def table_columns(self, tf: TableFunc) -> tuple[Value, ...]:
         ctx, never = self.ctx, {tf.ordinalitycol, *tf.notnulls}

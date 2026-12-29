@@ -373,6 +373,7 @@ class GenFn(Gen):
             "from",
             "from",
             "srf",
+            "srf_beside",
             "lateral",
             "view",
         )
@@ -451,6 +452,8 @@ class GenFn(Gen):
             if "array_agg" in srf:
                 return f"SELECT {srf} AS c0, count(*) AS c1 FROM t1"
             return f"SELECT {srf} AS c0{', ' + args if args else ''}{more} FROM t1"
+        if shape == "srf_beside":
+            return self.srf_beside()
         if shape == "lateral":
             self.scope = [("t1", "t1"), ("l", "t2")]
             agg = self.pick(
@@ -477,6 +480,65 @@ class GenFn(Gen):
             "SELECT v1.id, v1.a FROM v1",
             f"SELECT count(*) AS n, max(v1.a) AS m FROM v1 WHERE {self.pick('v1.a > 0', 'true')}",
         )
+
+    def srf_beside(self) -> str:
+        """
+        a set-returning call on t1.arr beside what reads other rows: a window function
+        reads them before the call runs, an aggregate too; a GROUP BY or window key's call
+        runs before the Agg or the window; calls side by side give a row while one has
+        some. Random rows put a NULL arr beside a filled one
+        """
+        self.scope = [("t1", "t1")]
+        call = self.pick(
+            "unnest(t1.arr)",
+            "generate_subscripts(t1.arr, 1)",
+            "generate_series(1, array_length(t1.arr, 1))",
+            "unnest(t1.arr)::text",
+        )
+        window = self.pick(
+            "lag(t1.arr, 1, '{}'::int[]) OVER (ORDER BY t1.id)",
+            "lead(t1.a, 1, 0) OVER (ORDER BY t1.id)",
+            "first_value(t1.arr) OVER (ORDER BY t1.id)",
+            "last_value(t1.c) OVER (ORDER BY t1.id ROWS BETWEEN UNBOUNDED PRECEDING"
+            " AND UNBOUNDED FOLLOWING)",
+            "nth_value(t1.arr, 2) OVER (ORDER BY t1.id ROWS BETWEEN UNBOUNDED PRECEDING"
+            " AND UNBOUNDED FOLLOWING)",
+            "max(t1.a) OVER ()",
+            "count(t1.arr) OVER ()",
+        )
+        where = f" WHERE {self.bool_(1)}" if self.chance(0.3) else ""
+        kind = self.pick("window", "group", "group_by_call", "aggregate", "key", "two")
+        if kind == "window":
+            return f"SELECT t1.arr, {call} AS c0, {window} AS c1 FROM t1{where}"
+        if kind == "group":
+            over = (
+                ", lag(t1.arr, 1, '{}'::int[]) OVER (ORDER BY t1.arr NULLS FIRST) AS c2"
+                if self.chance(0.5)
+                else ""
+            )
+            agg = self.pick("max(t1.a)", "count(*)", "min(t1.c)")
+            return f"SELECT t1.arr, {call} AS c0, {agg} AS c1{over} FROM t1{where} GROUP BY t1.arr"
+        if kind == "group_by_call":
+            return f"SELECT {call} AS c0, count(*) AS c1, max(t1.a) AS c2 FROM t1{where} GROUP BY 1"
+        if kind == "aggregate":
+            return (
+                "SELECT unnest(array_agg(t1.a)) AS c0, max(t1.c) AS c1,"
+                f" lag(max(t1.a), 1, 0) OVER () AS c2 FROM t1{where}"
+            )
+        if kind == "key":
+            key = self.pick("PARTITION BY", "ORDER BY")
+            return (
+                f"SELECT t1.arr, t1.a, lag(t1.a, 1, 0) OVER ({key} {call}) AS c0,"
+                f" rank() OVER ({key} {call}) AS c1 FROM t1{where}"
+            )
+        # two calls side by side, on the same array or not
+        other = self.pick(
+            "unnest(t1.arr)",
+            "generate_subscripts(t1.arr, 1)",
+            "generate_series(1, t1.a % 3)",
+            "unnest(ARRAY[1, NULL])",
+        )
+        return f"SELECT t1.arr, t1.a, {call} AS c0, {other} AS c1 FROM t1{where}"
 
     def from_item(self, d: int) -> tuple[str, list[str]]:
         """a function in FROM, aliased f, and its column names"""

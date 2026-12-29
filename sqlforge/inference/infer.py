@@ -160,12 +160,18 @@ class ScopedAnalyzer:
             for target in self.query.targetList or ()
             if not target.resjunk
         )
-        invariant = row.invariant & self.ctx.all(self.side)
+        match self.query.set_returning:
+            case ():
+                out = row.invariant
+            case calls:
+                out = row.filter(
+                    Evaluator(self.env(row)).any_gives_rows(calls)
+                ).invariant
 
         return Relation(
             ctx=self.ctx,
             columns=columns,
-            invariant=invariant,
+            invariant=out & self.ctx.all(self.side),
         )
 
     def source(self, rtindex: int, env: Env) -> Row:
