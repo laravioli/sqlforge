@@ -1,10 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 from functools import reduce
 from typing import Protocol
 
-from sqlforge.inference.catalog import Catalog
+from msgspec import Struct
+from msgspec.structs import replace
+
+from sqlforge.inference.catalog import Catalog, View
 from sqlforge.inference.context import Context, Formula
 from sqlforge.inference.structures.relation import Relation, Row, RtIndex, Subquery
 from sqlforge.inference.structures.value import Record
@@ -15,31 +17,34 @@ from .notebook import Notebook
 
 class AnalyzerProtocol(Protocol):
     query: Query
-    ctx: Context
-    catalog: Catalog
-    notebook: Notebook
+
+    def view(self, view: View, rtindex: int, query: Query) -> Row: ...
 
     def subquery(self, expr: Query, env: Env) -> Subquery: ...
 
     def cte(self, name: str) -> Relation: ...
 
+    def child(self, stmt: Query, outer: Env | None) -> Relation: ...
 
-@dataclass(frozen=True, slots=True)
-class Env:
+
+class Env(Struct, frozen=True):
     """
-    A view of the current row, at this point of evaluation
+    A view of the current row and his context, at this point of evaluation
     """
 
-    analyzer: AnalyzerProtocol
+    scope: AnalyzerProtocol
+    ctx: Context
+    catalog: Catalog
+    notebook: Notebook
     row: Row
     outer: Env | None
 
     def bind(self, row: Row) -> Env:
-        return Env(self.analyzer, row, self.outer)
+        return replace(self, row=row)
 
     def extend(self, *rows: Row) -> Env:
         row = reduce(Row.cross, (self.row, *rows))
-        return Env(self.analyzer, row, self.outer)
+        return replace(self, row=row)
 
     def item(self, rtindex: RtIndex, levelsup: int) -> Record:
         """
@@ -55,8 +60,7 @@ class Env:
                 return self
 
 
-@dataclass(frozen=True, slots=True)
-class ProjectSet(Env):
+class ProjectSet(Env, frozen=True):
     """
     The evaluation inside a ProjectSet node: each set-returning call run in it, with whether
     the call has a row on the row evaluated (ProjectSetState.elemdone). The row stays the

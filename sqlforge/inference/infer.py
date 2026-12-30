@@ -1,28 +1,33 @@
 from __future__ import annotations
 
 import logging
-from functools import reduce
 from typing import cast
 
+from sqlforge.inference.executor.scan import (
+    CteScan,
+    FunctionScan,
+    SeqScan,
+    SubqueryScan,
+    TableFuncScan,
+    ValuesScan,
+    ViewScan,
+)
 from sqlforge.introspection.structures import Oid
 from sqlforge.tree.enums import CmdType, GroupingSetKind, RTEKind
 from sqlforge.tree.nodes import (
     Expr,
     JoinExpr,
     Query,
-    RangeTblEntry,
     RangeTblRef,
     SetOperationStmt,
-    TableFunc,
 )
 
 from . import transfer as t
 from .catalog import Catalog, Table, View
 from .context import Context, Formula, Kind
-from .evaluation import Env, Evaluator, Notebook
+from .eval import Env, Evaluator, Notebook
 from .exception import Unsupported
 from .structures.relation import Group, Relation, Row, Subquery, Template
-from .structures.value import Opaque
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +44,7 @@ class ScopedAnalyzer:
         self._cte_cache: dict[str, Template] = {}
 
     def env(self, row: Row) -> Env:
-        return Env(self, row, self.outer)
+        return Env(self, self.ctx, self.catalog, self.notebook, row, self.outer)
 
     def analyse(self) -> Relation:
         if self.query.commandType != CmdType.CMD_SELECT:
@@ -126,7 +131,7 @@ class ScopedAnalyzer:
                 return row.cross(self.source(expr.rtindex, env.bind(row)))
 
             case RangeTblRef(rtindex=n):
-                return self.source(n, env)
+                return self.scan(n)(env)
 
     def _where(self, row: Row):
         where = self.query.jointree.quals
@@ -175,27 +180,62 @@ class ScopedAnalyzer:
             invariant=row.filter(out).invariant & self.ctx.all(self.side),
         )
 
-    def source(self, rtindex: int, env: Env) -> Row:
-        """FROM item rtindex, one row, by its kind (rtekind)"""
+    def scan(self, rtindex: int):
         rte = (self.query.rtable or ())[rtindex - 1]
         names = tuple(rte.eref.colnames or ())
 
         match rte.rtekind:
             case RTEKind.RTE_RELATION if rte.relid is not None:
                 table = cast(Table | None, self.catalog.relations.get(rte.relid))
-                if table:
-                    return self.analyzer.table(table, rtindex)
-                raise Unsupported(f"relation {rte.relid} outside the fetched catalog")
+                if not table:
+                    raise Unsupported(
+                        f"relation {rte.relid} outside the fetched catalog"
+                    )
+                return SeqScan(rtindex, table)
 
             case RTEKind.RTE_SUBQUERY if rte.subquery is not None:
                 if rte.relkind == "v" and rte.relid is not None:
                     view = cast(View | None, self.catalog.relations.get(rte.relid))
-                    if view:
-                        return self.analyzer.view(view, rtindex, rte.subquery)
-                    raise Unsupported(f"view {rte.relid} outside the fetched catalog")
+                    if not view:
+                        raise Unsupported(
+                            f"view {rte.relid} outside the fetched catalog"
+                        )
+                    return ViewScan(rtindex, view, rte.subquery)
 
-                return self.child(rte.subquery, env).unstored(rtindex, names)
+                return SubqueryScan(rtindex, names, rte.subquery)
 
+            case RTEKind.RTE_FUNCTION:
+                return FunctionScan(
+                    rtindex,
+                    names,
+                    rte.functions or (),
+                    bool(rte.funcordinality),
+                    self.catalog.dropped(rte.functions or ()),
+                )
+
+            case RTEKind.RTE_TABLEFUNC if rte.tablefunc is not None:
+                return TableFuncScan(rtindex, names, rte.tablefunc)
+
+            case RTEKind.RTE_CTE:
+                if rte.self_reference:
+                    raise Unsupported("WITH RECURSIVE's self-reference is not read yet")
+
+                return CteScan(
+                    rtindex, names, cast(int, rte.ctelevelsup), cast(str, rte.ctename)
+                )
+
+            case RTEKind.RTE_VALUES:
+                return ValuesScan(rtindex, names, rte.values_lists or ())
+
+            case _:
+                raise Unsupported(f"FROM item of kind {rte.rtekind.name}")
+
+    def source(self, rtindex: int, env: Env) -> Row:
+        """FROM item rtindex, one row, by its kind (rtekind)"""
+        rte = (self.query.rtable or ())[rtindex - 1]
+        names = tuple(rte.eref.colnames or ())
+
+        match rte.rtekind:
             case RTEKind.RTE_JOIN | RTEKind.RTE_GROUP:
                 exprs = rte.joinaliasvars or rte.groupexprs or ()
                 dropped = tuple(n for n, x in enumerate(exprs, 1) if x is None)
@@ -206,51 +246,8 @@ class ScopedAnalyzer:
                     self.ctx.true,
                 ).unstored(rtindex, names, dropped)
 
-            case RTEKind.RTE_FUNCTION:
-                dropped = self.catalog.dropped(rte.functions or ())
-                return self.functions(rte, env).unstored(rtindex, names, dropped)
-
-            case RTEKind.RTE_TABLEFUNC if rte.tablefunc is not None:
-                return self.table_function(rte.tablefunc, env).unstored(rtindex, names)
-
-            case RTEKind.RTE_CTE:
-                if rte.self_reference:
-                    raise Unsupported("WITH RECURSIVE's self-reference is not read yet")
-
-                return (
-                    env.up(cast(int, rte.ctelevelsup))
-                    .analyzer.cte(cast(str, rte.ctename))
-                    .unstored(rtindex, names)
-                )
-
-            case RTEKind.RTE_VALUES:
-                ev = Evaluator(env)
-                lists = (
-                    Relation(self.ctx, tuple(ev.eval(x) for x in row), self.ctx.true)
-                    for row in rte.values_lists or ()
-                )
-                return reduce(Relation.union, lists).unstored(rtindex, names)
-
             case _:
                 raise Unsupported(f"FROM item of kind {rte.rtekind.name}")
-
-    def functions(self, rte: RangeTblEntry, env: Env) -> Relation:
-        ctx, ev = self.ctx, Evaluator(env)
-        each: list[Relation] = []
-        for f in rte.functions or ():
-            e = cast(Expr, f.funcexpr)  # the parser always sets it
-
-            value = ev.eval(e)
-            each.append(Relation(ctx, ev.feval.split(f, value), ev.gives_rows(e)))
-        rows = t.rows_from(ctx, each)
-        if rte.funcordinality:
-            return Relation(ctx, (*rows.columns, Opaque(ctx.false)), rows.invariant)
-        return rows
-
-    def table_function(self, tf: TableFunc, env: Env) -> Relation:
-        """XMLTABLE, JSON_TABLE"""
-        ev = Evaluator(env)
-        return Relation(self.ctx, ev.table_columns(tf), ev.gives_rows(tf))
 
     def cte(self, name: str) -> Relation:
         template = self._cte_cache.get(name)
@@ -267,6 +264,9 @@ class ScopedAnalyzer:
         self.side.append((~sub.empty).implies(relation.invariant))
         return sub
 
+    def view(self, view: View, rtindex: int, query: Query) -> Row:
+        return self.analyzer.view(view, rtindex, query)
+
 
 class Analyzer:
     def __init__(
@@ -280,9 +280,6 @@ class Analyzer:
 
     def run(self, query: Query):
         return ScopedAnalyzer(self, query, None).analyse()
-
-    def table(self, table: Table, rtindex: int) -> Row:
-        return Relation.from_table(self.ctx, table).stored(rtindex, table)
 
     def view(self, view: View, rtindex: int, query: Query) -> Row:
         template = self._view_cache.get(view.oid)

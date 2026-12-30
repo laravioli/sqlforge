@@ -149,7 +149,7 @@ class Relation:
         )
 
     @classmethod
-    def from_table(cls, ctx: Context, table: Table):
+    def table(cls, ctx: Context, table: Table):
         return cls(
             ctx,
             tuple(

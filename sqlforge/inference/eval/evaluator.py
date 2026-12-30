@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from functools import cached_property, reduce
+from functools import reduce
 from typing import cast
 
 from sqlforge.inference.catalog import Catalog
@@ -38,25 +38,25 @@ from .functions import FEval
 from .notebook import Notebook
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Evaluator:
     env: Env
     subrow: tuple[Value, ...] = ()
     caseval: Operand | None = None
 
-    @cached_property
+    @property
     def ctx(self):
-        return self.env.analyzer.ctx
+        return self.env.ctx
 
-    @cached_property
+    @property
     def notebook(self) -> Notebook:
-        return self.env.analyzer.notebook
+        return self.env.notebook
 
-    @cached_property
+    @property
     def catalog(self) -> Catalog:
-        return self.env.analyzer.catalog
+        return self.env.catalog
 
-    @cached_property
+    @property
     def feval(self):
         return FEval(self.ctx, self.catalog)
 
@@ -115,7 +115,7 @@ class Evaluator:
 
             # a scalar subquery: its one column, NULL when it has no row too
             case SubLink(subLinkType=SubLinkType.EXPR_SUBLINK, subselect=query):
-                sub = self.env.analyzer.subquery(query, self.env)
+                sub = self.env.scope.subquery(query, self.env)
                 c = sub.relation.columns[0]
                 return c.null_when(sub.empty)
 
@@ -200,7 +200,7 @@ class Evaluator:
                 testexpr=test,
                 subselect=query,
             ) if test is not None:
-                sub = self.env.analyzer.subquery(query, self.env)
+                sub = self.env.scope.subquery(query, self.env)
                 one = Evaluator(self.env, sub.relation.columns, self.caseval).pred(test)
                 match kind:
                     case SubLinkType.ANY_SUBLINK:
@@ -223,7 +223,7 @@ class Evaluator:
                 )
 
             case SubLink(subLinkType=SubLinkType.EXISTS_SUBLINK, subselect=query):
-                sub = self.env.analyzer.subquery(query, self.env)
+                sub = self.env.scope.subquery(query, self.env)
                 return Boolean.binary(~sub.empty)
 
             # in x op ANY (SELECT ...)'s test, the subquery's column paramid (from 1),
@@ -463,7 +463,7 @@ class Evaluator:
 
     def _window(self, e: WindowFunc) -> Value:
         ctx, args = self.ctx, list(e.args or ())
-        window = (self.env.analyzer.query.windowClause or ())[e.winref - 1]
+        window = (self.env.scope.query.windowClause or ())[e.winref - 1]
         frame = FrameOption(window.frameOptions)
         holds = not frame & _ROW_IN_FRAME
         match self.feval.window_rule(e, frame):
@@ -718,7 +718,9 @@ class Evaluator:
         # argument is its inner call's output
         ctx, env = self.ctx, self.env
         pairs = tuple((c, ctx.fresh(Kind.MATCH)) for c in calls)
-        node = ProjectSet(env.analyzer, env.row, env.outer, pairs)
+        node = ProjectSet(
+            env.scope, env.ctx, env.catalog, env.notebook, env.row, env.outer, pairs
+        )
         inside = Evaluator(node)
 
         def depth(c: Expr) -> int:
