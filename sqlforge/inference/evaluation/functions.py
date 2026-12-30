@@ -40,7 +40,6 @@ class FEval:
             case NullWhen() as rule:
                 picked = [args[i].null for i in rule.args]
                 called = ctx.all(picked) if rule.all else ctx.any(picked)
-            # no rule: maybe NULL (a set-returning function's rule is result_set's)
             case _:
                 called = ctx.fresh(Kind.MAYBE)
         return lift(skipped | called, shape, ctx)

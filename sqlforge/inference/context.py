@@ -32,12 +32,13 @@ from contextlib import contextmanager
 
 class Kind(Enum):
     BASE = "b"
-    MAYBE = "m"
-    TRUTH = "t"
-    MATCH = "ma"
     EMPTY = "e"
-    UNION = "u"
+    MATCH = "ma"
+    MAYBE = "m"
     PARAM = "pa"
+    ROW = "r"
+    TRUTH = "t"
+    UNION = "u"
 
 
 GLOBAL_KINDS = frozenset({Kind.PARAM})

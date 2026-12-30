@@ -141,12 +141,14 @@ class ScopedAnalyzer:
             g.kind != GroupingSetKind.GROUPING_SET_EMPTY for g in q.groupingSets or ()
         ):
             raise Unsupported("grouping sets are not read yet")
-        # group by
+        # group by: the keys' set-returning calls run in a ProjectSet below the Agg,
+        # which drops their rows before it groups
         if q.groupClause:
-            env = self.env(row)
             for n, rte in enumerate(q.rtable or (), start=1):
                 if rte.rtekind == RTEKind.RTE_GROUP:
-                    row = row.cross(self.source(n, env))
+                    calls = q.set_returning(rte.groupexprs or ())
+                    env, out = Evaluator(self.env(row)).project_set(calls)
+                    row = row.filter(out).cross(self.source(n, env))
             return row.group(self.ctx.false)
         # no grouping: a row is an input row
         if not (q.hasAggs or q.havingQual is not None or q.groupingSets):
@@ -161,19 +163,16 @@ class ScopedAnalyzer:
         return row.filter(Evaluator(self.env(row)).pred(having).t)
 
     def _project(self, row: Row) -> Relation:
-        ev = Evaluator(self.env(row))
-        columns = tuple(
-            ev.eval(target.expr)
-            for target in self.query.targetList or ()
-            if not target.resjunk
-        )
-
-        out = row.filter(ev.any_gives_rows(self.query.set_returning)).invariant
+        targets = self.query.targetList or ()
+        calls = self.query.set_returning(t.expr for t in targets)
+        env, out = Evaluator(self.env(row)).project_set(calls)
+        ev = Evaluator(env)
+        columns = tuple(ev.eval(t.expr) for t in targets if not t.resjunk)
 
         return Relation(
             ctx=self.ctx,
             columns=columns,
-            invariant=out & self.ctx.all(self.side),
+            invariant=row.filter(out).invariant & self.ctx.all(self.side),
         )
 
     def source(self, rtindex: int, env: Env) -> Row:

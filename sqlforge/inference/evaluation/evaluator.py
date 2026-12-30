@@ -33,7 +33,7 @@ from sqlforge.tree.enums import (
 from sqlforge.tree.nodefuncs import BOOL_OID
 from sqlforge.tree.nodes import *
 
-from .env import Env
+from .env import Env, ProjectSet
 from .functions import FEval
 from .notebook import Notebook
 
@@ -301,26 +301,23 @@ class Evaluator:
             case Aggref(agglevelsup=0):
                 return self.notebook.aggregate(e, lambda: self._aggregate(e))
 
-            # a set-returning call: its value on each row it gives (FEval.result_set).
+            # a set-returning call: its value on each row it gives (FEval.retset_call).
             # Its arguments aren't read here: a strict one isn't called on a NULL
             # argument and gives no row (ExecMakeFunctionResultSet), so they decide its
-            # rows only (gives_rows). Several in the select list run side by side, one
-            # that has run out NULL while another has a row (ExecProjectSRF), one never
-            # called too; which rows come out: ScopedAnalyzer._project
+            # rows only (gives_rows). Inside a ProjectSet node (the select list's, the
+            # GROUP BY keys'), NULL where the call has no row while another call has one
+            # (ExecProjectSRF): project_set
             case (
                 FuncExpr(funcretset=True, funcid=fn)
                 | OpExpr(opretset=True, opfuncid=fn)
             ):
                 call = self.feval.retset_call(fn, e)
-                # this very call, by identity: set_returning holds the select list's and
-                # the GROUP BY keys' own nodes (walk yields them, decode builds one node
-                # for each occurrence, and the engine never rebuilds one), so FROM's
-                # generate_series(1, 3) is none of them, though equal to one written in
-                # the select list. Removed: an == comparing every field of every call
-                # beside each set-returning one, and FROM's own call path that avoided it
-                calls = self.env.analyzer.query.set_returning
-                if len(calls) > 1 and any(c is e for c in calls):
-                    call = call.null_when(ctx.fresh(Kind.MAYBE))
+                # this very call, by identity: the node holds its expressions' own
+                # nodes (walk yields them, decode builds one node for each occurrence,
+                # and the engine never rebuilds one). FROM's generate_series(1, 3) runs in
+                # no ProjectSet, though equal to one written in the select list
+                if isinstance(env := self.env, ProjectSet):
+                    call = call.null_when(next(~h for c, h in env.calls if c is e))
                 return call
 
             # a call (FEval.call): lower(s), -x, a cast that runs a function (x::bigint
@@ -693,7 +690,7 @@ class Evaluator:
         match e:
             # a strict function skips its call on a NULL argument: an empty set
             # (ExecMakeFunctionResultSet). The one place the call's arguments are read:
-            # its value doesn't depend on them (FEval.result_set). An operator runs its
+            # its value doesn't depend on them (FEval.retset_call). An operator runs its
             # function, opfuncid
             case (
                 FuncExpr(funcretset=True, funcid=fn, args=args)
@@ -705,18 +702,37 @@ class Evaluator:
             case _:
                 return self.ctx.true
 
-    def any_gives_rows(self, calls: Sequence[Expr]) -> Formula:
+    def project_set(self, calls: Sequence[Expr]) -> tuple[ProjectSet, Formula]:
         """
-        set-returning calls run side by side give a row while one of them still has one:
-        no row once every call has run out (ExecProjectSRF). SELECT unnest(p.tags),
-        generate_subscripts(p.tags, 1): no row for a post whose tags are NULL
+        the evaluation inside the ProjectSet nodes the planner builds for these
+        set-returning calls, run as ROWS FROM's (rows_from), and the rows they let out: a
+        node for each depth, one more than any call below (split_pathtarget_walker); a row
+        while one call in each node has one, none for a strict call on a NULL argument
+        (ExecProjectSRF, ExecMakeFunctionResultSet). SELECT generate_series(1, 2) AS a,
+        unnest(NULL::int[]) AS b: b never has a row, so a has one on every row: a NN, b NULL
         """
         # with no call the planner adds no ProjectSet, and every row comes out
-        # (grouping_planner). Removed: _project's own match for that case, and the
-        # second Evaluator it built on the same row
-        if not calls:
-            return self.ctx.true
-        return self.ctx.any(self.gives_rows(c) for c in calls)
+        # (grouping_planner): all() over nothing is true. The row stays the node's input:
+        # what runs below the node (the Agg, the WindowAgg) reads all its rows, and only
+        # the output drops them. The arguments are read inside the node: a nested call's
+        # argument is its inner call's output
+        ctx, env = self.ctx, self.env
+        pairs = tuple((c, ctx.fresh(Kind.MATCH)) for c in calls)
+        node = ProjectSet(env.analyzer, env.row, env.outer, pairs)
+        inside = Evaluator(node)
+
+        def depth(c: Expr) -> int:
+            below = (
+                d for d in calls if d is not c and any(n is d for n in walk(c, Query))
+            )
+            return 1 + max(map(depth, below), default=0)
+
+        out = ctx.all(
+            h.implies(inside.gives_rows(c))
+            & ctx.any(g for d, g in pairs if depth(d) == depth(c))
+            for c, h in pairs
+        )
+        return node, out
 
     def table_columns(self, tf: TableFunc) -> tuple[Value, ...]:
         ctx, never = self.ctx, {tf.ordinalitycol, *tf.notnulls}

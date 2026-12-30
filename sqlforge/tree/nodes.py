@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
-from functools import cached_property
+from collections.abc import Iterable, Iterator
 from typing import Literal
 
 from msgspec import Struct
@@ -704,7 +703,7 @@ class OnConflictExpr(Node, frozen=True):
 # ╚══════════════════════════════════════╝
 
 
-class Query(Node, frozen=True, dict=True):
+class Query(Node, frozen=True):
     """
     a query: a SELECT, an INSERT, an UPDATE, a DELETE, a MERGE (commandType), at the top or
     in a subquery, a WITH query, a view the rewriter expanded. Its FROM items are its range
@@ -757,19 +756,17 @@ class Query(Node, frozen=True, dict=True):
     constraintDeps: tuple[Oid, ...] | None
     withCheckOptions: tuple[WithCheckOption, ...] | None
 
-    @cached_property
-    def set_returning(self) -> tuple[FuncExpr | OpExpr, ...]:
+    def set_returning(self, exprs: Iterable[Expr]) -> tuple[FuncExpr | OpExpr, ...]:
+        """
+        the set-returning calls in exprs, nested ones too, a subquery's left out: one
+        ProjectSet node's calls, the select list's or the GROUP BY keys' (grouping_planner
+        runs the keys' below the Agg, the others above it)
+        """
         if not self.hasTargetSRFs:
             return ()
-        groups = (
-            e
-            for rte in self.rtable or ()
-            if rte.rtekind == RTEKind.RTE_GROUP
-            for e in rte.groupexprs or ()
-        )
         return tuple(
             n
-            for root in (*(t.expr for t in self.targetList or ()), *groups)
+            for root in exprs
             for n in walk(root, Query)
             if (isinstance(n, FuncExpr) and n.funcretset)
             or (isinstance(n, OpExpr) and n.opretset)

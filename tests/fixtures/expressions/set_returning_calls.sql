@@ -84,6 +84,13 @@ SELECT p.tags, unnest(p.tags) AS t, 1 OPERATOR(srf_ops.###) 2 AS n FROM public.p
 SELECT generate_series(1, 2) AS a, generate_series(1, 3) AS b, count(*) AS c
 FROM (VALUES (1)) AS v(x) GROUP BY 1, 2;
 
+-- name: calls_in_two_nodes :many
+-- expect: NN NN
+-- note: the GROUP BY key's call runs below the Agg, the call over count(*) above it: two
+-- ProjectSet nodes, neither pads the other
+SELECT generate_series(1, 2) AS k, generate_series(1, CAST(count(*) AS int)) AS s
+FROM (VALUES (1), (2)) AS v(x) GROUP BY 1;
+
 -- name: same_call_in_from :many
 -- expect: NN NN ⊤
 -- note: FROM's generate_series(1, 3) equals a call of the select list but is none of

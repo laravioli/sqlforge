@@ -5,10 +5,10 @@ from functools import reduce
 from typing import Protocol
 
 from sqlforge.inference.catalog import Catalog
-from sqlforge.inference.context import Context
+from sqlforge.inference.context import Context, Formula
 from sqlforge.inference.structures.relation import Relation, Row, RtIndex, Subquery
 from sqlforge.inference.structures.value import Record
-from sqlforge.tree.nodes import Query
+from sqlforge.tree.nodes import Expr, Query
 
 from .notebook import Notebook
 
@@ -53,3 +53,14 @@ class Env:
                 return outer.up(levels - 1)
             case _:
                 return self
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectSet(Env):
+    """
+    The evaluation inside a ProjectSet node: each set-returning call run in it, with whether
+    the call has a row on the row evaluated (ProjectSetState.elemdone). The row stays the
+    node's input, a group for the calls over aggregates
+    """
+
+    calls: tuple[tuple[Expr, Formula], ...]
