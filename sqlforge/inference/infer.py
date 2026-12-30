@@ -3,9 +3,11 @@ from __future__ import annotations
 import logging
 from typing import cast
 
+from sqlforge.inference.executor.join import From, Join
 from sqlforge.inference.executor.scan import (
     CteScan,
     FunctionScan,
+    Scan,
     SeqScan,
     SubqueryScan,
     TableFuncScan,
@@ -106,32 +108,32 @@ class ScopedAnalyzer:
     def _from(self):
         row = Row.unit(self.ctx)
         env = self.env(row)
+        items = []
         for item in self.query.jointree.fromlist or ():
-            row = row.cross(self._join(item, env.extend(row)))
-        return row
+            items.append(
+                self._join(item)
+                if isinstance(item, JoinExpr)
+                else self.scan(item.rtindex)
+            )
 
-    def _join(self, expr: JoinExpr | RangeTblRef, env: Env) -> Row:
-        """
-        Rules:
+        return From(items)(env)
 
-        - JOIN is left-associative and binds tighter than the comma: PostgreSQL's tree
-          says it, a, b RIGHT JOIN c is (a, (b RIGHT JOIN c)) and a is never padded
-        - a LATERAL item sees every FROM item on its left; an ON sees only its two operands.
-        """
-        match expr:
-            case JoinExpr(larg=l, rarg=r, quals=on):
-                left = self._join(l, env)
-                right = self._join(r, env.extend(left))
-                if on is not None:
-                    t_on = Evaluator(env.bind(left.cross(right))).pred(on).t
-                else:
-                    t_on = self.ctx.true
-                row = t.join(self.ctx, expr, left, right, t_on)
+    def _join(self, join: JoinExpr):
+        rte = (self.query.rtable or ())[join.rtindex - 1]
+        left = join.larg
+        right = join.rarg
 
-                return row.cross(self.source(expr.rtindex, env.bind(row)))
-
-            case RangeTblRef(rtindex=n):
-                return self.scan(n)(env)
+        return Join(
+            join.rtindex,
+            tuple(rte.eref.colnames or ()),
+            rte.joinaliasvars or (),
+            join.jointype,
+            self._join(left) if isinstance(left, JoinExpr) else self.scan(left.rtindex),
+            self._join(right)
+            if isinstance(right, JoinExpr)
+            else self.scan(right.rtindex),
+            join.quals,
+        )
 
     def _where(self, row: Row):
         where = self.query.jointree.quals
@@ -180,7 +182,7 @@ class ScopedAnalyzer:
             invariant=row.filter(out).invariant & self.ctx.all(self.side),
         )
 
-    def scan(self, rtindex: int):
+    def scan(self, rtindex: int) -> Scan:
         rte = (self.query.rtable or ())[rtindex - 1]
         names = tuple(rte.eref.colnames or ())
 
@@ -236,8 +238,8 @@ class ScopedAnalyzer:
         names = tuple(rte.eref.colnames or ())
 
         match rte.rtekind:
-            case RTEKind.RTE_JOIN | RTEKind.RTE_GROUP:
-                exprs = rte.joinaliasvars or rte.groupexprs or ()
+            case RTEKind.RTE_GROUP:
+                exprs = rte.groupexprs or ()
                 dropped = tuple(n for n, x in enumerate(exprs, 1) if x is None)
                 ev = Evaluator(env)
                 return Relation.from_cols(

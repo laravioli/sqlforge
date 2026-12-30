@@ -6,7 +6,7 @@ from msgspec import Struct
 
 from sqlforge.inference.catalog import Table, View
 from sqlforge.inference.context import Context, Kind
-from sqlforge.inference.eval.env import Env
+from sqlforge.inference.eval import Env
 from sqlforge.inference.eval.evaluator import Evaluator
 from sqlforge.inference.structures.relation import Relation, Row
 from sqlforge.inference.structures.value import Opaque
@@ -15,6 +15,8 @@ from sqlforge.tree.nodes import Expr, Query, RangeTblFunction, TableFunc
 
 class Scan(Struct, frozen=True):
     rtindex: int
+
+    def __call__(self, env: Env) -> Row: ...
 
 
 class SeqScan(Scan, frozen=True):
