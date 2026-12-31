@@ -1,23 +1,62 @@
 from msgspec import Struct
 
-from sqlforge.inference.context import Kind
-from sqlforge.inference.eval import Env, Evaluator
+from sqlforge.inference.context import Formula, Kind
+from sqlforge.inference.eval import Env, Evaluator, Notebook
 from sqlforge.inference.structures.relation import Relation, Row
-from sqlforge.tree.nodes import Expr, FuncExpr, OpExpr
+from sqlforge.inference.structures.value import Value
+from sqlforge.introspection.builtins import AggNull
+from sqlforge.tree.nodes import Aggref, Expr, FuncExpr, OpExpr
 
-from . import Node
+from .node import Node
 
 
 class Agg(Struct, frozen=True):
     child: Node
+    aggregates: tuple[Aggref, ...]
 
     def __call__(self, env: Env) -> Row: ...
+
+    def _compute_aggs(self, ev: Evaluator, empty: Formula) -> None:
+        notebook = ev.notebook
+        local_aggs: dict[Aggref, Value] = {}
+
+        for a in self.aggregates:
+            if a in local_aggs:
+                val = local_aggs[a]
+            elif self._is_reusable(a, notebook):
+                val = local_aggs[a] = self._one(a, ev, empty)
+            else:
+                val = self._one(a, ev, empty)
+
+            notebook.computed[id(a)] = val
+
+    def _one(self, e: Aggref, ev: Evaluator, empty: Formula) -> Value:
+        ctx = ev.env.ctx
+        args = [t.expr for t in e.args or () if not t.resjunk]
+        match ev.feval.aggregate_rule(ev.catalog.aggregates[e.aggfnoid], len(args)):
+            case None:
+                return ev.to_value(ctx.fresh(Kind.MAYBE), e)
+            case AggNull(no_row=False):
+                return ev.to_value(ctx.false, e)
+            case AggNull(no_values=nvs):
+                none = ev.no_value(e, args, nvs)
+                return ev.to_value(empty | none, e)
+
+    def _is_reusable(self, e: Aggref, notebook: Notebook) -> bool:
+        inputs = (
+            *(t.expr for t in e.args or ()),
+            *(e.aggdirectargs or ()),
+            *((e.aggfilter,) if e.aggfilter is not None else ()),
+        )
+        return all(map(notebook.reusable, inputs))
 
 
 class PlainAgg(Agg, frozen=True):
     def __call__(self, env: Env) -> Row:
         env = env.bind(self.child(env))
-        return env.row.group(env.ctx.fresh(Kind.EMPTY))
+        no_row = env.ctx.fresh(Kind.NO_ROW)
+        self._compute_aggs(Evaluator(env), no_row)  # side-effect
+        return env.row.void_when(no_row)
 
 
 class GroupAgg(Agg, frozen=True):
@@ -31,12 +70,11 @@ class GroupAgg(Agg, frozen=True):
         env = env.bind(self.child(env))
         env, out = Evaluator(env).project_set(self.srfs)
         ev = Evaluator(env)
-        row = env.row.filter(out).cross(
+        self._compute_aggs(ev, ctx.false)  # side-effect
+        return env.row.filter(out).cross(
             Relation.from_cols(
                 ctx,
                 tuple(ev.eval(x) for x in self.groupexprs),
                 ctx.true,
             ).unstored(self.rtindex, self.names)
         )
-
-        return row.group(ctx.false)

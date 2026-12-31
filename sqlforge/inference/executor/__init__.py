@@ -1,12 +1,36 @@
-from typing import Protocol
+from .agg import Agg, GroupAgg, PlainAgg
+from .join import From, Join
+from .node import Node, Root
+from .project import Filter, Result
+from .scan import (
+    CteScan,
+    FunctionScan,
+    Scan,
+    SeqScan,
+    SubqueryScan,
+    TableFuncScan,
+    ValuesScan,
+    ViewScan,
+)
+from .setop import SetOp
 
-from sqlforge.inference.eval.env import Env
-from sqlforge.inference.structures.relation import Relation, Row
-
-
-class Node(Protocol):
-    def __call__(self, env: Env) -> Row: ...
-
-
-class Root(Protocol):
-    def __call__(self, env: Env) -> Relation: ...
+__all__ = [
+    "Agg",
+    "CteScan",
+    "Filter",
+    "From",
+    "FunctionScan",
+    "GroupAgg",
+    "Join",
+    "Node",
+    "PlainAgg",
+    "Result",
+    "Root",
+    "Scan",
+    "SeqScan",
+    "SetOp",
+    "SubqueryScan",
+    "TableFuncScan",
+    "ValuesScan",
+    "ViewScan",
+]

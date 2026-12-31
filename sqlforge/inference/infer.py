@@ -3,24 +3,36 @@ from __future__ import annotations
 import logging
 from typing import cast
 
-from sqlforge.inference.executor import Node, Root
-from sqlforge.inference.executor.agg import Agg, GroupAgg, PlainAgg
-from sqlforge.inference.executor.join import From, Join
-from sqlforge.inference.executor.project import Filter, Result
-from sqlforge.inference.executor.scan import (
+from sqlforge.inference.executor import (
+    Agg,
     CteScan,
+    Filter,
+    From,
     FunctionScan,
+    GroupAgg,
+    Join,
+    Node,
+    PlainAgg,
+    Result,
+    Root,
     Scan,
     SeqScan,
+    SetOp,
     SubqueryScan,
     TableFuncScan,
     ValuesScan,
     ViewScan,
 )
-from sqlforge.inference.executor.setop import SetOp
 from sqlforge.introspection.structures import Oid
 from sqlforge.tree.enums import CmdType, GroupingSetKind, RTEKind
-from sqlforge.tree.nodes import JoinExpr, Query, RangeTblRef, SetOperationStmt
+from sqlforge.tree.nodes import (
+    Aggref,
+    JoinExpr,
+    Query,
+    RangeTblRef,
+    SetOperationStmt,
+    walk,
+)
 
 from .catalog import Catalog, Table, View
 from .context import Context, Formula, Kind
@@ -143,24 +155,37 @@ class Scope:
 
     def group_by(self, node: Node) -> Agg | None:
         q = self.query
+        # a query is grouped when it has aggregates, GROUP BY, HAVING or grouping sets
+        # (parseCheckAggregates); any other query gets no Agg
+        if not (
+            q.hasAggs or q.groupClause or q.havingQual is not None or q.groupingSets
+        ):
+            return None
         if any(
             g.kind != GroupingSetKind.GROUPING_SET_EMPTY for g in q.groupingSets or ()
         ):
             raise Unsupported("grouping sets are not read yet")
+
+        aggs = tuple(
+            a
+            for root in (*(t.expr for t in q.targetList or ()), q.havingQual)
+            if root is not None
+            for a in walk(root, prune=Query)
+            if isinstance(a, Aggref) and a.agglevelsup == 0
+        )
         if q.groupClause:
             for n, rte in enumerate(q.rtable or (), start=1):
                 if rte.rtekind == RTEKind.RTE_GROUP:
                     srfs = q.set_returning(rte.groupexprs or ())
                     return GroupAgg(
                         node,
+                        aggs,
                         n,
                         tuple(rte.eref.colnames or ()),
                         rte.groupexprs or (),
                         srfs,
                     )
-        if not (q.hasAggs or q.havingQual is not None or q.groupingSets):
-            return None
-        return PlainAgg(node)
+        return PlainAgg(node, aggs)
 
     def scan(self, rtindex: int) -> Scan:
         rte = (self.query.rtable or ())[rtindex - 1]
@@ -226,7 +251,7 @@ class Scope:
 
     def subquery(self, expr: Query, env: Env) -> Subquery:
         relation = self.child(expr, env)
-        sub = Subquery(relation, self.ctx.fresh(Kind.EMPTY))
+        sub = Subquery(relation, self.ctx.fresh(Kind.NO_ROW))
         self.side.append((~sub.empty).implies(relation.invariant))
         return sub
 

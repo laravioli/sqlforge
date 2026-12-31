@@ -7,7 +7,6 @@ from typing import cast
 
 from sqlforge.inference.catalog import Catalog
 from sqlforge.inference.context import Formula, Kind
-from sqlforge.inference.structures.relation import Group
 from sqlforge.inference.structures.value import (
     Array,
     Boolean,
@@ -295,11 +294,8 @@ class Evaluator:
             ):
                 return self.to_value(ctx.false, e)
 
-            # an aggregate over its group's rows (_aggregate), one value for each group
-            # however many times it is read (Notebook.aggregate). An outer query's
-            # aggregate (agglevelsup) is that query's: maybe NULL
             case Aggref(agglevelsup=0):
-                return self.notebook.aggregate(e, lambda: self._aggregate(e))
+                return self.notebook.computed[id(e)]
 
             # a set-returning call: its value on each row it gives (FEval.retset_call).
             # Its arguments aren't read here: a strict one isn't called on a NULL
@@ -444,23 +440,6 @@ class Evaluator:
             return call
         return self._compare(e.opno, e.inputcollid, l, r, on_null=cast(Boolean, call))
 
-    def _aggregate(self, e: Aggref) -> Value:
-        """
-        an aggregate over its group's rows, the row read here standing for one of them
-        (H.60): NULL when the group has none, or when no row of it brings a value
-        (_no_value)
-        """
-        ctx = self.ctx
-        args = [t.expr for t in e.args or () if not t.resjunk]
-        match self.feval.aggregate_rule(self.catalog.aggregates[e.aggfnoid], len(args)):
-            case None:
-                return self.to_value(ctx.fresh(Kind.MAYBE), e)
-            case AggNull(no_row=False):
-                return self.to_value(ctx.false, e)
-            case AggNull(no_values=values):
-                none = self._no_value(e, args, values)
-                return self.to_value(cast(Group, self.env.row).empty | none, e)
-
     def _window(self, e: WindowFunc) -> Value:
         ctx, args = self.ctx, list(e.args or ())
         window = (self.env.scope.query.windowClause or ())[e.winref - 1]
@@ -472,7 +451,7 @@ class Evaluator:
                 return self.to_value(ctx.false, e)
             # an aggregate over a frame that holds the current row: as over a group
             case AggNull(no_values=values) if holds:
-                return self.to_value(self._no_value(e, args, values), e)
+                return self.to_value(self.no_value(e, args, values), e)
             case WindowNull.FRAME_ROW if holds:
                 return self.to_value(self._on_some_row(args[0]), e)
             case WindowNull.PARTITION_ROW:
@@ -488,7 +467,7 @@ class Evaluator:
             case _:
                 return self.to_value(ctx.fresh(Kind.MAYBE), e)
 
-    def _no_value(
+    def no_value(
         self, e: Aggref | WindowFunc, args: Sequence[Expr], values: Sequence[int]
     ) -> Formula:
         """

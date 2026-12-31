@@ -4,9 +4,9 @@ from sqlforge.inference.eval import Env, Evaluator
 from sqlforge.inference.structures.relation import Relation, Row
 from sqlforge.tree.nodes import Expr, FuncExpr, OpExpr, TargetEntry
 
-from . import Node
 from .agg import Agg
 from .join import From
+from .node import Node
 
 
 class Result(Struct, frozen=True):

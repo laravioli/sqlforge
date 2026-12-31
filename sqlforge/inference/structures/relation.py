@@ -206,18 +206,8 @@ class Row:
             real.implies(self.invariant),
         )
 
-    def group(self, empty: Formula):
-        return Group(self.items, empty | self.invariant, empty)
-
-
-@dataclass(frozen=True, slots=True)
-class Group(Row):
-    """The row representing a group"""
-
-    empty: Formula
-
-    def filter(self, qual: Formula) -> Group:
-        return Group(self.items, self.invariant & qual, self.empty)
+    def void_when(self, cond: Formula):
+        return Row(self.items, cond | self.invariant)
 
 
 @dataclass(frozen=True, slots=True)

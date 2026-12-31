@@ -32,9 +32,10 @@ from contextlib import contextmanager
 
 class Kind(Enum):
     BASE = "b"
-    EMPTY = "e"
+    EMPTY = "em"
     MATCH = "ma"
     MAYBE = "m"
+    NO_ROW = "no"
     PARAM = "pa"
     ROW = "r"
     TRUTH = "t"
