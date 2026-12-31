@@ -15,8 +15,9 @@ from sqlforge.tree.nodes import Expr, Query
 from .notebook import Notebook
 
 
-class AnalyzerProtocol(Protocol):
+class ScopeProtocol(Protocol):
     query: Query
+    side: list[Formula]
 
     def view(self, view: View, rtindex: int, query: Query) -> Row: ...
 
@@ -32,7 +33,7 @@ class Env(Struct, frozen=True):
     A view of the current row and his context, at this point of evaluation
     """
 
-    scope: AnalyzerProtocol
+    scope: ScopeProtocol
     ctx: Context
     catalog: Catalog
     notebook: Notebook

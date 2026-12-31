@@ -23,7 +23,7 @@ class SeqScan(Scan, frozen=True):
     table: Table
 
     def __call__(self, env: Env) -> Row:
-        return Relation.table(env.ctx, self.table).stored(self.rtindex, self.table)
+        return Relation.from_table(env.ctx, self.table).stored(self.rtindex, self.table)
 
 
 class ViewScan(Scan, frozen=True):

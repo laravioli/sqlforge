@@ -3,7 +3,10 @@ from __future__ import annotations
 import logging
 from typing import cast
 
+from sqlforge.inference.executor import Node, Root
+from sqlforge.inference.executor.agg import Agg, GroupAgg, PlainAgg
 from sqlforge.inference.executor.join import From, Join
+from sqlforge.inference.executor.project import Filter, Result
 from sqlforge.inference.executor.scan import (
     CteScan,
     FunctionScan,
@@ -29,12 +32,12 @@ from .catalog import Catalog, Table, View
 from .context import Context, Formula, Kind
 from .eval import Env, Evaluator, Notebook
 from .exception import Unsupported
-from .structures.relation import Group, Relation, Row, Subquery, Template
+from .structures.relation import Relation, Row, Subquery, Template
 
 logger = logging.getLogger(__name__)
 
 
-class ScopedAnalyzer:
+class Scope:
     def __init__(self, analyzer: Analyzer, query: Query, outer: Env | None):
         self.analyzer = analyzer
         self.query = query
@@ -55,7 +58,7 @@ class ScopedAnalyzer:
             case SetOperationStmt() as op:
                 return self.setop(op)
             case _:
-                return self.select()
+                return self.run()
 
     def setop(self, arm: SetOperationStmt | RangeTblRef) -> Relation:
         match arm:
@@ -98,27 +101,36 @@ class ScopedAnalyzer:
                 self.ctx.true,
             )
 
-    def select(self) -> Relation:
-        row = self._from()
-        row = self._where(row)
-        row = self._group_by(row)
-        row = self._having(row)
-        return self._project(row)
+    def run(self):
+        return self.execute(self.plan())
 
-    def _from(self):
-        row = Row.unit(self.ctx)
-        env = self.env(row)
-        items = []
-        for item in self.query.jointree.fromlist or ():
-            items.append(
-                self._join(item)
+    def plan(self) -> Result:
+        node = From(
+            tuple(
+                self.join(item)
                 if isinstance(item, JoinExpr)
                 else self.scan(item.rtindex)
+                for item in self.query.jointree.fromlist or ()
             )
+        )
+        if where := self.query.jointree.quals:
+            node = Filter(node, where)
+        if groupby := self.group_by(node):
+            node = groupby
+            if having := self.query.havingQual:
+                node = Filter(node, having)
 
-        return From(items)(env)
+        targets = self.query.targetList or ()
+        return Result(
+            node,
+            self.query.targetList or (),
+            self.query.set_returning(t.expr for t in targets),
+        )
 
-    def _join(self, join: JoinExpr):
+    def execute(self, node: Root):
+        return node(self.env(Row.unit(self.ctx)))
+
+    def join(self, join: JoinExpr):
         rte = (self.query.rtable or ())[join.rtindex - 1]
         left = join.larg
         right = join.rarg
@@ -128,59 +140,33 @@ class ScopedAnalyzer:
             tuple(rte.eref.colnames or ()),
             rte.joinaliasvars or (),
             join.jointype,
-            self._join(left) if isinstance(left, JoinExpr) else self.scan(left.rtindex),
-            self._join(right)
+            self.join(left) if isinstance(left, JoinExpr) else self.scan(left.rtindex),
+            self.join(right)
             if isinstance(right, JoinExpr)
             else self.scan(right.rtindex),
             join.quals,
         )
 
-    def _where(self, row: Row):
-        where = self.query.jointree.quals
-        if where is None:
-            return row
-        t_where = Evaluator(self.env(row)).pred(where).t
-        return row.filter(t_where)
-
-    def _group_by(self, row: Row) -> Row | Group:
+    def group_by(self, node: Node) -> Agg | None:
         q = self.query
         if any(
             g.kind != GroupingSetKind.GROUPING_SET_EMPTY for g in q.groupingSets or ()
         ):
             raise Unsupported("grouping sets are not read yet")
-        # group by: the keys' set-returning calls run in a ProjectSet below the Agg,
-        # which drops their rows before it groups
         if q.groupClause:
             for n, rte in enumerate(q.rtable or (), start=1):
                 if rte.rtekind == RTEKind.RTE_GROUP:
-                    calls = q.set_returning(rte.groupexprs or ())
-                    env, out = Evaluator(self.env(row)).project_set(calls)
-                    row = row.filter(out).cross(self.source(n, env))
-            return row.group(self.ctx.false)
-        # no grouping: a row is an input row
+                    srfs = q.set_returning(rte.groupexprs or ())
+                    return GroupAgg(
+                        node,
+                        n,
+                        tuple(rte.eref.colnames or ()),
+                        rte.groupexprs or (),
+                        srfs,
+                    )
         if not (q.hasAggs or q.havingQual is not None or q.groupingSets):
-            return row
-        # plain aggregate
-        return row.group(self.ctx.fresh(Kind.EMPTY))
-
-    def _having(self, row: Row) -> Row:
-        having = self.query.havingQual
-        if having is None:
-            return row
-        return row.filter(Evaluator(self.env(row)).pred(having).t)
-
-    def _project(self, row: Row) -> Relation:
-        targets = self.query.targetList or ()
-        calls = self.query.set_returning(t.expr for t in targets)
-        env, out = Evaluator(self.env(row)).project_set(calls)
-        ev = Evaluator(env)
-        columns = tuple(ev.eval(t.expr) for t in targets if not t.resjunk)
-
-        return Relation(
-            ctx=self.ctx,
-            columns=columns,
-            invariant=row.filter(out).invariant & self.ctx.all(self.side),
-        )
+            return None
+        return PlainAgg(node)
 
     def scan(self, rtindex: int) -> Scan:
         rte = (self.query.rtable or ())[rtindex - 1]
@@ -232,24 +218,8 @@ class ScopedAnalyzer:
             case _:
                 raise Unsupported(f"FROM item of kind {rte.rtekind.name}")
 
-    def source(self, rtindex: int, env: Env) -> Row:
-        """FROM item rtindex, one row, by its kind (rtekind)"""
-        rte = (self.query.rtable or ())[rtindex - 1]
-        names = tuple(rte.eref.colnames or ())
-
-        match rte.rtekind:
-            case RTEKind.RTE_GROUP:
-                exprs = rte.groupexprs or ()
-                dropped = tuple(n for n, x in enumerate(exprs, 1) if x is None)
-                ev = Evaluator(env)
-                return Relation.from_cols(
-                    self.ctx,
-                    tuple(ev.eval(x) for x in exprs if x is not None),
-                    self.ctx.true,
-                ).unstored(rtindex, names, dropped)
-
-            case _:
-                raise Unsupported(f"FROM item of kind {rte.rtekind.name}")
+    def view(self, view: View, rtindex: int, query: Query) -> Row:
+        return self.analyzer.view(view, rtindex, query)
 
     def cte(self, name: str) -> Relation:
         template = self._cte_cache.get(name)
@@ -266,9 +236,6 @@ class ScopedAnalyzer:
         self.side.append((~sub.empty).implies(relation.invariant))
         return sub
 
-    def view(self, view: View, rtindex: int, query: Query) -> Row:
-        return self.analyzer.view(view, rtindex, query)
-
 
 class Analyzer:
     def __init__(
@@ -281,7 +248,7 @@ class Analyzer:
         self._view_cache: dict[Oid, Template] = {}
 
     def run(self, query: Query):
-        return ScopedAnalyzer(self, query, None).analyse()
+        return Scope(self, query, None).analyse()
 
     def view(self, view: View, rtindex: int, query: Query) -> Row:
         template = self._view_cache.get(view.oid)

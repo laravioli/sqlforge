@@ -149,7 +149,7 @@ class Relation:
         )
 
     @classmethod
-    def table(cls, ctx: Context, table: Table):
+    def from_table(cls, ctx: Context, table: Table):
         return cls(
             ctx,
             tuple(
@@ -197,8 +197,8 @@ class Row:
     def cross(self, right: Row) -> Row:
         return Row({**self.items, **right.items}, self.invariant & right.invariant)
 
-    def filter(self, on: Formula) -> Row:
-        return Row(self.items, self.invariant & on)
+    def filter(self, qual: Formula) -> Row:
+        return Row(self.items, self.invariant & qual)
 
     def pad(self, real: Formula) -> Row:
         return Row(
@@ -216,8 +216,8 @@ class Group(Row):
 
     empty: Formula
 
-    def filter(self, on: Formula) -> Group:
-        return Group(self.items, self.invariant & on, self.empty)
+    def filter(self, qual: Formula) -> Group:
+        return Group(self.items, self.invariant & qual, self.empty)
 
 
 @dataclass(frozen=True, slots=True)

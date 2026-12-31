@@ -23,20 +23,20 @@ class Join(Struct, frozen=True):
     jointype: JoinType
     left: Join | Scan
     right: Join | Scan
-    on: Expr | None
+    qual: Expr | None
 
     def __call__(self, env: Env) -> Row:
         ctx = env.ctx
         lr = self.left(env)
         rr = self.right(env.extend(lr))
-        filter = (
-            Evaluator(env.bind(lr.cross(rr))).pred(self.on).t
-            if self.on is not None
+        on = (
+            Evaluator(env.bind(lr.cross(rr))).pred(self.qual).t
+            if self.qual is not None
             else ctx.true
         )
         ml = ctx.fresh(Kind.MATCH) if self.jointype in _PAD_LEFT else ctx.true
         mr = ctx.fresh(Kind.MATCH) if self.jointype in _PAD_RIGHT else ctx.true
-        row = lr.pad(ml).cross(rr.pad(mr)).filter((ml | mr) & (ml & mr).implies(filter))
+        row = lr.pad(ml).cross(rr.pad(mr)).filter((ml | mr) & (ml & mr).implies(on))
         dropped = tuple(n for n, x in enumerate(self.joinaliasvars, 1) if x is None)
         ev = Evaluator(env.bind(row))
 
