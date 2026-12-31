@@ -17,20 +17,14 @@ from sqlforge.inference.executor.scan import (
     ValuesScan,
     ViewScan,
 )
+from sqlforge.inference.executor.setop import SetOp
 from sqlforge.introspection.structures import Oid
 from sqlforge.tree.enums import CmdType, GroupingSetKind, RTEKind
-from sqlforge.tree.nodes import (
-    Expr,
-    JoinExpr,
-    Query,
-    RangeTblRef,
-    SetOperationStmt,
-)
+from sqlforge.tree.nodes import JoinExpr, Query, RangeTblRef, SetOperationStmt
 
-from . import transfer as t
 from .catalog import Catalog, Table, View
 from .context import Context, Formula, Kind
-from .eval import Env, Evaluator, Notebook
+from .eval import Env, Notebook
 from .exception import Unsupported
 from .structures.relation import Relation, Row, Subquery, Template
 
@@ -54,31 +48,10 @@ class Scope:
     def analyse(self) -> Relation:
         if self.query.commandType != CmdType.CMD_SELECT:
             raise Unsupported("DML is not read yet")
-        match self.query.setOperations:
-            case SetOperationStmt() as op:
-                return self.setop(op)
-            case _:
-                return self.run()
+        return self.execute(self.plan())
 
-    def setop(self, arm: SetOperationStmt | RangeTblRef) -> Relation:
-        match arm:
-            case SetOperationStmt(larg=l, rarg=r, lcasts=lc, rcasts=rc):
-                return t.setop(arm, self.arm(l, lc), self.arm(r, rc))
-            case RangeTblRef(rtindex=n):
-                side = cast(Query, (self.query.rtable or ())[n - 1].subquery)
-                return self.child(side, self.env(Row.unit(self.ctx)))
-
-    def arm(
-        self, arm: SetOperationStmt | RangeTblRef, casts: tuple[Expr, ...] | None
-    ) -> Relation:
-        """arm analyzed in two stages, rel then cast"""
-        relation = self.setop(arm)
-        varno = arm.rtindex if isinstance(arm, RangeTblRef) else 0
-        names = tuple(e.resname or "" for e in self.query.targetList or ())
-        ev = Evaluator(self.env(relation.unstored(varno, names)))
-        return Relation.from_cols(
-            self.ctx, tuple(ev.eval(e) for e in casts or ()), relation.invariant
-        )
+    def execute(self, node: Root):
+        return node(self.env(Row.unit(self.ctx)))
 
     def child(self, stmt: Query, outer: Env | None):
         """
@@ -101,10 +74,18 @@ class Scope:
                 self.ctx.true,
             )
 
-    def run(self):
-        return self.execute(self.plan())
+    def plan(self) -> SetOp | Result:
+        if setop := self.query.setOperations:
+            names = tuple(e.resname or "" for e in self.query.targetList or ())
+            return SetOp(
+                names,
+                setop.op,
+                self.arm(setop.larg, names),
+                self.arm(setop.rarg, names),
+                setop.lcasts or (),
+                setop.rcasts or (),
+            )
 
-    def plan(self) -> Result:
         node = From(
             tuple(
                 self.join(item)
@@ -127,8 +108,21 @@ class Scope:
             self.query.set_returning(t.expr for t in targets),
         )
 
-    def execute(self, node: Root):
-        return node(self.env(Row.unit(self.ctx)))
+    def arm(
+        self, arm: SetOperationStmt | RangeTblRef, names: tuple[str, ...]
+    ) -> SetOp | SubqueryScan:
+        match arm:
+            case SetOperationStmt(larg=l, rarg=r, lcasts=lc, rcasts=rc):
+                return SetOp(
+                    names,
+                    arm.op,
+                    self.arm(l, names),
+                    self.arm(r, names),
+                    lc or (),
+                    rc or (),
+                )
+            case RangeTblRef(rtindex=n):
+                return cast(SubqueryScan, self.scan(n))
 
     def join(self, join: JoinExpr):
         rte = (self.query.rtable or ())[join.rtindex - 1]
