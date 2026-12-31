@@ -123,7 +123,7 @@ class Scope:
         targets = self.query.targetList or ()
         return Result(
             node,
-            self.query.targetList or (),
+            tuple(t for t in targets if not t.resjunk),
             self.query.set_returning(t.expr for t in targets),
         )
 

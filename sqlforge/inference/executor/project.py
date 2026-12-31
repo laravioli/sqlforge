@@ -19,7 +19,7 @@ class Result(Struct, frozen=True):
         env = env.bind(self.child(env))
         env, out = Evaluator(env).project_set(self.srfs)
         ev = Evaluator(env)
-        columns = tuple(ev.eval(t.expr) for t in self.targets if not t.resjunk)
+        columns = tuple(ev.eval(t.expr) for t in self.targets)
 
         return Relation(
             ctx=ctx,

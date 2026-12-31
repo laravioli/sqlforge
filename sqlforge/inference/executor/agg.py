@@ -30,14 +30,13 @@ class GroupAgg(Agg, frozen=True):
         ctx = env.ctx
         env = env.bind(self.child(env))
         env, out = Evaluator(env).project_set(self.srfs)
-        dropped = tuple(n for n, x in enumerate(self.groupexprs, 1) if x is None)
         ev = Evaluator(env)
         row = env.row.filter(out).cross(
             Relation.from_cols(
                 ctx,
-                tuple(ev.eval(x) for x in self.groupexprs if x is not None),
+                tuple(ev.eval(x) for x in self.groupexprs),
                 ctx.true,
-            ).unstored(self.rtindex, self.names, dropped)
+            ).unstored(self.rtindex, self.names)
         )
 
         return row.group(ctx.false)
