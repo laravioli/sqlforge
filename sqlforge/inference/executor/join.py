@@ -5,11 +5,12 @@ from collections.abc import Sequence
 from msgspec import Struct
 
 from sqlforge.inference.context import Kind
-from sqlforge.inference.eval import Env, Evaluator
 from sqlforge.inference.structures.relation import Relation, Row
 from sqlforge.tree.enums import JoinType
 from sqlforge.tree.nodes import Expr
 
+from .env import Env
+from .evaluator import Evaluator
 from .scan import Scan
 
 _PAD_LEFT = (JoinType.JOIN_RIGHT, JoinType.JOIN_FULL)

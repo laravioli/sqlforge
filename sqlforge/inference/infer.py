@@ -38,8 +38,8 @@ from sqlforge.tree.nodes import (
 
 from .catalog import Catalog, Table, View
 from .context import Context, Formula, Kind
-from .eval import Env, Notebook
 from .exception import Unsupported
+from .executor import Env, Notebook
 from .structures.relation import Relation, Row, Subquery, Template
 
 logger = logging.getLogger(__name__)

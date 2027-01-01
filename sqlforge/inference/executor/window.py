@@ -2,13 +2,14 @@ from msgspec import Struct
 
 from sqlforge.inference.catalog import Catalog
 from sqlforge.inference.context import Kind
-from sqlforge.inference.eval import Env, Evaluator
 from sqlforge.inference.structures.relation import Row
 from sqlforge.inference.structures.value import Value
 from sqlforge.introspection.builtins import AggNull, NoRowWith, NoRowWithAll, WindowNull
 from sqlforge.tree.enums import FrameOption
 from sqlforge.tree.nodes import WindowFunc
 
+from .env import Env
+from .evaluator import Evaluator
 from .node import Node
 
 

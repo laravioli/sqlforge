@@ -1,7 +1,8 @@
 from typing import Protocol
 
-from sqlforge.inference.eval.env import Env
 from sqlforge.inference.structures.relation import Relation, Row
+
+from .env import Env
 
 
 class Node(Protocol):

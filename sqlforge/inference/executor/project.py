@@ -1,9 +1,10 @@
 from msgspec import Struct
 
-from sqlforge.inference.eval import Env, Evaluator
 from sqlforge.inference.structures.relation import Relation, Row
 from sqlforge.tree.nodes import Expr, FuncExpr, OpExpr, TargetEntry
 
+from .env import Env
+from .evaluator import Evaluator
 from .node import Node
 
 

@@ -2,11 +2,13 @@ from __future__ import annotations
 
 from msgspec import Struct
 
-from sqlforge.inference.eval import Env, Evaluator
 from sqlforge.inference.executor.scan import SubqueryScan
 from sqlforge.inference.structures.relation import Relation
 from sqlforge.tree.enums import SetOperation
 from sqlforge.tree.nodes import Expr
+
+from .env import Env
+from .evaluator import Evaluator
 
 
 class SetOp(Struct, frozen=True):

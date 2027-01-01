@@ -6,11 +6,12 @@ from msgspec import Struct
 
 from sqlforge.inference.catalog import Table, View
 from sqlforge.inference.context import Context, Kind
-from sqlforge.inference.eval import Env
-from sqlforge.inference.eval.evaluator import Evaluator
+from sqlforge.inference.executor.evaluator import Evaluator
 from sqlforge.inference.structures.relation import Relation, Row
 from sqlforge.inference.structures.value import Opaque
 from sqlforge.tree.nodes import Expr, Query, RangeTblFunction, TableFunc
+
+from .env import Env
 
 
 class Scan(Struct, frozen=True):
