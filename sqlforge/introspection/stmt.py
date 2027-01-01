@@ -125,7 +125,7 @@ SELECT p.oid AS oid
 FROM pg_catalog.pg_proc AS p
      LEFT JOIN pg_catalog.pg_aggregate AS a ON a.aggfnoid = p.oid
 WHERE p.prokind <> 'p'
-ORDER BY p.oid
+ORDER BY p.prokind = 'a', p.oid
 """
 
 BTREE_COMPARISONS = """\

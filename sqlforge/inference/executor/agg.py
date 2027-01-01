@@ -4,7 +4,7 @@ from sqlforge.inference.context import Formula, Kind
 from sqlforge.inference.eval import Env, Evaluator, Notebook
 from sqlforge.inference.structures.relation import Relation, Row
 from sqlforge.inference.structures.value import Value
-from sqlforge.introspection.builtins import AggNull
+from sqlforge.introspection.builtins import NoRowWith, NoRowWithAll
 from sqlforge.tree.nodes import Aggref, Expr, FuncExpr, OpExpr
 
 from .node import Node
@@ -16,7 +16,7 @@ class Agg(Struct, frozen=True):
 
     def __call__(self, env: Env) -> Row: ...
 
-    def _compute_aggs(self, ev: Evaluator, empty: Formula) -> None:
+    def _compute(self, ev: Evaluator, empty: Formula) -> None:
         notebook = ev.notebook
         local_aggs: dict[Aggref, Value] = {}
 
@@ -24,22 +24,26 @@ class Agg(Struct, frozen=True):
             if a in local_aggs:
                 val = local_aggs[a]
             elif self._is_reusable(a, notebook):
-                val = local_aggs[a] = self._one(a, ev, empty)
+                val = local_aggs[a] = self._val(a, ev, empty)
             else:
-                val = self._one(a, ev, empty)
+                val = self._val(a, ev, empty)
 
             notebook.computed[id(a)] = val
 
-    def _one(self, e: Aggref, ev: Evaluator, empty: Formula) -> Value:
+    def _val(self, e: Aggref, ev: Evaluator, empty: Formula) -> Value:
         ctx = ev.env.ctx
         args = [t.expr for t in e.args or () if not t.resjunk]
-        match ev.feval.aggregate_rule(ev.catalog.aggregates[e.aggfnoid], len(args)):
+        match ev.catalog.aggregates[e.aggfnoid].rule:
             case None:
                 return ev.to_value(ctx.fresh(Kind.MAYBE), e)
-            case AggNull(no_row=False):
+            case "never_null":
                 return ev.to_value(ctx.false, e)
-            case AggNull(no_values=nvs):
+            case NoRowWith(args=nvs):
                 none = ev.no_value(e, args, nvs)
+                return ev.to_value(empty | none, e)
+            # every argument the call passes: the Aggref gives the count
+            case NoRowWithAll():
+                none = ev.no_value(e, args, range(len(args)))
                 return ev.to_value(empty | none, e)
 
     def _is_reusable(self, e: Aggref, notebook: Notebook) -> bool:
@@ -55,7 +59,7 @@ class PlainAgg(Agg, frozen=True):
     def __call__(self, env: Env) -> Row:
         env = env.bind(self.child(env))
         no_row = env.ctx.fresh(Kind.EMPTY)
-        self._compute_aggs(Evaluator(env), no_row)  # side-effect
+        self._compute(Evaluator(env), no_row)  # side-effect
         return env.row.void_when(no_row)
 
 
@@ -70,7 +74,7 @@ class GroupAgg(Agg, frozen=True):
         env = env.bind(self.child(env))
         env, out = Evaluator(env).project_set(self.srfs)
         ev = Evaluator(env)
-        self._compute_aggs(ev, ctx.false)  # side-effect
+        self._compute(ev, ctx.false)  # side-effect
         return env.row.filter(out).cross(
             Relation.from_cols(
                 ctx,

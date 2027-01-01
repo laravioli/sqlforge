@@ -13,6 +13,7 @@ from .scan import (
     ViewScan,
 )
 from .setop import SetOp
+from .window import Window
 
 __all__ = [
     "Agg",
@@ -33,4 +34,5 @@ __all__ = [
     "TableFuncScan",
     "ValuesScan",
     "ViewScan",
+    "Window",
 ]

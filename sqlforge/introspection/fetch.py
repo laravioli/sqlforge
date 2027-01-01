@@ -264,11 +264,17 @@ class Fetcher:
             match rec["kind"]:
                 case "a":
                     aggs[rec["oid"]] = Aggregate.convert(
-                        rec, self._builtins.aggregates.get(rec["oid"])
+                        rec,
+                        transfn=fns[rec["transfn"]],
+                        mtransfn=fns[rec["mtransfn"]]
+                        if rec["mtransfn"] is not None
+                        else None,
+                        return_null=self._builtins.aggregates.get(rec["oid"]),
                     )
                 case "w":
                     wins[rec["oid"]] = WindowFunction.convert(
-                        rec, self._builtins.window_functions.get(rec["oid"])
+                        rec,
+                        return_null=self._builtins.window_functions.get(rec["oid"]),
                     )
                 case _:
                     rules = (
@@ -276,7 +282,9 @@ class Fetcher:
                         if rec["retset"]
                         else self._builtins.functions
                     )
-                    fns[rec["oid"]] = Function.convert(rec, rules.get(rec["oid"]))
+                    fns[rec["oid"]] = Function.convert(
+                        rec, return_null=rules.get(rec["oid"])
+                    )
 
         return fns, aggs, wins
 

@@ -3,9 +3,10 @@ from __future__ import annotations
 from sqlforge.introspection.builtins import (
     AggNull,
     Entry,
+    NoRowWith,
     NullWhen,
-    RowsNull,
     RuleEntry,
+    SRFNull,
     WindowNull,
 )
 
@@ -169,7 +170,7 @@ AGGREGATES: tuple[RuleEntry[AggNull], ...] = (
             "array_agg_finalfn": "4b53b18f399bf81d",
         },
         _STATE_AT_FIRST_ROW,
-        AggNull.on_no_row(),
+        NoRowWith.on_no_row(),
     ),
     RuleEntry(
         4053,
@@ -179,7 +180,7 @@ AGGREGATES: tuple[RuleEntry[AggNull], ...] = (
             "array_agg_array_finalfn": "e1e3c19d2010d963",
         },
         _STATE_AT_FIRST_ROW + "; a NULL array raises",
-        AggNull.on_no_row(),
+        NoRowWith.on_no_row(),
     ),
     RuleEntry(
         2108,
@@ -192,7 +193,7 @@ AGGREGATES: tuple[RuleEntry[AggNull], ...] = (
         },
         "int4_sum starts its state at the first value, NULL before; a moving frame"
         " counts the values, int2int4_sum NULL on a count of 0",
-        AggNull.on_no_values(0),
+        NoRowWith.on_no_values(0),
     ),
     RuleEntry(
         2109,
@@ -205,7 +206,7 @@ AGGREGATES: tuple[RuleEntry[AggNull], ...] = (
         },
         "int2_sum starts its state at the first value, NULL before; a moving frame"
         " counts the values, int2int4_sum NULL on a count of 0",
-        AggNull.on_no_values(0),
+        NoRowWith.on_no_values(0),
     ),
     RuleEntry(
         2107,
@@ -216,7 +217,7 @@ AGGREGATES: tuple[RuleEntry[AggNull], ...] = (
             "int8_avg_accum_inv": "0938f2e002083154",
         },
         _COUNTED_MOVING,
-        AggNull.on_no_values(0),
+        NoRowWith.on_no_values(0),
     ),
     RuleEntry(
         2114,
@@ -227,7 +228,7 @@ AGGREGATES: tuple[RuleEntry[AggNull], ...] = (
             "numeric_accum_inv": "f098d35a57ed1af4",
         },
         _COUNTED_MOVING,
-        AggNull.on_no_values(0),
+        NoRowWith.on_no_values(0),
     ),
     RuleEntry(
         2113,
@@ -238,7 +239,7 @@ AGGREGATES: tuple[RuleEntry[AggNull], ...] = (
             "interval_avg_accum_inv": "43eed33c4dbc3ebf",
         },
         _COUNTED_MOVING,
-        AggNull.on_no_values(0),
+        NoRowWith.on_no_values(0),
     ),
     RuleEntry(
         2101,
@@ -249,7 +250,7 @@ AGGREGATES: tuple[RuleEntry[AggNull], ...] = (
             "int4_avg_accum_inv": "ddc4e26acd52991a",
         },
         _COUNTED_MOVING,
-        AggNull.on_no_values(0),
+        NoRowWith.on_no_values(0),
     ),
     RuleEntry(
         2102,
@@ -260,7 +261,7 @@ AGGREGATES: tuple[RuleEntry[AggNull], ...] = (
             "int2_avg_accum_inv": "4d053efc2557646b",
         },
         _COUNTED_MOVING,
-        AggNull.on_no_values(0),
+        NoRowWith.on_no_values(0),
     ),
     RuleEntry(
         2100,
@@ -271,7 +272,7 @@ AGGREGATES: tuple[RuleEntry[AggNull], ...] = (
             "int8_avg_accum_inv": "0938f2e002083154",
         },
         _COUNTED_MOVING,
-        AggNull.on_no_values(0),
+        NoRowWith.on_no_values(0),
     ),
     RuleEntry(
         2103,
@@ -282,7 +283,7 @@ AGGREGATES: tuple[RuleEntry[AggNull], ...] = (
             "numeric_accum_inv": "f098d35a57ed1af4",
         },
         _COUNTED_MOVING,
-        AggNull.on_no_values(0),
+        NoRowWith.on_no_values(0),
     ),
     RuleEntry(
         2106,
@@ -293,21 +294,21 @@ AGGREGATES: tuple[RuleEntry[AggNull], ...] = (
             "interval_avg_accum_inv": "43eed33c4dbc3ebf",
         },
         _COUNTED_MOVING,
-        AggNull.on_no_values(0),
+        NoRowWith.on_no_values(0),
     ),
     RuleEntry(
         2104,
         "avg(real)",
         {"float4_accum": "e2bf8528481e7dfd", "float8_avg": "ddbd53334ccafc94"},
         _COUNTED,
-        AggNull.on_no_values(0),
+        NoRowWith.on_no_values(0),
     ),
     RuleEntry(
         2105,
         "avg(double precision)",
         {"float8_accum": "a639677039cb30fa", "float8_avg": "ddbd53334ccafc94"},
         _COUNTED,
-        AggNull.on_no_values(0),
+        NoRowWith.on_no_values(0),
     ),
     RuleEntry(
         3538,
@@ -317,7 +318,7 @@ AGGREGATES: tuple[RuleEntry[AggNull], ...] = (
             "string_agg_finalfn": "3b21f9693adb56ea",
         },
         "the state is made at the first value, its delimiter may be NULL",
-        AggNull.on_no_values(0),
+        NoRowWith.on_no_values(0),
     ),
     RuleEntry(
         3545,
@@ -327,7 +328,7 @@ AGGREGATES: tuple[RuleEntry[AggNull], ...] = (
             "bytea_string_agg_finalfn": "2a2b5f63583665a9",
         },
         "the state is made at the first value, its delimiter may be NULL",
-        AggNull.on_no_values(0),
+        NoRowWith.on_no_values(0),
     ),
     RuleEntry(
         3175,
@@ -338,7 +339,7 @@ AGGREGATES: tuple[RuleEntry[AggNull], ...] = (
             "json_agg_finalfn": "0738c39cfd1b7417",
         },
         _STATE_AT_FIRST_ROW,
-        AggNull.on_no_row(),
+        NoRowWith.on_no_row(),
     ),
     RuleEntry(
         6276,
@@ -349,7 +350,7 @@ AGGREGATES: tuple[RuleEntry[AggNull], ...] = (
             "json_agg_finalfn": "0738c39cfd1b7417",
         },
         _STATE_AT_FIRST_ROW + ", a NULL too: '[]' when all are",
-        AggNull.on_no_row(),
+        NoRowWith.on_no_row(),
     ),
     RuleEntry(
         3267,
@@ -360,7 +361,7 @@ AGGREGATES: tuple[RuleEntry[AggNull], ...] = (
             "jsonb_agg_finalfn": "5e14165a1434387e",
         },
         _STATE_AT_FIRST_ROW,
-        AggNull.on_no_row(),
+        NoRowWith.on_no_row(),
     ),
     RuleEntry(
         6284,
@@ -371,7 +372,7 @@ AGGREGATES: tuple[RuleEntry[AggNull], ...] = (
             "jsonb_agg_finalfn": "5e14165a1434387e",
         },
         _STATE_AT_FIRST_ROW + ", a NULL too",
-        AggNull.on_no_row(),
+        NoRowWith.on_no_row(),
     ),
     RuleEntry(
         3197,
@@ -382,7 +383,7 @@ AGGREGATES: tuple[RuleEntry[AggNull], ...] = (
             "json_object_agg_finalfn": "b621c62c357ba5cc",
         },
         _STATE_AT_FIRST_ROW + "; a NULL key raises",
-        AggNull.on_no_row(),
+        NoRowWith.on_no_row(),
     ),
     RuleEntry(
         6280,
@@ -393,7 +394,7 @@ AGGREGATES: tuple[RuleEntry[AggNull], ...] = (
             "json_object_agg_finalfn": "b621c62c357ba5cc",
         },
         _STATE_AT_FIRST_ROW + "; a NULL key raises",
-        AggNull.on_no_row(),
+        NoRowWith.on_no_row(),
     ),
     RuleEntry(
         6281,
@@ -404,7 +405,7 @@ AGGREGATES: tuple[RuleEntry[AggNull], ...] = (
             "json_object_agg_finalfn": "b621c62c357ba5cc",
         },
         _STATE_AT_FIRST_ROW + "; a NULL key raises",
-        AggNull.on_no_row(),
+        NoRowWith.on_no_row(),
     ),
     RuleEntry(
         6282,
@@ -415,7 +416,7 @@ AGGREGATES: tuple[RuleEntry[AggNull], ...] = (
             "json_object_agg_finalfn": "b621c62c357ba5cc",
         },
         _STATE_AT_FIRST_ROW + "; a NULL key raises",
-        AggNull.on_no_row(),
+        NoRowWith.on_no_row(),
     ),
     RuleEntry(
         3270,
@@ -426,7 +427,7 @@ AGGREGATES: tuple[RuleEntry[AggNull], ...] = (
             "jsonb_object_agg_finalfn": "ca1fd3a135ce00da",
         },
         _STATE_AT_FIRST_ROW + "; a NULL key raises",
-        AggNull.on_no_row(),
+        NoRowWith.on_no_row(),
     ),
     RuleEntry(
         6288,
@@ -437,7 +438,7 @@ AGGREGATES: tuple[RuleEntry[AggNull], ...] = (
             "jsonb_object_agg_finalfn": "ca1fd3a135ce00da",
         },
         _STATE_AT_FIRST_ROW + "; a NULL key raises",
-        AggNull.on_no_row(),
+        NoRowWith.on_no_row(),
     ),
     RuleEntry(
         6289,
@@ -448,7 +449,7 @@ AGGREGATES: tuple[RuleEntry[AggNull], ...] = (
             "jsonb_object_agg_finalfn": "ca1fd3a135ce00da",
         },
         _STATE_AT_FIRST_ROW + "; a NULL key raises",
-        AggNull.on_no_row(),
+        NoRowWith.on_no_row(),
     ),
     RuleEntry(
         6290,
@@ -459,7 +460,7 @@ AGGREGATES: tuple[RuleEntry[AggNull], ...] = (
             "jsonb_object_agg_finalfn": "ca1fd3a135ce00da",
         },
         _STATE_AT_FIRST_ROW + "; a NULL key raises",
-        AggNull.on_no_row(),
+        NoRowWith.on_no_row(),
     ),
 )
 
@@ -552,34 +553,34 @@ _JSON_EACH = {
 _TEXT_MODE = (
     "the worker sets a NULL only in text mode, where a JSON null is an SQL NULL"
 )
-SET_RETURNING: tuple[RuleEntry[RowsNull], ...] = (
+SET_RETURNING: tuple[RuleEntry[SRFNull], ...] = (
     RuleEntry(
         3208,
         "jsonb_each(jsonb)",
         {"jsonb_each": "4a64256f8b762258", **_JSONB_EACH},
         f"{_TEXT_MODE}: a key, its value as jsonb (a JSON null too)",
-        RowsNull.never_at(0, 1),
+        SRFNull.never_at(0, 1),
     ),
     RuleEntry(
         3932,
         "jsonb_each_text(jsonb)",
         {"jsonb_each_text": "2f553403fe8c433e", **_JSONB_EACH},
         f"{_TEXT_MODE}: a key, its value's text NULL on a JSON null",
-        RowsNull.never_at(0),
+        SRFNull.never_at(0),
     ),
     RuleEntry(
         3958,
         "json_each(json)",
         {"json_each": "15b44225ee3c2e90", **_JSON_EACH},
         f"{_TEXT_MODE} (normalize_results): a key, its value as json",
-        RowsNull.never_at(0, 1),
+        SRFNull.never_at(0, 1),
     ),
     RuleEntry(
         3959,
         "json_each_text(json)",
         {"json_each_text": "f9d428b39a2723ba", **_JSON_EACH},
         f"{_TEXT_MODE} (normalize_results): a key, its value's text NULL on a JSON null",
-        RowsNull.never_at(0),
+        SRFNull.never_at(0),
     ),
     RuleEntry(
         3219,
@@ -589,7 +590,7 @@ SET_RETURNING: tuple[RuleEntry[RowsNull], ...] = (
             "elements_worker_jsonb": "bdba4a4a2dd87eac",
         },
         f"{_TEXT_MODE}: each element as jsonb (a JSON null too)",
-        RowsNull.never_at(0),
+        SRFNull.never_at(0),
     ),
     RuleEntry(
         3955,
@@ -600,7 +601,7 @@ SET_RETURNING: tuple[RuleEntry[RowsNull], ...] = (
             "elements_array_element_end": "2450212fe94162ef",
         },
         f"{_TEXT_MODE} (normalize_results): each element as json",
-        RowsNull.never_at(0),
+        SRFNull.never_at(0),
     ),
     RuleEntry(
         1686,
@@ -608,13 +609,13 @@ SET_RETURNING: tuple[RuleEntry[RowsNull], ...] = (
         {"pg_get_keywords": "28c0a028767254b9"},
         "a NULL catcode and catdesc in a case that shouldn't be possible; the word, "
         "barelabel and baredesc always set",
-        RowsNull.never_at(0, 2, 4),
+        SRFNull.never_at(0, 2, 4),
     ),
     RuleEntry(
         3322,
         "unnest(tsvector)",
         {"tsvector_unnest": "3a43b439b0210b2e"},
         "the lexeme always set; positions and weights NULL on a stripped tsvector",
-        RowsNull.never_at(0),
+        SRFNull.never_at(0),
     ),
 )

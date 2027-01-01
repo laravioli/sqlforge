@@ -4,8 +4,6 @@ from sqlforge.inference.eval import Env, Evaluator
 from sqlforge.inference.structures.relation import Relation, Row
 from sqlforge.tree.nodes import Expr, FuncExpr, OpExpr, TargetEntry
 
-from .agg import Agg
-from .join import From
 from .node import Node
 
 
@@ -29,7 +27,7 @@ class Result(Struct, frozen=True):
 
 
 class Filter(Struct, frozen=True):
-    child: Agg | From
+    child: Node
     qual: Expr
 
     def __call__(self, env: Env) -> Row:

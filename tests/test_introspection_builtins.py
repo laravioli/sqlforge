@@ -18,7 +18,7 @@ from fuzzer import values
 from support.suite import Suite
 
 from sqlforge.config import SUPPORTED_MAJORS
-from sqlforge.introspection.builtins import Builtins, NullWhen
+from sqlforge.introspection.builtins import Builtins, NoRowWith, NoRowWithAll, NullWhen
 
 # calls per function, of edge values drawn by the suite's seed
 SAMPLES = 4
@@ -247,7 +247,15 @@ def test_aggregates_on_edge_rows(
             )
             if not _calls_it(suite, one_row, oid, "aggfnoid"):
                 continue
-            expected = {f"{one_row} WHERE false": rule.no_row, one_row: False}
+            # whether no row gives NULL, and the arguments whose NULL skips a row
+            match rule:
+                case "never_null":
+                    no_row, skips = False, set[int]()
+                case NoRowWith(args=args):
+                    no_row, skips = True, set(args)
+                case NoRowWithAll():
+                    no_row, skips = True, set(range(len(types)))
+            expected = {f"{one_row} WHERE false": no_row, one_row: False}
             # a row of values, then two with these arguments NULL: a row counts when
             # the arguments the rule reads aren't
             for nulled in [{i} for i in range(len(types))] + [set(range(len(types)))]:
@@ -257,7 +265,7 @@ def test_aggregates_on_edge_rows(
                 )
                 rows = f"(VALUES (1, {', '.join(row)}), (2, {nulls}), (3, {nulls}))"
                 rows += f" t(n, {columns})"
-                null = rule.no_row and bool(nulled & set(rule.no_values))
+                null = bool(nulled & skips)
                 expected[f"SELECT {call} FROM {rows} WHERE n = 2"] = null
                 # the last row's frame holds rows 2 and 3
                 expected[f"SELECT {frame} FROM {rows} ORDER BY n DESC LIMIT 1"] = null

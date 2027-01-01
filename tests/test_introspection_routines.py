@@ -111,7 +111,8 @@ def test_aggregate(
     final = None if finalfn is None else fn(suite, finalfn)
     a = routines[oid]
     assert isinstance(a, Aggregate) and a.volatility is Volatility.IMMUTABLE
-    assert (a.transfn, a.initnull, a.finalfn) == (fn(suite, transfn), initnull, final)
+    want = (fn(suite, transfn), initnull, final)
+    assert (a.transfn.oid, a.initnull, a.finalfn) == want
 
 
 @pytest.mark.parametrize(
@@ -139,7 +140,8 @@ def test_moving_aggregate(
     a = routines[fn(suite, signature)]
     assert isinstance(a, Aggregate)
     steps = [None if f is None else fn(suite, f) for f in (mtransfn, mfinalfn)]
-    assert (a.mtransfn, a.minitnull, a.mfinalfn) == (steps[0], minitnull, steps[1])
+    step = None if a.mtransfn is None else a.mtransfn.oid
+    assert (step, a.minitnull, a.mfinalfn) == (steps[0], minitnull, steps[1])
 
 
 def test_aggregate_steps_are_functions(routines: dict[Oid, Routine]) -> None:
@@ -147,7 +149,10 @@ def test_aggregate_steps_are_functions(routines: dict[Oid, Routine]) -> None:
     too, are among the functions"""
     for r in routines.values():
         if isinstance(r, Aggregate):
-            for f in (r.transfn, r.finalfn, r.mtransfn, r.mfinalfn):
+            # the transition functions are held as the registered functions themselves
+            for step in (r.transfn, r.mtransfn):
+                assert step is None or routines[step.oid] is step, r
+            for f in (r.finalfn, r.mfinalfn):
                 assert f is None or isinstance(routines[f], Function), r
 
 

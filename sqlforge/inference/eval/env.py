@@ -16,7 +16,6 @@ from .notebook import Notebook
 
 
 class ScopeProtocol(Protocol):
-    query: Query
     side: list[Formula]
 
     def view(self, view: View, rtindex: int, query: Query) -> Row: ...

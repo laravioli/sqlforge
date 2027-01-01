@@ -14,7 +14,7 @@ from msgspec.structs import replace
 from sqlforge.structures import TransformedSQL
 from sqlforge.tree.enums import CompareType
 
-from .builtins import AggNull, FnNull, RowsNull, WindowNull
+from .builtins import AggNull, FnNull, NoRowWithAll, SRFNull, WindowNull
 
 type Oid = int
 type PGTypeRegister = dict[Oid, PGType]
@@ -155,27 +155,53 @@ class PGRoutine(Struct, frozen=True):
         return self.volatility is Volatility.VOLATILE
 
     @classmethod
-    def convert[T: AggNull | FnNull | RowsNull | WindowNull](
-        cls, rec: Record, rtn: T | None
-    ):
-        return convert(dict(rec) | {"return_null": rtn}, cls)
+    def convert(cls, rec: Record, **kwargs):
+        return convert(dict(rec) | kwargs, cls)
 
 
 class Function(PGRoutine, frozen=True):
     strict: bool
-    return_null: FnNull | RowsNull | None
+    return_null: FnNull | SRFNull | None
     out: tuple[Oid, ...]
 
 
 class Aggregate(PGRoutine, frozen=True):
-    transfn: Oid
+    transfn: Function
     initnull: bool
     finalfn: Oid | None
-    mtransfn: Oid | None
+    mtransfn: Function | None
     minitnull: bool
     mfinalfn: Oid | None
     moving_forced: bool
     return_null: AggNull | None
+
+    @property
+    def rule(self) -> AggNull | None:
+        """the hand-written or catalog's rule."""
+        if self.return_null is not None:
+            return self.return_null
+        tf = self.transfn
+        if tf.strict and tf.return_null == "never_null" and self.finalfn is None:
+            return NoRowWithAll() if self.initnull else "never_null"
+        return None
+
+    @property
+    def win_rule(self) -> tuple[AggNull | None, AggNull | None]:
+        """the rule over a window"""
+        plain = self.rule
+        if self.return_null is not None or self.mtransfn is None:
+            return plain, plain
+        if (
+            self.mtransfn.strict
+            and self.mtransfn.return_null == "never_null"
+            and self.mfinalfn is None
+        ):
+            moving = NoRowWithAll() if self.minitnull else "never_null"
+        else:
+            moving = None
+        if self.moving_forced:
+            return moving, moving
+        return plain, (plain if moving == plain else None)
 
 
 class WindowFunction(PGRoutine, frozen=True):

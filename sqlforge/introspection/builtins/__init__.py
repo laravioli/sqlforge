@@ -14,7 +14,7 @@ class Builtins:
     aggregates: dict[int, AggNull]
     window_functions: dict[int, WindowNull]
     fetch_strict: frozenset[int]
-    set_returning: dict[int, RowsNull]
+    set_returning: dict[int, SRFNull]
 
     @classmethod
     def load(cls, major: int) -> Builtins:
@@ -34,13 +34,10 @@ class Builtins:
             | {e.oid: e.rule for e in hand.WINDOW_FUNCTIONS},
             fetch_strict=frozenset(e.oid for e in hand.FETCH_STRICT),
             set_returning=dict.fromkeys(
-                generated.NEVER_NULL_SET_RETURNING, RowsNull.never_at(0)
+                generated.NEVER_NULL_SET_RETURNING, SRFNull.never_at(0)
             )
             | {e.oid: e.rule for e in hand.SET_RETURNING},
         )
-
-
-type FnNull = NullWhen | Literal["never_null"]
 
 
 @dataclass(frozen=True)
@@ -52,25 +49,15 @@ class Entry:
 
 
 @dataclass(frozen=True)
-class RuleEntry[R: AggNull | NullWhen | RowsNull | WindowNull](Entry):
+class RuleEntry[R: AggNull | NullWhen | SRFNull | WindowNull](Entry):
     rule: R
 
 
-class AggNull(Struct, frozen=True):
-    no_row: bool
-    no_values: tuple[int, ...]
+# ╔══════════════════════════════════════╗
+# ║          Function                    ║
+# ╚══════════════════════════════════════╝
 
-    @classmethod
-    def never(cls) -> AggNull:
-        return cls(False, ())
-
-    @classmethod
-    def on_no_row(cls) -> AggNull:
-        return cls(True, ())
-
-    @classmethod
-    def on_no_values(cls, *args: int) -> AggNull:
-        return cls(True, args)
+type FnNull = NullWhen | Literal["never_null"]
 
 
 class NullWhen(Struct, frozen=True, tag=True):
@@ -86,12 +73,47 @@ class NullWhen(Struct, frozen=True, tag=True):
         return cls(args, True)
 
 
-class RowsNull(Struct, frozen=True, tag=True):
+# ╔══════════════════════════════════════╗
+# ║          SRF                         ║
+# ╚══════════════════════════════════════╝
+
+
+class SRFNull(Struct, frozen=True, tag=True):
     never: tuple[int, ...]
 
     @classmethod
-    def never_at(cls, *columns: int) -> RowsNull:
+    def never_at(cls, *columns: int) -> SRFNull:
         return cls(columns)
+
+
+# ╔══════════════════════════════════════╗
+# ║          Aggregate                   ║
+# ╚══════════════════════════════════════╝
+
+type AggNull = NoRowWith | NoRowWithAll | Literal["never_null"]
+
+
+class NoRowWith(Struct, frozen=True, tag=True):
+    """NULL when there are no rows, or every row has a NULL in one of these arguments."""
+
+    args: tuple[int, ...]
+
+    @classmethod
+    def on_no_row(cls) -> NoRowWith:
+        return cls(())
+
+    @classmethod
+    def on_no_values(cls, *args: int) -> NoRowWith:
+        return cls(args)
+
+
+class NoRowWithAll(Struct, frozen=True, tag=True):
+    """NULL when there are no rows, or every row has a NULL in one of its arguments."""
+
+
+# ╔══════════════════════════════════════╗
+# ║          Window                      ║
+# ╚══════════════════════════════════════╝
 
 
 class WindowNull(StrEnum):

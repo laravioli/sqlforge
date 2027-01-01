@@ -18,11 +18,9 @@ from sqlforge.inference.structures.value import (
     ite,
     lift,
 )
-from sqlforge.introspection.builtins import AggNull, WindowNull
 from sqlforge.tree.enums import (
     BoolTestType,
     CompareType,
-    FrameOption,
     JsonConstructorType,
     NullTestType,
     ParamKind,
@@ -294,7 +292,7 @@ class Evaluator:
             ):
                 return self.to_value(ctx.false, e)
 
-            case Aggref(agglevelsup=0):
+            case Aggref(agglevelsup=0) | WindowFunc():
                 return self.notebook.computed[id(e)]
 
             # a set-returning call: its value on each row it gives (FEval.retset_call).
@@ -382,9 +380,6 @@ class Evaluator:
                 null = self.eval(this).null | self.eval(path).null
                 return self.to_value(null | ctx.fresh(Kind.MAYBE), e)
 
-            case WindowFunc():
-                return self._window(e)
-
             case Aggref():
                 # an outer query's aggregate
                 return self.to_value(ctx.fresh(Kind.MAYBE), e)
@@ -439,59 +434,6 @@ class Evaluator:
         if e.opno not in self.catalog.btree_ops:
             return call
         return self._compare(e.opno, e.inputcollid, l, r, on_null=cast(Boolean, call))
-
-    def _window(self, e: WindowFunc) -> Value:
-        ctx, args = self.ctx, list(e.args or ())
-        window = (self.env.scope.query.windowClause or ())[e.winref - 1]
-        frame = FrameOption(window.frameOptions)
-        holds = not frame & _ROW_IN_FRAME
-        match self.feval.window_rule(e, frame):
-            # count over a frame, row_number: never NULL
-            case AggNull(no_row=False) | WindowNull.NEVER:
-                return self.to_value(ctx.false, e)
-            # an aggregate over a frame that holds the current row: as over a group
-            case AggNull(no_values=values) if holds:
-                return self.to_value(self.no_value(e, args, values), e)
-            case WindowNull.FRAME_ROW if holds:
-                return self.to_value(self._on_some_row(args[0]), e)
-            case WindowNull.PARTITION_ROW:
-                return self.to_value(self._on_some_row(args[0]), e)
-            # n and d are read on the current row, x on another: d outside the partition
-            case WindowNull.ROW_OR_DEFAULT:
-                x, n, d = args
-                elsewhere = self.eval(d).null | self._on_some_row(x)
-                null = self.eval(n).null | (elsewhere & ctx.fresh(Kind.MAYBE))
-                return self.to_value(null, e)
-            # no rule (lag(x), nth_value, stddev, a user's), or a frame that may not
-            # hold the current row: maybe NULL
-            case _:
-                return self.to_value(ctx.fresh(Kind.MAYBE), e)
-
-    def no_value(
-        self, e: Aggref | WindowFunc, args: Sequence[Expr], values: Sequence[int]
-    ) -> Formula:
-        """
-        no row brings the aggregate a value, read on the row standing for its rows:
-        this one doesn't (its FILTER rejects it, an argument the aggregate needs is
-        NULL: a strict transition function skips it, nodeAgg.c), and maybe no other
-        row does (a fresh variable)
-        """
-        ctx = self.ctx
-        brings = ctx.all(~self.eval(args[i]).null for i in values)
-        if e.aggfilter is not None:
-            brings &= self.pred(e.aggfilter).t
-        return ~brings & ctx.fresh(Kind.MAYBE)
-
-    def _on_some_row(self, x: Expr) -> Formula:
-        """
-        maybe NULL when a row the window reads may have x NULL, else never: those rows
-        are the query's, after its WHERE and GROUP BY, which the row's invariant
-        describes; x can be NULL on one when the two can both hold
-        """
-        ctx = self.ctx
-        if ctx.sat(self.env.row.invariant & self.eval(x).null):
-            return ctx.fresh(Kind.MAYBE)
-        return ctx.false
 
     def _compare(
         self, opno: Oid, collation: Oid, l: Operand, r: Operand, *, on_null: Boolean
@@ -715,6 +657,35 @@ class Evaluator:
         )
         return node, out
 
+    def no_value(
+        self,
+        e: Aggref | WindowFunc,
+        args: Sequence[Expr],
+        values: Sequence[int],
+    ) -> Formula:
+        """
+        no row brings the aggregate a value, read on the row standing for its rows:
+        this one doesn't (its FILTER rejects it, an argument the aggregate needs is
+        NULL: a strict transition function skips it, nodeAgg.c), and maybe no other
+        row does (a fresh variable)
+        """
+        ctx = self.ctx
+        brings = ctx.all(~self.eval(args[i]).null for i in values)
+        if e.aggfilter is not None:
+            brings &= self.pred(e.aggfilter).t
+        return ~brings & ctx.fresh(Kind.MAYBE)
+
+    def on_some_row(self, x: Expr) -> Formula:
+        """
+        maybe NULL when a row the window reads may have x NULL, else never: those rows
+        are the query's, after its WHERE and GROUP BY, which the row's invariant
+        describes; x can be NULL on one when the two can both hold
+        """
+        ctx = self.ctx
+        if ctx.sat(self.env.row.invariant & self.eval(x).null):
+            return ctx.fresh(Kind.MAYBE)
+        return ctx.false
+
     def table_columns(self, tf: TableFunc) -> tuple[Value, ...]:
         ctx, never = self.ctx, {tf.ordinalitycol, *tf.notnulls}
         defaults = dict(enumerate(tf.coldefexprs or ()))
@@ -728,11 +699,3 @@ class Evaluator:
 
     def pred(self, e: Expr) -> Boolean:
         return cast(Boolean, self.eval(e))
-
-
-_ROW_IN_FRAME = (
-    FrameOption.START_OFFSET_FOLLOWING
-    | FrameOption.END_OFFSET_PRECEDING
-    | FrameOption.EXCLUDE_CURRENT_ROW
-    | FrameOption.EXCLUDE_GROUP
-)

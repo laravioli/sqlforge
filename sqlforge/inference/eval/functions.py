@@ -11,15 +11,11 @@ from sqlforge.inference.structures.value import (
     Value,
     lift,
 )
-from sqlforge.introspection.builtins import NullWhen, RowsNull
+from sqlforge.introspection.builtins import NullWhen, SRFNull
 from sqlforge.introspection.structures import (
-    AggNull,
-    Aggregate,
     Oid,
-    WindowNull,
 )
-from sqlforge.tree.enums import FrameOption
-from sqlforge.tree.nodes import Expr, FuncExpr, RangeTblFunction, WindowFunc
+from sqlforge.tree.nodes import Expr, FuncExpr, RangeTblFunction
 
 
 @dataclass(frozen=True)
@@ -48,7 +44,7 @@ class FEval:
         ctx = self.ctx
         shape = self.catalog.shape_of(e)
         match self.catalog.functions[funcid].return_null:
-            case RowsNull(never=never) if never and isinstance(shape, Composite):
+            case SRFNull(never=never) if never and isinstance(shape, Composite):
                 return Record(
                     shape,
                     ctx.false,
@@ -57,7 +53,7 @@ class FEval:
                         for i, (_, s) in enumerate(shape.fields)
                     ),
                 )
-            case RowsNull(never=never):
+            case SRFNull(never=never):
                 return lift(ctx.false if never else ctx.fresh(Kind.MAYBE), shape, ctx)
             # no rule, a user's function: maybe NULL
             case _:
@@ -79,35 +75,3 @@ class FEval:
             # any other value is the item's one column
             case _:
                 return (value,)
-
-    def aggregate_rule(self, a: Aggregate, nargs: int) -> AggNull | None:
-        if a.return_null is not None:
-            return a.return_null
-        return self._from_transfn(a.transfn, a.initnull, a.finalfn, nargs)
-
-    def window_rule(
-        self, e: WindowFunc, frame: FrameOption
-    ) -> AggNull | WindowNull | None:
-        if not e.winagg:
-            return self.catalog.window_functions[e.winfnoid].return_null
-        nargs = len(e.args or ())
-        a = self.catalog.aggregates[e.winfnoid]
-        plain = self.aggregate_rule(a, nargs)
-        if a.mtransfn is None or a.return_null is not None:
-            return plain
-        moving = self._from_transfn(a.mtransfn, a.minitnull, a.mfinalfn, nargs)
-        if a.moving_forced:
-            return moving
-        if frame & FrameOption.START_UNBOUNDED_PRECEDING:
-            return plain
-        return plain if moving == plain else None
-
-    def _from_transfn(
-        self, transfn: Oid, initnull: bool, finalfn: Oid | None, nargs: int
-    ) -> AggNull | None:
-        f = self.catalog.functions[transfn]
-        if finalfn is not None or not f.strict or f.return_null != "never_null":
-            return None
-        if initnull:
-            return AggNull.on_no_values(*range(nargs))
-        return AggNull.never()

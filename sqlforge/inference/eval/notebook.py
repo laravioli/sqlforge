@@ -32,11 +32,6 @@ type Greater = Formula
 
 @dataclass
 class Notebook:
-    """
-    Store some reusable facts about a row, from their creation to the end of a scope\n
-    If a fact is not reusable, a new var is returned instead.
-    """
-
     def __init__(self, ctx: Context, catalog: Catalog):
         self.ctx = ctx
         self._catalog = catalog
@@ -94,16 +89,11 @@ class Notebook:
     def _may_differ(self, node: Node) -> bool:
         """whether two reads of node on one row may give two answers"""
         match node:
-            # a subquery or CASE x WHEN's x depends on its place; an aggregate or a
-            # window function on the rows around this one
             case SubLink() | Query() | CaseTestExpr() | Aggref() | WindowFunc():
                 return True
             # the user's $1 never changes, a subquery's column (x IN (SELECT y)) does
             case Param(paramkind=kind):
                 return kind != ParamKind.PARAM_EXTERN
-            # a call or an operator runs a function, which may be declared volatile:
-            # random(), or a user's function created without a word (PostgreSQL's
-            # default). contain_volatile_functions reads the same nodes
             case (
                 FuncExpr(funcid=oid)
                 | OpExpr(opfuncid=oid)
@@ -112,6 +102,5 @@ class Notebook:
                 | ScalarArrayOpExpr(opfuncid=oid)
             ):
                 return self._catalog.functions[oid].volatile
-            # a column, a constant, a CASE: read twice on one row, the same answer
             case _:
                 return False

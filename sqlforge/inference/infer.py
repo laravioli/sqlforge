@@ -22,15 +22,17 @@ from sqlforge.inference.executor import (
     TableFuncScan,
     ValuesScan,
     ViewScan,
+    Window,
 )
 from sqlforge.introspection.structures import Oid
-from sqlforge.tree.enums import CmdType, GroupingSetKind, RTEKind
+from sqlforge.tree.enums import CmdType, FrameOption, GroupingSetKind, RTEKind
 from sqlforge.tree.nodes import (
     Aggref,
     JoinExpr,
     Query,
     RangeTblRef,
     SetOperationStmt,
+    WindowFunc,
     walk,
 )
 
@@ -114,6 +116,19 @@ class Scope:
                 node = Filter(node, having)
 
         targets = self.query.targetList or ()
+        if self.query.hasWindowFuncs:
+            node = Window(
+                node,
+                tuple(
+                    w
+                    for t in targets
+                    for w in walk(t.expr, prune=Query)
+                    if isinstance(w, WindowFunc)
+                ),
+                tuple(
+                    FrameOption(c.frameOptions) for c in self.query.windowClause or ()
+                ),
+            )
         return Result(
             node,
             tuple(t for t in targets if not t.resjunk),
