@@ -251,7 +251,7 @@ class Scope:
 
     def subquery(self, expr: Query, env: Env) -> Subquery:
         relation = self.child(expr, env)
-        sub = Subquery(relation, self.ctx.fresh(Kind.NO_ROW))
+        sub = Subquery(relation, self.ctx.fresh(Kind.EMPTY))
         self.side.append((~sub.empty).implies(relation.invariant))
         return sub
 

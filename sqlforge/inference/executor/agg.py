@@ -54,7 +54,7 @@ class Agg(Struct, frozen=True):
 class PlainAgg(Agg, frozen=True):
     def __call__(self, env: Env) -> Row:
         env = env.bind(self.child(env))
-        no_row = env.ctx.fresh(Kind.NO_ROW)
+        no_row = env.ctx.fresh(Kind.EMPTY)
         self._compute_aggs(Evaluator(env), no_row)  # side-effect
         return env.row.void_when(no_row)
 

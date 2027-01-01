@@ -52,8 +52,8 @@ class FunctionScan(Scan, frozen=True):
     def rows_from(ctx: Context, functions: Sequence[Relation]) -> Relation:
         if len(functions) == 1:
             return functions[0]
-        # pads the shorter functions with NULLs, hence one ROW variable per function
-        has = [ctx.fresh(Kind.ROW) for _ in functions]
+        # pads the shorter functions with NULLs, hence one MATCH variable per function
+        has = [ctx.fresh(Kind.MATCH) for _ in functions]
         return Relation(
             ctx,
             tuple(c.null_when(~h) for f, h in zip(functions, has) for c in f.columns),
