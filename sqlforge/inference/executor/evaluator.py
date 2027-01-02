@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import reduce
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from sqlforge.inference.catalog import Catalog
 from sqlforge.inference.context import Formula, Kind
@@ -34,6 +34,9 @@ from .env import Env, ProjectSet
 from .functions import FEval
 from .notebook import Notebook
 
+if TYPE_CHECKING:
+    from .node import SubPlan
+
 
 @dataclass(frozen=True, slots=True)
 class Evaluator:
@@ -52,6 +55,11 @@ class Evaluator:
     @property
     def catalog(self) -> Catalog:
         return self.env.catalog
+
+    @property
+    def subplans(self) -> dict[int, SubPlan]:
+
+        return self.env.scope.analyzer.plan.subplans
 
     @property
     def feval(self):
@@ -112,7 +120,7 @@ class Evaluator:
 
             # a scalar subquery: its one column, NULL when it has no row too
             case SubLink(subLinkType=SubLinkType.EXPR_SUBLINK):
-                sub = self.notebook.subplans[id(e)](self.env)
+                sub = self.subplans[id(e)](self.env)
                 c = sub.relation.columns[0]
                 return c.null_when(sub.empty)
 
@@ -196,7 +204,7 @@ class Evaluator:
                 ) as kind,
                 testexpr=test,
             ) if test is not None:
-                sub = self.notebook.subplans[id(e)](self.env)
+                sub = self.subplans[id(e)](self.env)
                 one = Evaluator(self.env, sub.relation.columns, self.caseval).pred(test)
                 match kind:
                     case SubLinkType.ANY_SUBLINK:
@@ -219,7 +227,7 @@ class Evaluator:
                 )
 
             case SubLink(subLinkType=SubLinkType.EXISTS_SUBLINK):
-                sub = self.notebook.subplans[id(e)](self.env)
+                sub = self.subplans[id(e)](self.env)
                 return Boolean.binary(~sub.empty)
 
             # in x op ANY (SELECT ...)'s test, the subquery's column paramid (from 1),

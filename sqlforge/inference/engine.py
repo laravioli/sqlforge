@@ -16,6 +16,7 @@ from .catalog import Catalog
 from .context import Context
 from .exception import BudgetExceeded, Unsupported
 from .infer import Analyzer
+from .planner import Planner
 from .structures.result import MAYBE_NULL, Analysis, AnalyzedSQL, ColumnResult
 
 logger = logging.getLogger(__name__)
@@ -48,7 +49,8 @@ class Engine:
                 # SET, SHOW, EXPLAIN, CALL
                 raise Unsupported("a statement that is no query has no tree")
             stmt = decode(statement.tree)
-            columns = Analyzer(stmt, Context(), self.catalog).run().result()
+            plan = Planner.stmt(stmt, self.catalog)
+            columns = Analyzer(plan, Context(), self.catalog).run().result()
 
         except (TreeError, Unsupported, BudgetExceeded) as e:
             columns, error = (ColumnResult(MAYBE_NULL),) * size, str(e)

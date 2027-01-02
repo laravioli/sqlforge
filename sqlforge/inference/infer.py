@@ -3,12 +3,11 @@ from __future__ import annotations
 import logging
 
 from sqlforge.introspection.structures import Oid
-from sqlforge.tree.nodes import Query
 
 from .catalog import Catalog, View
 from .context import Context, Formula
-from .executor import Env, Notebook, Root, SubPlan
-from .planner import Planner
+from .executor import Env, Notebook, Root
+from .planner import Plan
 from .structures.relation import Relation, Row, Template
 
 logger = logging.getLogger(__name__)
@@ -22,7 +21,7 @@ class Scope:
         self.ctx = analyzer.ctx
         self.side: list[Formula] = []
         self.catalog = self.analyzer.catalog
-        self.notebook: Notebook = Notebook(self.ctx, self.catalog, analyzer.subplans)
+        self.notebook: Notebook = Notebook(self.ctx, self.catalog)
         self._cte_cache: dict[str, Template] = {}
 
     def env(self, row: Row) -> Env:
@@ -61,20 +60,17 @@ class Scope:
 class Analyzer:
     def __init__(
         self,
-        stmt: Query,
+        plan: Plan,
         ctx: Context,
         catalog: Catalog,
     ):
-        self.stmt = stmt
+        self.plan = plan
         self.ctx = ctx
         self.catalog = catalog
-        self.subplans: dict[int, SubPlan] = {}
         self.view_cache: dict[Oid, Template] = {}
 
     def run(self):
-        plan = Planner.stmt(self.stmt, self.catalog)
-        self.subplans = plan.subplans
-        return Scope(self, plan.root, None).run()
+        return Scope(self, self.plan.root, None).run()
 
     def view_relation(self, view: View, root: Root) -> Relation:
         stored_view = self.catalog.views.import_(self.ctx, view.oid)
