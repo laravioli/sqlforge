@@ -24,6 +24,8 @@ from sqlforge.tree.nodes import (
     WindowFunc,
 )
 
+from .node import SubPlan
+
 type Order = tuple[Oid, Oid]  # (family,collation)
 type Less = Formula
 type Equal = Formula
@@ -32,10 +34,11 @@ type Greater = Formula
 
 @dataclass
 class Notebook:
-    def __init__(self, ctx: Context, catalog: Catalog):
+    def __init__(self, ctx: Context, catalog: Catalog, subplans: dict[int, SubPlan]):
         self.ctx = ctx
+        self.values: dict[int, Value] = {}
+        self.subplans = subplans
         self._catalog = catalog
-        self.computed: dict[int, Value] = {}
         self._cmps: dict[tuple[Order, Expr, Expr], tuple[Less, Equal, Greater]] = {}
         self._reusables: dict[Expr, bool] = {}
 

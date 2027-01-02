@@ -48,7 +48,7 @@ class Engine:
                 # SET, SHOW, EXPLAIN, CALL
                 raise Unsupported("a statement that is no query has no tree")
             stmt = decode(statement.tree)
-            columns = Analyzer(Context(), self.catalog).run(stmt).result()
+            columns = Analyzer(stmt, Context(), self.catalog).run().result()
 
         except (TreeError, Unsupported, BudgetExceeded) as e:
             columns, error = (ColumnResult(MAYBE_NULL),) * size, str(e)

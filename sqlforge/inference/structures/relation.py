@@ -169,7 +169,7 @@ class Relation:
 
     @classmethod
     def from_view(cls, ctx: Context, view: View):
-        return cls(
+        return Relation(
             ctx,
             tuple(
                 lift(

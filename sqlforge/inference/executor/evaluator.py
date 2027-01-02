@@ -111,8 +111,8 @@ class Evaluator:
                 return self.to_value(ctx.true if isnull else ctx.false, e)
 
             # a scalar subquery: its one column, NULL when it has no row too
-            case SubLink(subLinkType=SubLinkType.EXPR_SUBLINK, subselect=query):
-                sub = self.env.scope.subquery(query, self.env)
+            case SubLink(subLinkType=SubLinkType.EXPR_SUBLINK):
+                sub = self.notebook.subplans[id(e)](self.env)
                 c = sub.relation.columns[0]
                 return c.null_when(sub.empty)
 
@@ -195,9 +195,8 @@ class Evaluator:
                     | SubLinkType.ROWCOMPARE_SUBLINK
                 ) as kind,
                 testexpr=test,
-                subselect=query,
             ) if test is not None:
-                sub = self.env.scope.subquery(query, self.env)
+                sub = self.notebook.subplans[id(e)](self.env)
                 one = Evaluator(self.env, sub.relation.columns, self.caseval).pred(test)
                 match kind:
                     case SubLinkType.ANY_SUBLINK:
@@ -219,8 +218,8 @@ class Evaluator:
                     opno, coll, l, r, on_null=Boolean.binary(l.null & r.null)
                 )
 
-            case SubLink(subLinkType=SubLinkType.EXISTS_SUBLINK, subselect=query):
-                sub = self.env.scope.subquery(query, self.env)
+            case SubLink(subLinkType=SubLinkType.EXISTS_SUBLINK):
+                sub = self.notebook.subplans[id(e)](self.env)
                 return Boolean.binary(~sub.empty)
 
             # in x op ANY (SELECT ...)'s test, the subquery's column paramid (from 1),
@@ -293,7 +292,7 @@ class Evaluator:
                 return self.to_value(ctx.false, e)
 
             case Aggref(agglevelsup=0) | WindowFunc():
-                return self.notebook.computed[id(e)]
+                return self.notebook.values[id(e)]
 
             # a set-returning call: its value on each row it gives (FEval.retset_call).
             # Its arguments aren't read here: a strict one isn't called on a NULL

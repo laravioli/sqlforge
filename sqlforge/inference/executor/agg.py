@@ -30,7 +30,7 @@ class Agg(Struct, frozen=True):
             else:
                 val = self._val(a, ev, empty)
 
-            notebook.computed[id(a)] = val
+            notebook.values[id(a)] = val
 
     def _val(self, e: Aggref, ev: Evaluator, empty: Formula) -> Value:
         ctx = ev.env.ctx

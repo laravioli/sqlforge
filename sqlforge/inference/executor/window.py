@@ -13,7 +13,7 @@ from .evaluator import Evaluator
 from .node import Node
 
 
-class Window(Struct, frozen=True):
+class WindowAgg(Struct, frozen=True):
     child: Node
     windows: tuple[WindowFunc, ...]
     frames: tuple[FrameOption, ...]
@@ -22,7 +22,7 @@ class Window(Struct, frozen=True):
         env = env.bind(self.child(env))
         ev = Evaluator(env)
         for w in self.windows:
-            env.notebook.computed[id(w)] = self._val(w, ev)
+            env.notebook.values[id(w)] = self._val(w, ev)
         return env.row
 
     def _val(self, e: WindowFunc, ev: Evaluator) -> Value:

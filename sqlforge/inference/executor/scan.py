@@ -9,9 +9,10 @@ from sqlforge.inference.context import Context, Kind
 from sqlforge.inference.executor.evaluator import Evaluator
 from sqlforge.inference.structures.relation import Relation, Row
 from sqlforge.inference.structures.value import Opaque
-from sqlforge.tree.nodes import Expr, Query, RangeTblFunction, TableFunc
+from sqlforge.tree.nodes import Expr, RangeTblFunction, TableFunc
 
 from .env import Env
+from .node import Root
 
 
 class Scan(Struct, frozen=True):
@@ -29,18 +30,18 @@ class SeqScan(Scan, frozen=True):
 
 class ViewScan(Scan, frozen=True):
     view: View
-    query: Query
+    root: Root
 
     def __call__(self, env: Env) -> Row:
-        return env.scope.view(self.view, self.rtindex, self.query)
+        return env.scope.view(self.view, self.rtindex, self.root)
 
 
 class SubqueryScan(Scan, frozen=True):
     names: tuple[str, ...]
-    subquery: Query
+    root: Root
 
     def __call__(self, env: Env) -> Row:
-        return env.scope.child(self.subquery, env).unstored(self.rtindex, self.names)
+        return env.scope.child(self.root, env).unstored(self.rtindex, self.names)
 
 
 class FunctionScan(Scan, frozen=True):
@@ -104,10 +105,11 @@ class CteScan(Scan, frozen=True):
     names: tuple[str, ...]
     ctelevelsup: int
     ctename: str
+    root: Root
 
     def __call__(self, env: Env) -> Row:
         return (
             env.up(self.ctelevelsup)
-            .scope.cte(self.ctename)
+            .scope.cte(self.ctename, self.root)
             .unstored(self.rtindex, self.names)
         )

@@ -1,30 +1,21 @@
 from __future__ import annotations
 
 from functools import reduce
-from typing import Protocol
+from typing import TYPE_CHECKING
 
 from msgspec import Struct
 from msgspec.structs import replace
 
-from sqlforge.inference.catalog import Catalog, View
+from sqlforge.inference.catalog import Catalog
 from sqlforge.inference.context import Context, Formula
-from sqlforge.inference.structures.relation import Relation, Row, RtIndex, Subquery
+from sqlforge.inference.structures.relation import Row, RtIndex
 from sqlforge.inference.structures.value import Record
-from sqlforge.tree.nodes import Expr, Query
+from sqlforge.tree.nodes import Expr
 
-from .notebook import Notebook
+if TYPE_CHECKING:
+    from sqlforge.inference.infer import Scope
 
-
-class ScopeProtocol(Protocol):
-    side: list[Formula]
-
-    def view(self, view: View, rtindex: int, query: Query) -> Row: ...
-
-    def subquery(self, expr: Query, env: Env) -> Subquery: ...
-
-    def cte(self, name: str) -> Relation: ...
-
-    def child(self, stmt: Query, outer: Env | None) -> Relation: ...
+    from .notebook import Notebook
 
 
 class Env(Struct, frozen=True):
@@ -32,7 +23,7 @@ class Env(Struct, frozen=True):
     A view of the current row and his context, at this point of evaluation
     """
 
-    scope: ScopeProtocol
+    scope: Scope
     ctx: Context
     catalog: Catalog
     notebook: Notebook

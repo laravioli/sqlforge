@@ -63,3 +63,18 @@ SELECT s.x, s.y
 FROM tree_map.names n,
     LATERAL (WITH c AS (SELECT n.full_name AS f) SELECT a.f AS x, b.f AS y FROM c a, c b) s
 WHERE n.full_name IS NOT NULL;
+
+-- name: cte_reads_middle_level :many
+-- expect: NUL
+-- note: c reads u, two queries up from c's query (v's, then s's), not t at the top
+SELECT s.y
+FROM (VALUES (1)) t(a),
+    LATERAL (SELECT v.y FROM (VALUES (NULL::int)) u(b),
+        LATERAL (WITH c AS (SELECT u.b AS y) SELECT y FROM c) v) s;
+
+-- name: cte_reads_sibling_in_subquery :many
+-- expect: NN NUL
+-- note: b reads the a beside it in s's WITH, not the top query's a
+WITH a AS (SELECT 1 AS x)
+SELECT a.x, s.x
+FROM a, (WITH a AS (SELECT NULL::int AS x), b AS (SELECT x FROM a) SELECT x FROM b) s;

@@ -975,8 +975,12 @@ class SetOperationStmt(Node, frozen=True):
     rcasts: tuple[Expr, ...] | None
 
 
-def walk(node: Node, prune: type[Node] | None = None) -> Iterator[Node]:
-    stack: list = [node]
+def walk(
+    node: Node, prune: type[Node] | None = None, *, skip_root: bool = False
+) -> Iterator[Node]:
+    stack: list = (
+        [getattr(node, a) for a in node.__struct_fields__] if skip_root else [node]
+    )
     while stack:
         n = stack.pop()
         if isinstance(n, tuple):
