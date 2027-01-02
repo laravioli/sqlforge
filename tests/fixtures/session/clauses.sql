@@ -56,6 +56,11 @@ SELECT o.id FROM orders o FETCH FIRST 3 ROWS ONLY;
 -- note: an aggregate of outer columns belongs to the outer query (4.2.7): the tree places it there (Aggref.agglevelsup 1)
 SELECT (SELECT max(t.i)) FROM ext.t t WHERE t.s2 IS NULL;
 
+-- name: l_outer_aggregate_sublink :many
+-- expect: NN
+-- note: the outer query's max holds a subquery: PostgreSQL plans it at the outer level, where the aggregate moves (build_subplan)
+SELECT (SELECT max(t.a + (SELECT t.a))) FROM (VALUES (1), (NULL::int)) t(a);
+
 -- name: l_exists_count :many
 -- expect: NN
 SELECT u.id FROM users u WHERE EXISTS (SELECT count(*) FROM orders o WHERE o.user_id = u.id);

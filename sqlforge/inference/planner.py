@@ -8,6 +8,7 @@ from msgspec import Struct
 from sqlforge.tree.enums import CmdType, FrameOption, GroupingSetKind, RTEKind
 from sqlforge.tree.nodes import (
     Aggref,
+    GroupingFunc,
     JoinExpr,
     Query,
     RangeTblRef,
@@ -73,9 +74,7 @@ class Planner:
         if not self.query.hasSubLinks:
             return
 
-        for n in walk(self.query, prune=Query, skip_root=True):
-            if isinstance(n, SubLink):
-                yield n
+        yield from _sublinks(self.query)
 
     def child(self, query: Query) -> Root:
         try:
@@ -289,3 +288,15 @@ class Planner:
             tuple(t for t in targets if not t.resjunk),
             self.query.set_returning(t.expr for t in targets),
         )
+
+
+def _sublinks(node: Query | Aggref | GroupingFunc) -> Iterator[SubLink]:
+    for n in walk(node, prune=(Query, Aggref, GroupingFunc), skip_root=True):
+        match n:
+            case SubLink():
+                yield n
+            case Aggref(agglevelsup=0) | GroupingFunc(agglevelsup=0):
+                yield from _sublinks(n)
+            case _:
+                # a subquery, its own Planner's; an outer aggregate, its own level's
+                pass

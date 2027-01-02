@@ -9,7 +9,7 @@ from sqlforge.inference.context import Context, Formula, Kind
 from sqlforge.introspection.structures import Oid
 
 from .result import ColumnResult, Nullability
-from .value import Composite, Record, Shape, Value, ite, lift
+from .value import Composite, Record, Value, ite, lift
 
 if TYPE_CHECKING:
     from sqlforge.inference.catalog import Table, View
@@ -139,14 +139,6 @@ class Relation:
     @classmethod
     def from_cols(cls, ctx: Context, cols: tuple[Value, ...], invariant: Formula):
         return cls(ctx, cols, invariant)
-
-    @classmethod
-    def from_shapes(cls, ctx: Context, shapes: Iterable[Shape], invariant: Formula):
-        return cls(
-            ctx,
-            tuple(lift(ctx.fresh(Kind.MAYBE), s, ctx) for s in shapes),
-            invariant,
-        )
 
     @classmethod
     def from_table(cls, ctx: Context, table: Table):

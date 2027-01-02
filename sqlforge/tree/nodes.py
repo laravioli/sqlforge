@@ -976,7 +976,10 @@ class SetOperationStmt(Node, frozen=True):
 
 
 def walk(
-    node: Node, prune: type[Node] | None = None, *, skip_root: bool = False
+    node: Node,
+    prune: type[Node] | tuple[type[Node], ...] | None = None,
+    *,
+    skip_root: bool = False,
 ) -> Iterator[Node]:
     stack: list = (
         [getattr(node, a) for a in node.__struct_fields__] if skip_root else [node]
