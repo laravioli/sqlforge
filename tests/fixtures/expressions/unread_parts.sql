@@ -42,6 +42,11 @@ SELECT u.id AS k, 1 AS one FROM public.users u
 UNION ALL
 SELECT i.order_id, 1 FROM public.order_items i GROUP BY ROLLUP (i.order_id);
 
+-- name: grouping_sets_view :many
+-- expect: ⊤ NN
+-- note: the view's ROLLUP gives a last row whose k is NULL; count(*) is never NULL
+SELECT r.k, r.n FROM unread.rollup r;
+
 -- name: recursive_joined :many
 -- expect: NN NN
 -- note: r.n = p.views is strict: a matched row has r.n non-NULL

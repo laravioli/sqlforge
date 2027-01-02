@@ -159,21 +159,6 @@ class Relation:
     def from_stored_view(cls, ctx: Context, sv: StoredView):
         return Template(cls(ctx, sv.columns, sv.invariant)).materialize()
 
-    @classmethod
-    def from_view(cls, ctx: Context, view: View):
-        return Relation(
-            ctx,
-            tuple(
-                lift(
-                    ctx.fresh(Kind.BASE) if col.nullable else ctx.false,
-                    col.shape,
-                    ctx,
-                )
-                for col in view.columns.values()
-            ),
-            ctx.true,
-        )
-
 
 @dataclass(frozen=True, slots=True)
 class Row:

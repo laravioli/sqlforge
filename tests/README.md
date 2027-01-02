@@ -479,6 +479,8 @@ try every way to store a NULL).
   user's operator `###` whose strict function returns a set (`a ### b` gives `a` to `b`),
   which the executor runs as a set-returning call beside the select list's other ones.
   PostgreSQL ships no such operator.
+- `unread_parts.sql`: schema `unread`, for `expressions/unread_parts.sql`: a view whose query
+  the engine can't plan yet (a ROLLUP), read as a query it can't: every column maybe NULL.
 
 The random data sets (`support/data.py`, `--datasets`, `--seed`) fill the base tables of the
 schemas `support/suite.py` lists (not `cm`: its rows are what its queries read). Each table

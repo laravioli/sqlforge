@@ -7,7 +7,6 @@ from sqlforge.tree.nodes import Query
 
 from .catalog import Catalog, View
 from .context import Context, Formula
-from .exception import Unsupported
 from .executor import Env, Notebook, Root, SubPlan
 from .planner import Planner
 from .structures.relation import Relation, Row, Template
@@ -82,11 +81,6 @@ class Analyzer:
         if stored_view is not None:
             return Relation.from_stored_view(self.ctx, stored_view)
 
-        # a query the engine can't analyse: its columns maybe NULL
-        try:
-            relation = Scope(self, root, None).run()
-        except Unsupported:
-            relation = Relation.from_view(self.ctx, view)
-
+        relation = Scope(self, root, None).run()
         self.catalog.views.export(self.ctx, view.oid, relation)
         return relation
